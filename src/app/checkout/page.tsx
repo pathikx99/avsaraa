@@ -1155,7 +1155,9 @@ export default function CheckoutPage() {
           href="/"
           className="avsaraa-btn-primary btn-shine"
           style={{
-            padding: "14px 32px",
+            width: "auto",
+            minWidth: "240px",
+            padding: "14px 36px",
             borderRadius: "28px",
             textDecoration: "none",
             fontSize: "13px",
@@ -1177,17 +1179,19 @@ export default function CheckoutPage() {
       style={{
         backgroundColor: "#FAF7F2",
         color: "#261B13",
-        minHeight: "100vh",
-        padding: "32px 16px 80px",
+        minHeight: "100dvh",
+        padding: "24px clamp(14px, 3vw, 28px) 80px",
       }}
     >
-      <div style={{ maxWidth: "1200px", margin: "0 auto" }}>
+      <div style={{ maxWidth: "1240px", margin: "0 auto" }}>
         {/* Navigation Breadcrumb */}
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "8px 16px",
             marginBottom: "24px",
             paddingBottom: "16px",
             borderBottom: "1px solid rgba(38, 27, 19, 0.08)",
@@ -1203,6 +1207,7 @@ export default function CheckoutPage() {
               textDecoration: "none",
               fontSize: "13px",
               letterSpacing: "0.04em",
+              whiteSpace: "nowrap",
             }}
           >
             <BackArrowIcon size={16} />
@@ -1214,14 +1219,15 @@ export default function CheckoutPage() {
               display: "flex",
               alignItems: "center",
               gap: "6px",
-              fontSize: "12px",
-              letterSpacing: "0.08em",
+              fontSize: "11px",
+              letterSpacing: "0.06em",
               textTransform: "uppercase",
               color: "#5A4535",
+              whiteSpace: "nowrap",
             }}
           >
-            <ShieldCheckIcon size={16} color="#A97C50" />
-            <span>256-Bit Encrypted Secure Checkout</span>
+            <ShieldCheckIcon size={15} color="#A97C50" />
+            <span>256-Bit Encrypted Checkout</span>
           </div>
         </div>
 
@@ -1699,8 +1705,9 @@ export default function CheckoutPage() {
                           id="checkout_email"
                           name="email"
                           type="email"
+                          autoComplete="email"
                           required={!user}
-                          placeholder="name@example.com (for order invoice & tracking updates)"
+                          placeholder="you@example.com · invoice & tracking"
                           value={newAddress.email}
                           onChange={(e) => setNewAddress({ ...newAddress, email: e.target.value })}
                           style={{

@@ -10,7 +10,7 @@ export default function LoginPage() {
   return (
     <main
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
         backgroundColor: "#F7F2EE",
         display: "flex",
         flexDirection: "column",
@@ -18,12 +18,12 @@ export default function LoginPage() {
         justifyContent: "center",
       }}
     >
-      {/* Top Desktop Navigation (visible on tablet/desktop) */}
+      {/* Top Desktop & Tablet Navigation */}
       <header
         className="login-desktop-nav"
         style={{
           width: "100%",
-          padding: "16px 36px",
+          padding: "14px clamp(20px, 3vw, 36px)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -34,21 +34,24 @@ export default function LoginPage() {
         <Link href="/" style={{ display: "inline-flex" }}>
           <AvsaraaLogo size="sm" width={140} />
         </Link>
-        <div style={{ display: "flex", alignItems: "center", gap: "20px" }}>
-          <span style={{ fontSize: "13.5px", color: "#6E5B4E" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+          <span style={{ fontSize: "13px", color: "#6E5B4E" }}>
             Don&apos;t have an account?
           </span>
           <Link
             href="/register"
             style={{
-              fontSize: "13.5px",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              fontSize: "13px",
               fontWeight: 600,
               color: "#261B13",
-              textDecoration: "underline",
-              textUnderlineOffset: "3px",
+              textDecoration: "none",
             }}
           >
-            Create an Account →
+            <span style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>Create an Account</span>
+            <span aria-hidden="true">→</span>
           </Link>
         </div>
       </header>
@@ -187,8 +190,8 @@ export default function LoginPage() {
       </div>
 
       <style jsx global>{`
-        /* Mobile View (Phone): Full bleed, native feel, no desktop nav */
-        @media (max-width: 899px) {
+        /* Phone (<640px): Native full-bleed mobile flow */
+        @media (max-width: 639px) {
           .login-desktop-nav {
             display: none !important;
           }
@@ -201,18 +204,49 @@ export default function LoginPage() {
           }
           .login-responsive-card {
             max-width: 100% !important;
-            min-height: 100vh !important;
+            min-height: 100dvh !important;
             border-radius: 0 !important;
             box-shadow: none !important;
             border: none !important;
           }
           .login-form-container {
             max-width: 100% !important;
-            min-height: 100vh !important;
+            min-height: 100dvh !important;
+          }
+          .login-card-sheet {
+            padding: 28px 22px 104px 22px !important;
           }
         }
 
-        /* Desktop & Tablet: Luxury editorial card styling */
+        /* Tablet (640px–899px): Centered luxury card with top bar */
+        @media (min-width: 640px) and (max-width: 899px) {
+          .login-desktop-nav {
+            display: flex !important;
+          }
+          .login-desktop-banner {
+            display: none !important;
+          }
+          .login-mobile-hero {
+            height: 230px !important;
+          }
+          .login-main-container {
+            padding: 32px 24px 48px 24px !important;
+          }
+          .login-responsive-card {
+            max-width: 540px !important;
+            border-radius: 26px !important;
+            box-shadow: 0 18px 46px -14px rgba(38, 27, 19, 0.14) !important;
+            border: 1px solid #E6DACF !important;
+          }
+          .login-form-container {
+            max-width: 100% !important;
+          }
+          .login-card-sheet {
+            padding: 32px 36px 36px 36px !important;
+          }
+        }
+
+        /* Desktop (900px+): Two-column editorial showcase card */
         @media (min-width: 900px) {
           .login-mobile-hero {
             display: none !important;
@@ -221,7 +255,7 @@ export default function LoginPage() {
             display: flex !important;
           }
           .login-main-container {
-            padding: 40px 24px !important;
+            padding: 32px 24px !important;
           }
           .login-responsive-card {
             border-radius: 28px !important;
@@ -235,7 +269,8 @@ export default function LoginPage() {
             margin-top: 0 !important;
             border-top-left-radius: 0 !important;
             border-top-right-radius: 0 !important;
-            padding-top: 56px !important;
+            padding: 40px 36px 32px 36px !important;
+            box-shadow: none !important;
           }
         }
       `}</style>

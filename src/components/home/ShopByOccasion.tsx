@@ -18,7 +18,7 @@ export default function ShopByOccasion() {
         borderBottom: "1px solid #E6DACF",
       }}
     >
-      <div style={{ maxWidth: "1280px", margin: "0 auto" }}>
+      <div style={{ maxWidth: "1320px", margin: "0 auto" }}>
         {/* Section Header */}
         <RevealSection>
           <div className="home-section-header" style={{ textAlign: "center", marginBottom: "48px" }}>

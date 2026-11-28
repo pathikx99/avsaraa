@@ -51,7 +51,7 @@ export default function MobileBottomNav() {
 
   return (
     <nav
-      className="mobile-only mobile-bottom-floating-dock"
+      className="phone-only mobile-bottom-floating-dock"
       aria-label="Mobile Navigation"
       style={{
         position: "fixed",

@@ -51,7 +51,7 @@ export default function ShoppingBenefits() {
         padding: "54px 20px",
       }}
     >
-      <div style={{ maxWidth: "1280px", margin: "0 auto" }}>
+      <div style={{ maxWidth: "1320px", margin: "0 auto" }}>
         <div className="benefits-responsive-grid">
           {BENEFITS.map((item, idx) => (
             <RevealSection key={item.title} delay={idx * 60}>

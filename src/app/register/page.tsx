@@ -10,7 +10,7 @@ export default function RegisterPage() {
   return (
     <main
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
         backgroundColor: "#F7F2EE",
         display: "flex",
         flexDirection: "column",
@@ -18,12 +18,12 @@ export default function RegisterPage() {
         justifyContent: "center",
       }}
     >
-      {/* Top Desktop Navigation (visible on tablet/desktop) */}
+      {/* Top Desktop & Tablet Navigation */}
       <header
         className="register-desktop-nav"
         style={{
           width: "100%",
-          padding: "16px 36px",
+          padding: "14px clamp(20px, 3vw, 36px)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -34,21 +34,24 @@ export default function RegisterPage() {
         <Link href="/" style={{ display: "inline-flex" }}>
           <AvsaraaLogo size="sm" width={140} />
         </Link>
-        <div style={{ display: "flex", alignItems: "center", gap: "20px" }}>
-          <span style={{ fontSize: "13.5px", color: "#6E5B4E" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+          <span style={{ fontSize: "13px", color: "#6E5B4E" }}>
             Already have an account?
           </span>
           <Link
             href="/login"
             style={{
-              fontSize: "13.5px",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              fontSize: "13px",
               fontWeight: 600,
               color: "#261B13",
-              textDecoration: "underline",
-              textUnderlineOffset: "3px",
+              textDecoration: "none",
             }}
           >
-            Sign In Instead →
+            <span style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>Sign In Instead</span>
+            <span aria-hidden="true">→</span>
           </Link>
         </div>
       </header>
@@ -198,8 +201,8 @@ export default function RegisterPage() {
       </div>
 
       <style jsx global>{`
-        /* Mobile View (Phone): Full bleed, native feel, no desktop nav */
-        @media (max-width: 899px) {
+        /* Phone (<640px): Native full-bleed mobile flow */
+        @media (max-width: 639px) {
           .register-desktop-nav {
             display: none !important;
           }
@@ -212,24 +215,52 @@ export default function RegisterPage() {
           }
           .register-responsive-card {
             max-width: 100% !important;
-            min-height: 100vh !important;
+            min-height: 100dvh !important;
             border-radius: 0 !important;
             box-shadow: none !important;
             border: none !important;
           }
           .register-form-container {
             max-width: 100% !important;
-            min-height: 100vh !important;
+            min-height: 100dvh !important;
+          }
+          .register-form-inner {
+            padding: 20px 22px 104px 22px !important;
           }
         }
 
-        /* Desktop & Tablet: Luxury editorial card styling */
+        /* Tablet (640px–899px): Centered luxury card with top bar */
+        @media (min-width: 640px) and (max-width: 899px) {
+          .register-desktop-nav {
+            display: flex !important;
+          }
+          .register-desktop-banner {
+            display: none !important;
+          }
+          .register-main-container {
+            padding: 32px 24px 48px 24px !important;
+          }
+          .register-responsive-card {
+            max-width: 540px !important;
+            border-radius: 26px !important;
+            box-shadow: 0 18px 46px -14px rgba(38, 27, 19, 0.14) !important;
+            border: 1px solid #E6DACF !important;
+          }
+          .register-form-container {
+            max-width: 100% !important;
+          }
+          .register-form-inner {
+            padding: 28px 36px 36px 36px !important;
+          }
+        }
+
+        /* Desktop (900px+): Two-column editorial showcase card */
         @media (min-width: 900px) {
           .register-desktop-nav {
             display: flex !important;
           }
           .register-main-container {
-            padding: 40px 24px !important;
+            padding: 32px 24px !important;
           }
           .register-responsive-card {
             border-radius: 28px !important;
@@ -238,6 +269,9 @@ export default function RegisterPage() {
           }
           .register-form-container {
             border-left: 1px solid #E6DACF !important;
+          }
+          .register-form-inner {
+            padding: 28px 36px 32px 36px !important;
           }
         }
       `}</style>

@@ -89,10 +89,16 @@ export default function HeroBanner() {
   const rafScrollRef = useRef<number | null>(null);
   const scrollFallbackTimerRef = useRef<number | null>(null);
 
+  const heroSlideRef = useRef(0);
+  useEffect(() => {
+    heroSlideRef.current = heroSlide;
+  }, [heroSlide]);
+
   const scrollToSlide = useCallback((targetIdx: number, announce = true) => {
     const normalizedIdx =
       ((targetIdx % HERO_SLIDES.length) + HERO_SLIDES.length) % HERO_SLIDES.length;
     pendingTargetRef.current = normalizedIdx;
+    heroSlideRef.current = normalizedIdx;
     setHeroSlide(normalizedIdx);
     if (announce && lastAnnouncedRef.current !== normalizedIdx) {
       lastAnnouncedRef.current = normalizedIdx;
@@ -112,6 +118,13 @@ export default function HeroBanner() {
         behavior: prefersReduced ? "auto" : "smooth",
       });
     }
+    // Always release pendingTarget guard after smooth scroll duration so HUD & scrollLeft never diverge
+    if (scrollFallbackTimerRef.current !== null) {
+      clearTimeout(scrollFallbackTimerRef.current);
+    }
+    scrollFallbackTimerRef.current = globalThis.setTimeout(() => {
+      pendingTargetRef.current = null;
+    }, 520) as unknown as number;
   }, []);
 
   const syncFromTrackScroll = useCallback(() => {
@@ -122,6 +135,7 @@ export default function HeroBanner() {
       HERO_SLIDES.length - 1,
       Math.max(0, Math.round(track.scrollLeft / track.clientWidth))
     );
+    heroSlideRef.current = idx;
     setHeroSlide((prev) => (prev === idx ? prev : idx));
   }, []);
 
@@ -133,6 +147,7 @@ export default function HeroBanner() {
       Math.max(0, Math.round(track.scrollLeft / track.clientWidth))
     );
     pendingTargetRef.current = null;
+    heroSlideRef.current = settledIdx;
     setHeroSlide(settledIdx);
     if (lastAnnouncedRef.current !== settledIdx) {
       lastAnnouncedRef.current = settledIdx;
@@ -155,7 +170,7 @@ export default function HeroBanner() {
       if (scrollFallbackTimerRef.current !== null) {
         clearTimeout(scrollFallbackTimerRef.current);
       }
-      scrollFallbackTimerRef.current = globalThis.setTimeout(handleSettle, 140) as unknown as number;
+      scrollFallbackTimerRef.current = globalThis.setTimeout(handleSettle, 160) as unknown as number;
     }
   };
 
@@ -163,8 +178,15 @@ export default function HeroBanner() {
     const track = trackRef.current;
     if (!track || typeof window === "undefined") return;
     const onScrollEnd = () => handleSettle();
+    const ro = new ResizeObserver(() => {
+      if (track.clientWidth > 0) {
+        track.scrollTo({ left: heroSlideRef.current * track.clientWidth, behavior: "auto" });
+      }
+    });
+    ro.observe(track);
     track.addEventListener("scrollend", onScrollEnd);
     return () => {
+      ro.disconnect();
       track.removeEventListener("scrollend", onScrollEnd);
       if (rafScrollRef.current !== null) cancelAnimationFrame(rafScrollRef.current);
       if (scrollFallbackTimerRef.current !== null) clearTimeout(scrollFallbackTimerRef.current);
@@ -179,18 +201,10 @@ export default function HeroBanner() {
     if (prefersReducedMotion) return;
 
     const timer = setInterval(() => {
-      setHeroSlide((prev) => {
-        const next = prev === HERO_SLIDES.length - 1 ? 0 : prev + 1;
-        const track = trackRef.current;
-        if (track && track.clientWidth > 0) {
-          pendingTargetRef.current = next;
-          track.scrollTo({ left: next * track.clientWidth, behavior: "smooth" });
-        }
-        return next;
-      });
+      scrollToSlide(heroSlideRef.current + 1, false);
     }, 7000);
     return () => clearInterval(timer);
-  }, [isPaused]);
+  }, [isPaused, scrollToSlide]);
 
   return (
     <section
@@ -332,11 +346,9 @@ export default function HeroBanner() {
 
         {/* Subtle Silk Provenance Signature Ribbon */}
         <div className="hero-mobile-heritage-bar" aria-label="Brand assurances">
-          <span>Silk Mark Certified</span>
-          <span aria-hidden="true">·</span>
-          <span>Pure Indian Handlooms</span>
-          <span aria-hidden="true">·</span>
-          <span>Free Fall &amp; Pico</span>
+          <span className="hero-heritage-chip">✦ Silk Mark Certified</span>
+          <span className="hero-heritage-chip">✦ Pure Indian Handlooms</span>
+          <span className="hero-heritage-chip">✦ Free Fall &amp; Pico</span>
         </div>
 
         <p className="sr-only" role="status" aria-live="polite">

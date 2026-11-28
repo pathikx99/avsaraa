@@ -316,12 +316,12 @@ export default function ProductsSection({
       className="catalog-section-wrap"
       style={{
         backgroundColor: "#FAF7F2",
-        padding: showHeader ? "80px 24px 90px 24px" : "36px 20px 80px 20px",
+        padding: showHeader ? "64px 28px 80px 28px" : "36px 28px 80px 28px",
         position: "relative",
         borderBottom: "1px solid #E6DACF",
       }}
     >
-      <div style={{ maxWidth: "1260px", margin: "0 auto" }}>
+      <div style={{ maxWidth: "1320px", margin: "0 auto" }}>
         {showHeader && (
           <div style={{ textAlign: "center", marginBottom: "40px" }}>
             <span className="luxury-badge" style={{ marginBottom: "14px" }}>

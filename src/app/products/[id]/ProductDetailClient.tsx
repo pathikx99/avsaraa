@@ -768,12 +768,12 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       <Header showBackOnMobile />
 
       {/* Main Container */}
-      <main className="product-page-main" style={{ maxWidth: "1240px", margin: "0 auto", paddingBottom: "24px" }}>
+      <main className="product-page-main" style={{ maxWidth: "1320px", margin: "0 auto", paddingBottom: "24px" }}>
         
         {/* Editorial Breadcrumbs */}
         <div
           style={{
-            padding: "8px 16px",
+            padding: "10px clamp(14px, 3vw, 28px)",
             fontSize: "11px",
             color: "#8E7D70",
             display: "flex",
@@ -2274,12 +2274,14 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                       checkPinValue(item.pin);
                     }}
                     style={{
-                      padding: "3px 8px",
+                      padding: "4px 9px",
                       borderRadius: "12px",
                       backgroundColor: "#F3ECE1",
                       border: "1px solid #D8CABE",
                       color: "#6E5B4E",
-                      fontSize: "10px",
+                      fontSize: "10.5px",
+                      fontWeight: 500,
+                      whiteSpace: "nowrap",
                       cursor: "pointer",
                     }}
                   >
@@ -2393,7 +2395,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                       {tab.icon(isActive)}
                       <span
                         style={{
-                          fontSize: "clamp(10.5px, 2.7vw, 13px)",
+                          fontSize: "clamp(10.5px, 1.05vw, 12.5px)",
                           fontWeight: isActive ? 600 : 500,
                           lineHeight: 1.2,
                         }}
@@ -3137,8 +3139,9 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
               backgroundColor: "#FAF7F2",
               width: "100%",
               maxWidth: "600px",
-              maxHeight: "90vh",
+              maxHeight: "90dvh",
               overflowY: "auto",
+              overscrollBehavior: "contain",
               borderTopLeftRadius: "24px",
               borderTopRightRadius: "24px",
               padding: "20px 20px 36px 20px",
@@ -3508,8 +3511,8 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
           <div
             style={{
               position: "relative",
-              width: "92vw",
-              height: "82vh",
+              width: "92dvw",
+              height: "82dvh",
               maxHeight: "900px",
               overflow: "hidden",
               cursor: zoomScale > 1 ? (isDraggingZoom ? "grabbing" : "grab") : "zoom-in",

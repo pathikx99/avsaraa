@@ -269,6 +269,7 @@ export default function RegisterForm({
 
   return (
     <div
+      className="register-form-inner"
       style={{
         display: "flex",
         flexDirection: "column",
@@ -276,7 +277,7 @@ export default function RegisterForm({
         width: "100%",
         backgroundColor: "#FAF7F2",
         position: "relative",
-        padding: "16px 24px 100px 24px",
+        padding: "20px 24px 36px 24px",
         overflow: "hidden",
       }}
     >
@@ -304,30 +305,30 @@ export default function RegisterForm({
         </div>
       )}
 
-      {/* Top Left Botanical Watercolor Art */}
+      {/* Subtle Bottom-Right Botanical Watercolor Sprig (matching LoginForm without obscuring headings) */}
       <div
+        aria-hidden="true"
         style={{
           position: "absolute",
-          top: "-25px",
-          left: "-25px",
-          width: "200px",
-          height: "200px",
+          right: "-20px",
+          bottom: "-20px",
+          width: "145px",
+          height: "145px",
           pointerEvents: "none",
           zIndex: 0,
-          opacity: 0.9,
+          opacity: 0.48,
         }}
       >
         <Image
           src="/images/botanical_flowers.jpg"
           alt=""
           fill
-          sizes="200px"
+          sizes="145px"
           style={{
             objectFit: "contain",
-            transform: "rotate(12deg)",
+            transform: "rotate(-25deg)",
             mixBlendMode: "multiply",
           }}
-          priority
         />
       </div>
 
@@ -352,18 +353,21 @@ export default function RegisterForm({
           }
           aria-label="Back"
           style={{
-            width: "36px",
-            height: "36px",
+            width: "38px",
+            height: "38px",
+            borderRadius: "50%",
             display: "flex",
             alignItems: "center",
-            justifyContent: "flex-start",
+            justifyContent: "center",
             color: "#261B13",
-            background: "none",
-            border: "none",
+            backgroundColor: "rgba(250, 247, 242, 0.92)",
+            backdropFilter: "blur(8px)",
+            border: "1px solid rgba(197, 160, 89, 0.42)",
+            boxShadow: "0 3px 10px rgba(38, 27, 19, 0.1)",
             cursor: "pointer",
           }}
         >
-          <BackArrowIcon size={22} color="#261B13" />
+          <BackArrowIcon size={19} color="#261B13" />
         </button>
       </div>
 

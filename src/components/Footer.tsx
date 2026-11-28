@@ -95,27 +95,30 @@ export default function Footer() {
         {/* Background botanical illustration */}
         <div
           className="footer-newsletter-botanical"
+          aria-hidden="true"
           style={{
             position: "absolute",
-            right: "-40px",
-            top: "-30px",
-            width: "280px",
-            height: "280px",
+            right: "-30px",
+            top: "-24px",
+            width: "260px",
+            height: "260px",
             pointerEvents: "none",
-            opacity: 0.7,
+            opacity: 0.42,
             zIndex: 0,
+            WebkitMaskImage: "radial-gradient(circle at center, rgba(0,0,0,1) 42%, rgba(0,0,0,0) 76%)",
+            maskImage: "radial-gradient(circle at center, rgba(0,0,0,1) 42%, rgba(0,0,0,0) 76%)",
           }}
         >
           <Image
             src="/images/botanical_flowers.jpg"
             alt=""
             fill
-            sizes="280px"
+            sizes="260px"
             style={{ objectFit: "contain", mixBlendMode: "multiply" }}
           />
         </div>
 
-        <div style={{ maxWidth: "760px", margin: "0 auto", position: "relative", zIndex: 1 }}>
+        <div className="footer-newsletter-inner" style={{ maxWidth: "760px", margin: "0 auto", position: "relative", zIndex: 1 }}>
           <span
             style={{
               fontSize: "11px",
@@ -149,7 +152,8 @@ export default function Footer() {
             className="newsletter-input"
             style={{
               display: "flex",
-              maxWidth: "500px",
+              maxWidth: "520px",
+              width: "100%",
               background: "#FFFFFF",
               border: "1px solid #CFBEAD",
               borderRadius: "12px",
@@ -163,12 +167,14 @@ export default function Footer() {
               name="email"
               aria-label="Email address for newsletter"
               type="email"
+              autoComplete="email"
               placeholder="Enter your email address"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               style={{
                 flex: 1,
-                padding: "13px 18px",
+                minWidth: 0,
+                padding: "13px 16px",
                 fontSize: "13.5px",
                 color: "#261B13",
                 border: "none",
@@ -182,14 +188,17 @@ export default function Footer() {
               style={{
                 backgroundColor: "#866951",
                 color: "#FFFFFF",
-                padding: "0 22px",
+                padding: "0 18px",
+                minHeight: "46px",
                 fontSize: "11.5px",
                 fontWeight: 600,
-                letterSpacing: "0.1em",
+                letterSpacing: "0.09em",
                 textTransform: "uppercase",
                 display: "flex",
                 alignItems: "center",
-                gap: "8px",
+                gap: "6px",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 cursor: isSubmitting ? "not-allowed" : "pointer",
                 opacity: isSubmitting ? 0.75 : 1,
                 border: "none",
@@ -207,7 +216,7 @@ export default function Footer() {
       </div>
 
       {/* 2. Main Footer Directory */}
-      <div className="footer-main-container" style={{ maxWidth: "1140px", margin: "0 auto", padding: "56px 24px 36px 24px" }}>
+      <div className="footer-main-container" style={{ maxWidth: "1320px", margin: "0 auto", padding: "56px 28px 36px 28px" }}>
         <div
           className="footer-links-grid"
           style={{
@@ -297,8 +306,19 @@ export default function Footer() {
               <li>
                 <a
                   href="mailto:info.avsaraa@gmail.com"
-                  className="luxury-nav-link"
-                  style={{ overflowWrap: "anywhere" }}
+                  className="footer-email-link"
+                  style={{
+                    color: "#4A3525",
+                    fontSize: "13px",
+                    fontWeight: 500,
+                    textDecoration: "underline",
+                    textUnderlineOffset: "3px",
+                    overflowWrap: "anywhere",
+                    wordBreak: "break-word",
+                    display: "inline-block",
+                    maxWidth: "100%",
+                    lineHeight: 1.45,
+                  }}
                 >
                   info.avsaraa@gmail.com
                 </a>

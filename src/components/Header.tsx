@@ -24,10 +24,10 @@ import type { Product } from "@/types/product";
 import type { User } from "@supabase/supabase-js";
 
 const ANNOUNCEMENTS = [
-  "APPLY CODE FREESHIP IN YOUR BAG FOR FREE PAN-INDIA SHIPPING",
+  "APPLY CODE FREESHIP IN BAG FOR FREE SHIPPING",
   "100% PURE HANDLOOM SILK & WEAVES",
-  "COMPLIMENTARY FALL & PICO PRE-STITCHED",
-  "HANDCRAFTED IN INDIA • INSURED PAN-INDIA DELIVERY",
+  "COMPLIMENTARY FALL & PICO STITCHING",
+  "HANDCRAFTED IN INDIA · INSURED DELIVERY",
 ];
 
 const QUICK_SEARCH_TERMS = [
@@ -223,16 +223,16 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
       {/* 2. Main Navigation Bar */}
       <header className={`avsaraa-main-header ${scrolled ? "header-scrolled" : ""}`}>
         <div className="header-inner-grid">
-          {/* Left: Mobile Back/Hamburger & Desktop Navigation Links */}
-          <div className="header-col-left" style={{ gap: "4px" }}>
+          {/* Left: Mobile/Tablet Back/Hamburger & Desktop Navigation Links */}
+          <div className="header-col-left" style={{ gap: "2px" }}>
             {showBackOnMobile && (
               <button
                 type="button"
                 onClick={() => router.back()}
                 aria-label="Go back"
-                className="mobile-only header-icon-btn"
+                className="header-drawer-btn header-icon-btn"
               >
-                <BackArrowIcon size={19} color="#261B13" />
+                <BackArrowIcon size={18} color="#261B13" />
               </button>
             )}
 
@@ -240,15 +240,15 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
               type="button"
               onClick={() => setIsDrawerOpen(true)}
               aria-label="Open navigation menu"
-              className="mobile-only header-hamburger-btn"
+              className="header-drawer-btn header-hamburger-btn"
             >
               <span className="hamburger-bar" />
               <span className="hamburger-bar" />
               <span className="hamburger-bar" />
             </button>
 
-            {/* Desktop Only: Nav Links */}
-            <nav className="desktop-only desktop-nav-links" aria-label="Primary Navigation">
+            {/* Desktop Only (>=1140px): Nav Links */}
+            <nav className="header-desktop-nav desktop-nav-links" aria-label="Primary Navigation">
               <Link href="/" className={`luxury-nav-link ${isHomeActive ? "active" : ""}`}>
                 Home
               </Link>
@@ -346,14 +346,14 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
                 </Link>
               ) : (
                 <>
-                  <Link href="/login" className="desktop-only header-signin-btn">
+                  <Link href="/login" className="tablet-up-only header-signin-btn">
                     Sign In
                   </Link>
                   <Link
                     href="/login"
                     aria-label="Sign In"
                     title="Sign In"
-                    className="mobile-only header-icon-btn"
+                    className="phone-only header-icon-btn"
                   >
                     <UserIcon size={19} color="#6E5B4E" />
                   </Link>

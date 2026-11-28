@@ -385,16 +385,18 @@ export default function LoginForm({
         </div>
       )}
 
-      {/* Top Header: Bare Back Arrow */}
+      {/* Top Header: High-Contrast Frosted Ivory Back Button */}
       <div
+        className="login-mobile-hero"
         style={{
           position: "absolute",
-          top: "16px",
-          left: "16px",
+          top: "14px",
+          left: "14px",
           zIndex: 40,
         }}
       >
         <button
+          type="button"
           onClick={
             onBack ||
             (() => {
@@ -407,18 +409,22 @@ export default function LoginForm({
           }
           aria-label="Back"
           style={{
-            width: "36px",
-            height: "36px",
+            width: "40px",
+            height: "40px",
+            borderRadius: "50%",
             display: "flex",
             alignItems: "center",
-            justifyContent: "flex-start",
+            justifyContent: "center",
             color: "#261B13",
-            background: "none",
-            border: "none",
+            backgroundColor: "rgba(250, 247, 242, 0.92)",
+            backdropFilter: "blur(10px)",
+            WebkitBackdropFilter: "blur(10px)",
+            border: "1px solid rgba(197, 160, 89, 0.45)",
+            boxShadow: "0 4px 12px rgba(26, 18, 12, 0.18)",
             cursor: "pointer",
           }}
         >
-          <BackArrowIcon size={22} color="#261B13" />
+          <BackArrowIcon size={19} color="#261B13" />
         </button>
       </div>
 
@@ -427,17 +433,18 @@ export default function LoginForm({
         className="login-mobile-hero"
         style={{
           position: "relative",
-          height: "280px",
+          height: "256px",
           overflow: "hidden",
+          backgroundColor: "#FAF7F2",
         }}
       >
         {/* Model Photo: Cropped to show hair bun, earring & saree drape */}
         <div
           style={{
             position: "absolute",
-            left: "-30px",
+            left: "-18px",
             top: "0",
-            width: "72%",
+            width: "62%",
             height: "100%",
             overflow: "hidden",
           }}
@@ -446,12 +453,12 @@ export default function LoginForm({
             src="/images/saree_model_hero.jpg"
             alt="Avsaraa Luxury Saree"
             fill
-            sizes="(max-width: 600px) 70vw, 350px"
+            sizes="(max-width: 600px) 62vw, 350px"
             style={{
               objectFit: "cover",
-              objectPosition: "32% 14%",
-              transform: "scale(1.4)",
-              transformOrigin: "32% 16%",
+              objectPosition: "34% 16%",
+              transform: "scale(1.32)",
+              transformOrigin: "34% 16%",
             }}
             priority
           />
@@ -461,7 +468,7 @@ export default function LoginForm({
               position: "absolute",
               inset: 0,
               background:
-                "linear-gradient(to right, transparent 50%, #FAF7F2 96%), linear-gradient(to bottom, transparent 65%, #FAF7F2 100%)",
+                "linear-gradient(to right, transparent 48%, #FAF7F2 96%), linear-gradient(to bottom, transparent 66%, #FAF7F2 100%)",
             }}
           />
         </div>
@@ -470,12 +477,12 @@ export default function LoginForm({
         <div
           style={{
             position: "absolute",
-            right: "16px",
-            top: "16px",
+            right: "18px",
+            top: "18px",
             zIndex: 10,
           }}
         >
-          <AvsaraaLogo size="sm" width={125} />
+          <AvsaraaLogo size="sm" width={122} />
         </div>
 
         {/* Editorial Quote beside model */}
@@ -483,31 +490,30 @@ export default function LoginForm({
           style={{
             position: "absolute",
             right: "18px",
-            top: "95px",
-            width: "135px",
-            textAlign: "center",
+            top: "82px",
+            maxWidth: "clamp(152px, 42vw, 240px)",
+            textAlign: "right",
             zIndex: 10,
           }}
         >
           <p
             style={{
               fontFamily: "var(--font-serif), 'Cormorant Garamond', Georgia, serif",
-              fontSize: "19px",
+              fontSize: "clamp(18px, 4.4vw, 23px)",
               fontStyle: "italic",
               fontWeight: 500,
-              color: "#544337",
-              lineHeight: 1.25,
+              color: "#433227",
+              lineHeight: 1.28,
+              textWrap: "balance",
             }}
           >
-            Your <br />
-            Style <br />
-            Story <br />
-            Continues <br />
-            Here.
+            Your Style Story Continues Here.
           </p>
 
           {/* Delicate Flourish Ornament Divider */}
-          <FlourishDivider color="#C4AB94" />
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "6px" }}>
+            <FlourishDivider color="#C4AB94" />
+          </div>
         </div>
       </div>
 
@@ -520,8 +526,8 @@ export default function LoginForm({
           backgroundColor: "#FCFAF7",
           borderTopLeftRadius: "34px",
           borderTopRightRadius: "34px",
-          padding: "28px 24px 100px 24px",
-          marginTop: "-26px",
+          padding: "28px 24px 36px 24px",
+          marginTop: "-24px",
           zIndex: 20,
           boxShadow: "0 -8px 25px rgba(38, 27, 19, 0.05)",
           display: "flex",
@@ -794,8 +800,8 @@ export default function LoginForm({
                     style={{
                       height: "52px",
                       width: "100%",
-                      backgroundColor: phoneNumber.replace(/\D/g, "").length >= 10 ? "#25D366" : undefined,
-                      borderColor: phoneNumber.replace(/\D/g, "").length >= 10 ? "#20BA5A" : undefined,
+                      backgroundColor: phoneNumber.replace(/\D/g, "").length >= 10 ? "#1E5E3A" : undefined,
+                      borderColor: phoneNumber.replace(/\D/g, "").length >= 10 ? "#16482C" : undefined,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -894,8 +900,8 @@ export default function LoginForm({
                       height: "52px",
                       width: "100%",
                       opacity: waOtpCode.trim().length !== 6 ? 0.7 : 1,
-                      backgroundColor: "#25D366",
-                      borderColor: "#20BA5A",
+                      backgroundColor: "#1E5E3A",
+                      borderColor: "#16482C",
                     }}
                   >
                     {isWaOtpLoading ? (
