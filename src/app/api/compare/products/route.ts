@@ -35,10 +35,16 @@ export async function GET(request: Request) {
 
     if (error) throw error;
 
-    const publishedOnly = (products || []).filter((p) => {
-      const status = (p as { publish_status?: string | null }).publish_status;
-      return !status || status === "published";
-    });
+    const publishedOnly = (products || [])
+      .filter((p) => {
+        const status = (p as { publish_status?: string | null }).publish_status;
+        return !status || status === "published";
+      })
+      .map((p) => {
+        const sanitized = { ...(p as Record<string, unknown>) };
+        delete sanitized.user_id;
+        return sanitized;
+      });
 
     return NextResponse.json({ success: true, products: publishedOnly });
   } catch (err: unknown) {

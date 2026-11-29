@@ -94,12 +94,19 @@ export async function GET(request: Request) {
       filtered = filtered.slice(0, limit);
     }
 
+    // Strip internal admin metadata (e.g. user_id) from public catalog payload
+    const publicProducts = filtered.map((prod) => {
+      const sanitized = { ...(prod as unknown as Record<string, unknown>) };
+      delete sanitized.user_id;
+      return sanitized;
+    });
+
     return NextResponse.json(
       {
         success: true,
-        count: filtered.length,
+        count: publicProducts.length,
         total: allProducts.length,
-        products: filtered,
+        products: publicProducts,
       },
       {
         status: 200,

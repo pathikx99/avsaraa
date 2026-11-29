@@ -3,7 +3,7 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { verifyAdminSession } from "@/lib/jwtAdmin";
 import { isSuperAdminUser } from "@/lib/adminConstants";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { isValidIndianPincode } from "@/lib/financials";
 
@@ -32,7 +32,7 @@ export async function PATCH(
       return NextResponse.json({ success: false, message: "Sign in to edit an order." }, { status: 401 });
     }
 
-    const rateCheck = checkRateLimit(`order-edit:${user.id}`, 10, 300);
+    const rateCheck = await checkDbRateLimit(`order-edit:${user.id}`, 10, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: `Too many requests. Retry in ${rateCheck.resetSeconds}s.` },
@@ -40,7 +40,10 @@ export async function PATCH(
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, message: "Invalid JSON request body." }, { status: 400 });
+    }
     const { reason, shipping_address_snapshot, notes } = body;
 
     const adminClient = getAdminSupabaseClient();
@@ -92,7 +95,33 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      updateFields.shipping_address_snapshot = shipping_address_snapshot;
+      const existingSnap =
+        order.shipping_address_snapshot && typeof order.shipping_address_snapshot === "object"
+          ? (order.shipping_address_snapshot as Record<string, unknown>)
+          : {};
+      updateFields.shipping_address_snapshot = {
+        ...existingSnap,
+        recipient_name: String(shipping_address_snapshot.recipient_name).trim().slice(0, 120),
+        phone_number: String(shipping_address_snapshot.phone_number).trim().slice(0, 30),
+        address_line1: String(shipping_address_snapshot.address_line1).trim().slice(0, 250),
+        address_line2: shipping_address_snapshot.address_line2
+          ? String(shipping_address_snapshot.address_line2).trim().slice(0, 250)
+          : null,
+        landmark: shipping_address_snapshot.landmark
+          ? String(shipping_address_snapshot.landmark).trim().slice(0, 150)
+          : null,
+        city: String(shipping_address_snapshot.city).trim().slice(0, 100),
+        state: shipping_address_snapshot.state
+          ? String(shipping_address_snapshot.state).trim().slice(0, 100)
+          : existingSnap.state || null,
+        postal_code: String(postalCode).trim().slice(0, 12),
+        country: shipping_address_snapshot.country
+          ? String(shipping_address_snapshot.country).trim().slice(0, 60)
+          : existingSnap.country || "India",
+        address_type: shipping_address_snapshot.address_type
+          ? String(shipping_address_snapshot.address_type).trim().slice(0, 40)
+          : existingSnap.address_type || "Home",
+      };
     }
     if (notes !== undefined) {
       updateFields.notes = typeof notes === "string" ? notes.trim().slice(0, 1000) : null;
@@ -129,15 +158,35 @@ export async function PATCH(
       .from("orders")
       .update(updateFields)
       .eq("id", order.id)
+      .eq("order_status", order.order_status)
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateErr) throw updateErr;
+
+    if (!updatedOrder) {
+      return NextResponse.json(
+        { success: false, message: "Order status changed while saving. Please refresh and try again." },
+        { status: 409 }
+      );
+    }
+
+    const sanitizedOrder = (() => {
+      if (
+        updatedOrder.shipping_address_snapshot &&
+        typeof updatedOrder.shipping_address_snapshot === "object"
+      ) {
+        const cleaned = { ...(updatedOrder.shipping_address_snapshot as Record<string, unknown>) };
+        delete cleaned.verification_tokens;
+        return { ...updatedOrder, shipping_address_snapshot: cleaned };
+      }
+      return updatedOrder;
+    })();
 
     return NextResponse.json({
       success: true,
       message: "Order updated successfully.",
-      order: updatedOrder,
+      order: sanitizedOrder,
     });
   } catch (err: unknown) {
     console.error("Order edit exception:", err);

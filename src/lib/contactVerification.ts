@@ -405,6 +405,8 @@ export async function consumeContactProofTokens(
           if (error.code === "23505" || error.message?.includes("duplicate")) {
             return { success: false, duplicate: true };
           }
+          console.warn("[ContactVerification] Legacy proof-token insert error:", error.message || error.code);
+          return { success: false };
         }
       }
       return { success: true };

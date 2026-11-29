@@ -260,7 +260,7 @@ export async function POST(request: Request) {
           .update({
             gateway: "Razorpay",
             transaction_id: razorpay_payment_id,
-            amount: fullOrder.total_amount || body.amount || 0,
+            amount: Number(fullOrder.total_amount) || 0,
             currency: "INR",
             status: "Paid",
             raw_payload: {
@@ -275,7 +275,7 @@ export async function POST(request: Request) {
           order_id: order.id,
           gateway: "Razorpay",
           transaction_id: razorpay_payment_id,
-          amount: fullOrder.total_amount || body.amount || 0,
+          amount: Number(fullOrder.total_amount) || 0,
           currency: "INR",
           status: "Paid",
           raw_payload: {
@@ -318,10 +318,10 @@ export async function POST(request: Request) {
         await incrementCouponUsage(adminClient, fullOrder.coupon_code);
       }
 
-      // Single-use proof token deduplication: consume tokens now that payment is confirmed
+      // Single-use proof token deduplication: consume tokens in Redis now that payment is confirmed
       const snapshot = fullOrder.shipping_address_snapshot as { verification_tokens?: { phone_token?: string; email_token?: string } } | null;
       if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
-        await consumeContactProofTokens(snapshot.verification_tokens, adminClient);
+        await consumeContactProofTokens(snapshot.verification_tokens);
       }
 
       // Fire-and-forget email notifications (Customer GST Tax Invoice + Admin Alert)
@@ -344,14 +344,29 @@ export async function POST(request: Request) {
       }
     }
 
+    const safeResponseOrder = (() => {
+      if (
+        fullOrder &&
+        fullOrder.shipping_address_snapshot &&
+        typeof fullOrder.shipping_address_snapshot === "object"
+      ) {
+        const cleanedSnap = {
+          ...(fullOrder.shipping_address_snapshot as unknown as Record<string, unknown>),
+        };
+        delete cleanedSnap.verification_tokens;
+        return { ...fullOrder, shipping_address_snapshot: cleanedSnap };
+      }
+      return fullOrder;
+    })();
+
     return NextResponse.json({
       success: true,
       message: "Payment successfully verified and order confirmed.",
       payment_id: razorpay_payment_id,
-      order: fullOrder,
+      order: safeResponseOrder,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Razorpay verify exception:", err);
+    return NextResponse.json({ success: false, error: "Payment verification failed unexpectedly." }, { status: 500 });
   }
 }

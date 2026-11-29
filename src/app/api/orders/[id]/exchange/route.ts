@@ -3,7 +3,7 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { isSuperAdminUser } from "@/lib/adminConstants";
 import { verifyAdminSession } from "@/lib/jwtAdmin";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 
 export async function POST(
@@ -43,7 +43,7 @@ export async function POST(
     }
 
     // Rate Limiting Protection (5 exchange submissions per 5 minutes per user)
-    const rateCheck = checkRateLimit(`order-exchange:${user.id}`, 5, 300);
+    const rateCheck = await checkDbRateLimit(`order-exchange:${user.id}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: `Too many exchange requests. Please wait ${rateCheck.resetSeconds} seconds.` },
@@ -51,7 +51,10 @@ export async function POST(
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, message: "Invalid JSON request body." }, { status: 400 });
+    }
     const { reason, details, requested_replacement } = body;
 
     if (!reason || !reason.trim()) {
@@ -144,14 +147,26 @@ export async function POST(
       );
     }
 
+    const sanitizedOrder = (() => {
+      if (
+        updatedOrder.shipping_address_snapshot &&
+        typeof updatedOrder.shipping_address_snapshot === "object"
+      ) {
+        const cleaned = { ...(updatedOrder.shipping_address_snapshot as Record<string, unknown>) };
+        delete cleaned.verification_tokens;
+        return { ...updatedOrder, shipping_address_snapshot: cleaned };
+      }
+      return updatedOrder;
+    })();
+
     return NextResponse.json({
       success: true,
       message: "Your 7-Day Heritage Exchange request has been received. Our concierge team will arrange doorstep pick-up.",
-      order: updatedOrder,
+      order: sanitizedOrder,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Error submitting exchange request.";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("Order exchange error:", err);
+    return NextResponse.json({ success: false, message: "Error submitting exchange request." }, { status: 500 });
   }
 }
 

@@ -53,9 +53,9 @@ export function isSuperAdminUser(user?: AdminUserLike | null): boolean {
     return true;
   }
 
-  // Reject explicitly unconfirmed accounts (unless Google OAuth verified)
+  // Reject unconfirmed accounts (null, "", or undefined) unless Google OAuth verified
   const isGoogleOAuth = user.app_metadata?.provider === "google";
-  if ((user.email_confirmed_at === null || user.email_confirmed_at === "") && !isGoogleOAuth) {
+  if (!user.email_confirmed_at && !isGoogleOAuth) {
     return false;
   }
 

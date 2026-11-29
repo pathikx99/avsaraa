@@ -32,7 +32,8 @@ function safeTimingCompare(a: string, b: string): boolean {
  * Returns server-side admin credentials configured from environment variables.
  */
 export function getAdminServerCredentials() {
-  const isLiveProduction = process.env.VERCEL_ENV === "production";
+  const isLiveProduction =
+    process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
   const password = process.env.ADMIN_PASSWORD;
   if (
     isLiveProduction &&

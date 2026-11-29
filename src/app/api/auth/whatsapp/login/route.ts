@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { headers } from "next/headers";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { normalizePhoneNumber } from "@/lib/phoneUtils";
@@ -17,8 +18,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const { phoneNumber, otp, fullName } = body;
+
+    const headerList = await headers();
+    const forwardedFor = headerList.get("x-forwarded-for");
+    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ipRateCheck = await checkDbRateLimit(`whatsapp-login-ip:${ip}`, 25, 300);
+    if (!ipRateCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Too many login attempts from this network. Please wait ${ipRateCheck.resetSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
 
     const rawPhone = String(phoneNumber || "").trim();
     const cleanOtp = String(otp || "").trim();

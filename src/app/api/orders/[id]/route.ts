@@ -4,7 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { verifyAdminSession } from "@/lib/jwtAdmin";
 import { isSuperAdminUser } from "@/lib/adminConstants";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { maskEmail, maskPhoneNumber } from "@/lib/phoneUtils";
 
 export async function GET(
@@ -17,7 +17,7 @@ export async function GET(
     const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
 
     // Rate Limiting Protection (30 order lookups per minute per IP)
-    const rateCheck = checkRateLimit(`order-lookup:${ip}`, 30, 60);
+    const rateCheck = await checkDbRateLimit(`order-lookup:${ip}`, 30, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: "Too many requests. Please try again shortly." },
@@ -153,7 +153,7 @@ export async function GET(
       },
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Error retrieving order";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("Order GET exception:", err);
+    return NextResponse.json({ success: false, message: "Error retrieving order" }, { status: 500 });
   }
 }

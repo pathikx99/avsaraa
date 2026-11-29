@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
-import { rateLimitOrderTracking } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { trackShiprocketShipment } from "@/lib/shiprocket";
 import { maskEmail, maskPhoneNumber } from "@/lib/phoneUtils";
 
@@ -153,8 +153,8 @@ export async function POST(request: Request) {
     const forwardedFor = headerList.get("x-forwarded-for");
     const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
 
-    // Rate Limiting Protection (15 requests per minute)
-    const rateCheck = rateLimitOrderTracking(ip);
+    // Rate Limiting Protection (15 requests per minute) - distributed
+    const rateCheck = await checkDbRateLimit(`track:${ip}`, 15, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -165,7 +165,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const { orderId, contact } = body;
 
     const rawOrderId = String(orderId || "").trim();
@@ -180,8 +183,8 @@ export async function POST(request: Request) {
 
     return await processTrackingRequest(rawOrderId, rawContact);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Order track POST error:", err);
+    return NextResponse.json({ success: false, error: "Unable to track order right now." }, { status: 500 });
   }
 }
 
@@ -191,8 +194,8 @@ export async function GET(request: Request) {
     const forwardedFor = headerList.get("x-forwarded-for");
     const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
 
-    // Rate Limiting Protection (15 requests per minute)
-    const rateCheck = rateLimitOrderTracking(ip);
+    // Rate Limiting Protection (15 requests per minute) - distributed
+    const rateCheck = await checkDbRateLimit(`track:${ip}`, 15, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -219,7 +222,7 @@ export async function GET(request: Request) {
 
     return await processTrackingRequest(rawOrderId, rawContact);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Order track GET error:", err);
+    return NextResponse.json({ success: false, error: "Unable to track order right now." }, { status: 500 });
   }
 }

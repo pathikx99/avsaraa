@@ -17,14 +17,23 @@ export async function GET() {
   try {
     const session = await verifyAdminSession();
     if (!session.authorized || !session.admin) {
-      return NextResponse.json({ authenticated: false }, { status: 401 });
+      return NextResponse.json(
+        { authenticated: false },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
     }
-    return NextResponse.json({
-      authenticated: true,
-      admin: session.admin,
-    });
+    return NextResponse.json(
+      {
+        authenticated: true,
+        admin: session.admin,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch {
-    return NextResponse.json({ authenticated: false }, { status: 401 });
+    return NextResponse.json(
+      { authenticated: false },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
   }
 }
 
@@ -62,6 +71,17 @@ export async function POST(request: Request) {
     const configuredEmail = (process.env.ADMIN_EMAIL || ADMIN_EMAIL).toLowerCase().trim();
     const envPassword = process.env.ADMIN_PASSWORD;
 
+    if (!configuredEmail) {
+      console.error("FATAL: ADMIN_EMAIL environment variable is not configured.");
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Administrative access unavailable: ADMIN_EMAIL must be configured.",
+        },
+        { status: 500 }
+      );
+    }
+
     if (!envPassword) {
       if (process.env.NODE_ENV === "production") {
         console.error("FATAL: ADMIN_PASSWORD environment variable is not configured in production.");
@@ -77,7 +97,7 @@ export async function POST(request: Request) {
     }
 
     if (
-      process.env.VERCEL_ENV === "production" &&
+      (process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production") &&
       envPassword === "V@123456"
     ) {
       console.error("FATAL: Insecure default ADMIN_PASSWORD detected in live production deployment.");

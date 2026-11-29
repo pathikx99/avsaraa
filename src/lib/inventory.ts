@@ -89,7 +89,12 @@ export async function deductInventory(
 
     const newInv = { ...(rawSizeInv as Record<string, number>) };
     for (const [size, qty] of Object.entries(sizeQty)) {
-      if (size in newInv) {
+      if (
+        size !== "__proto__" &&
+        size !== "constructor" &&
+        size !== "prototype" &&
+        Object.hasOwn(newInv, size)
+      ) {
         newInv[size] = Math.max(0, Number(newInv[size] || 0) - qty);
       }
     }

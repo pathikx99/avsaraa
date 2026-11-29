@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
-import { rateLimitCouponValidation } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCouponEngine } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
 
@@ -19,8 +19,8 @@ export async function POST(request: Request) {
     const forwardedFor = headerList.get("x-forwarded-for");
     const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
 
-    // 1. Rate Limiting Protection (15 attempts per minute)
-    const rateCheck = rateLimitCouponValidation(ip);
+    // 1. Rate Limiting Protection (15 attempts per minute) - distributed
+    const rateCheck = await checkDbRateLimit(`coupon:${ip}`, 15, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -31,7 +31,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { valid: false, message: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
     const rawCode = (body.code || "").trim().toUpperCase();
     const orderSubtotal = Number(body.subtotal) || 0;
 

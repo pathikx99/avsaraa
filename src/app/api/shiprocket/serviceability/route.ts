@@ -1,14 +1,34 @@
 import { NextResponse } from "next/server";
+import { headers } from "next/headers";
 import { getShiprocketServiceability } from "@/lib/shipping";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 
 export async function GET(request: Request) {
   try {
+    const headerList = await headers();
+    const forwardedFor = headerList.get("x-forwarded-for");
+    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const rateCheck = await checkDbRateLimit(`serviceability:${ip}`, 40, 60);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, error: `Too many requests. Please retry in ${rateCheck.resetSeconds}s.` },
+        { status: 429 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
-    const pincode = searchParams.get("pincode");
+    const pincode = searchParams.get("pincode")?.trim();
 
     if (!pincode) {
       return NextResponse.json(
         { success: false, error: "Pincode parameter is required." },
+        { status: 400 }
+      );
+    }
+
+    if (pincode.length > 12) {
+      return NextResponse.json(
+        { success: false, error: "Invalid pincode parameter." },
         { status: 400 }
       );
     }
@@ -19,7 +39,7 @@ export async function GET(request: Request) {
       serviceability: result,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Serviceability check failed";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Shiprocket serviceability error:", err);
+    return NextResponse.json({ success: false, error: "Serviceability check failed" }, { status: 500 });
   }
 }

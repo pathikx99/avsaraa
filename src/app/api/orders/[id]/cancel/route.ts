@@ -3,7 +3,7 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { verifyAdminSession } from "@/lib/jwtAdmin";
 import { isSuperAdminUser } from "@/lib/adminConstants";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 
 export async function POST(
@@ -31,7 +31,7 @@ export async function POST(
       return NextResponse.json({ success: false, message: "Sign in to cancel an order." }, { status: 401 });
     }
 
-    const rateCheck = checkRateLimit(`order-cancel:${user.id}`, 5, 300);
+    const rateCheck = await checkDbRateLimit(`order-cancel:${user.id}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: `Too many requests. Retry in ${rateCheck.resetSeconds}s.` },
@@ -39,7 +39,7 @@ export async function POST(
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
     const { reason } = body;
 
     const adminClient = getAdminSupabaseClient();
@@ -105,6 +105,7 @@ export async function POST(
         updated_at: nowIso,
       })
       .eq("id", order.id)
+      .eq("order_status", order.order_status)
       .neq("order_status", "Cancelled")
       .select()
       .maybeSingle();
@@ -133,13 +134,25 @@ export async function POST(
       }
     } catch {}
 
+    const sanitizedOrder = (() => {
+      if (
+        updatedOrder.shipping_address_snapshot &&
+        typeof updatedOrder.shipping_address_snapshot === "object"
+      ) {
+        const cleaned = { ...(updatedOrder.shipping_address_snapshot as Record<string, unknown>) };
+        delete cleaned.verification_tokens;
+        return { ...updatedOrder, shipping_address_snapshot: cleaned };
+      }
+      return updatedOrder;
+    })();
+
     return NextResponse.json({
       success: true,
       message: "Order cancelled successfully. Inventory has been restored.",
-      order: updatedOrder,
+      order: sanitizedOrder,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("Order cancel error:", err);
+    return NextResponse.json({ success: false, message: "Unable to cancel order right now." }, { status: 500 });
   }
 }

@@ -3,7 +3,7 @@ import {
   computeVolumetricWeight,
   isValidGujaratPincode,
   isValidIndianPincode,
-} from "@/lib/financials";
+} from "./financials.ts";
 
 export interface PackagingDimension {
   lengthCm: number;
@@ -25,7 +25,8 @@ export interface ServiceabilityResult {
   source: "shiprocket_api" | "cache" | "fallback_matrix";
 }
 
-// In-Memory Warm Process Cache
+// In-Memory Warm Process Cache (bounded against memory exhaustion)
+const MAX_SERVICEABILITY_CACHE_ENTRIES = 2_000;
 const memoryServiceabilityCache = new Map<
   string,
   { data: ServiceabilityResult; cachedAt: number }
@@ -67,15 +68,7 @@ export async function getShiprocketServiceability(
   deliveryPincode: string,
   dimensions?: Partial<PackagingDimension>
 ): Promise<ServiceabilityResult> {
-  const cleanPin = String(deliveryPincode).trim();
-  const cacheKey = `pincode:${cleanPin}`;
-
-  // Check Layer 1: In-memory Process Cache
-  const cached = memoryServiceabilityCache.get(cacheKey);
-  if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
-    return { ...cached.data, source: "cache" };
-  }
-
+  const cleanPin = String(deliveryPincode || "").trim();
   const pkg: PackagingDimension = {
     lengthCm: dimensions?.lengthCm || 35,
     breadthCm: dimensions?.breadthCm || 28,
@@ -84,10 +77,33 @@ export async function getShiprocketServiceability(
   };
 
   const { chargeableWeightKg } = calculateParcelWeights(pkg);
+  const isValidPin = isValidIndianPincode(cleanPin);
+
+  if (!isValidPin) {
+    return {
+      pincode: cleanPin.slice(0, 10),
+      serviceable: false,
+      city: "Unknown",
+      state: "Unknown",
+      estimatedDeliveryDays: 0,
+      courierPartner: "None",
+      codAvailable: false,
+      rate: 0,
+      chargeableWeightKg,
+      source: "fallback_matrix",
+    };
+  }
+
+  const cacheKey = `pincode:${cleanPin}:${chargeableWeightKg}`;
+
+  // Check Layer 1: In-memory Process Cache
+  const cached = memoryServiceabilityCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+    return { ...cached.data, source: "cache" };
+  }
 
   // Validate Pan-India 6-digit pincode & regional tier
   const isGujarat = isValidGujaratPincode(cleanPin);
-  const isValidPin = isValidIndianPincode(cleanPin);
 
   let result: ServiceabilityResult;
 
@@ -145,7 +161,13 @@ export async function getShiprocketServiceability(
     };
   }
 
-  // Store into memory cache
+  // Store into bounded memory cache (LRU/FIFO eviction)
+  if (!memoryServiceabilityCache.has(cacheKey) && memoryServiceabilityCache.size >= MAX_SERVICEABILITY_CACHE_ENTRIES) {
+    const oldestKey = memoryServiceabilityCache.keys().next().value;
+    if (oldestKey) {
+      memoryServiceabilityCache.delete(oldestKey);
+    }
+  }
   memoryServiceabilityCache.set(cacheKey, { data: result, cachedAt: Date.now() });
 
   return result;

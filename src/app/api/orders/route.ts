@@ -68,7 +68,13 @@ export async function POST(request: Request) {
     const currentUserId = authenticatedUser?.id || GUEST_SYSTEM_USER_ID;
 
     // 2. Parse and Validate Request Payload
-    const body = (await request.json()) as CreateOrderPayload;
+    const body = (await request.json().catch(() => null)) as CreateOrderPayload | null;
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { success: false, message: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
     const {
       shipping_address_id,
       shipping_address_snapshot,
@@ -209,18 +215,23 @@ export async function POST(request: Request) {
     );
 
     // Fetch verified prices & stock from database
-    const priceMap = new Map<string, { price: number; inDb: boolean; stockCount: number | null }>();
+    const priceMap = new Map<
+      string,
+      { price: number; name: string; imageUrl: string | null; inDb: boolean; stockCount: number | null }
+    >();
     if (productIds.length > 0) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, price, stock_count")
+          .select("id, name, price, image_url, stock_count")
           .in("id", productIds);
 
         if (dbProducts) {
           for (const p of dbProducts) {
             priceMap.set(p.id, {
               price: Number(p.price),
+              name: String(p.name || "Avsaraa Piece"),
+              imageUrl: typeof p.image_url === "string" ? p.image_url : null,
               inDb: true,
               stockCount: p.stock_count == null ? null : Number(p.stock_count),
             });
@@ -285,10 +296,23 @@ export async function POST(request: Request) {
       const totalPrice = verifiedPrice * quantity;
       rawSubtotal += totalPrice;
 
+      const safeClientName =
+        typeof item.product_name === "string" ? item.product_name.replace(/[<>]/g, "").trim().slice(0, 200) : "";
+      const canonicalProductName =
+        safeClientName && safeClientName.startsWith(verified.name) ? safeClientName : verified.name;
+      const SAFE_IMAGE_URL_REGEX = /^(\/images\/|https:\/\/)/i;
+      const clientImg = typeof item.image_url === "string" ? item.image_url.trim() : "";
+      const canonicalImageUrl =
+        verified.imageUrl && SAFE_IMAGE_URL_REGEX.test(verified.imageUrl)
+          ? verified.imageUrl
+          : clientImg && SAFE_IMAGE_URL_REGEX.test(clientImg) && !clientImg.toLowerCase().includes(".svg")
+          ? clientImg
+          : "/images/botanical_flowers.jpg";
+
       sanitizedItems.push({
         product_id: verified.inDb ? item.product_id : undefined,
-        product_name: item.product_name,
-        image_url: item.image_url || "/images/botanical_flowers.jpg",
+        product_name: canonicalProductName,
+        image_url: canonicalImageUrl,
         size: item.size || "Standard",
         color: item.color || "Default",
         tailored_blouse: Boolean(item.tailored_blouse),
@@ -354,9 +378,18 @@ export async function POST(request: Request) {
     estDelivery.setDate(estDelivery.getDate() + 3);
 
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const sanitizedAddressId = shipping_address_id && isUuid.test(shipping_address_id)
-      ? shipping_address_id
-      : null;
+    let sanitizedAddressId: string | null = null;
+    if (!isGuest && authenticatedUser?.id && shipping_address_id && isUuid.test(shipping_address_id)) {
+      const { data: ownedAddress } = await adminClient
+        .from("addresses")
+        .select("id")
+        .eq("id", shipping_address_id)
+        .eq("user_id", authenticatedUser.id)
+        .maybeSingle();
+      if (ownedAddress?.id) {
+        sanitizedAddressId = ownedAddress.id;
+      }
+    }
 
     const baseOrderPayload = {
       user_id: currentUserId,
@@ -459,9 +492,26 @@ export async function POST(request: Request) {
       }
     }
 
-    // Single-use proof token deduplication: consume tokens only after stock deduction succeeds
+    // Single-use proof token deduplication: atomically consume in Redis AFTER stock deduction succeeds
     if (body.verification_tokens) {
-      await consumeContactProofTokens(body.verification_tokens, adminClient);
+      const consumeResult = await consumeContactProofTokens(body.verification_tokens);
+      if (!consumeResult.success && consumeResult.duplicate) {
+        for (const item of dbBackedItems) {
+          if (item.product_id) {
+            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+          }
+        }
+        await adminClient.from("orders").delete().eq("id", dbOrder.id);
+        return NextResponse.json(
+          {
+            success: false,
+            code: "TOKEN_ALREADY_USED",
+            message:
+              "This WhatsApp or Email verification code has already been used for an order. Please verify again.",
+          },
+          { status: 400 }
+        );
+      }
     }
 
     // Insert payment record
@@ -501,6 +551,20 @@ export async function POST(request: Request) {
       );
     }
 
+    const responseOrder = (() => {
+      if (
+        finalOrderWithItems.shipping_address_snapshot &&
+        typeof finalOrderWithItems.shipping_address_snapshot === "object"
+      ) {
+        const cleanedSnap = {
+          ...(finalOrderWithItems.shipping_address_snapshot as unknown as Record<string, unknown>),
+        };
+        delete cleanedSnap.verification_tokens;
+        return { ...finalOrderWithItems, shipping_address_snapshot: cleanedSnap };
+      }
+      return finalOrderWithItems;
+    })();
+
     return NextResponse.json({
       success: true,
       message: "Order placed successfully!",
@@ -508,12 +572,14 @@ export async function POST(request: Request) {
         ...financials,
         inclusive_gst_rate: "5%",
       },
-      order: finalOrderWithItems,
+      order: responseOrder,
     });
   } catch (err: unknown) {
     console.error("Order creation unexpected error:", err);
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, message: "Unable to place order right now. Please try again." },
+      { status: 500 }
+    );
   }
 }
 
@@ -560,7 +626,7 @@ export async function GET() {
       return NextResponse.json({ success: true, orders: [] });
     }
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Error fetching orders";
-    return NextResponse.json({ success: false, message, orders: [] }, { status: 500 });
+    console.error("Orders GET error:", err);
+    return NextResponse.json({ success: false, message: "Error fetching orders", orders: [] }, { status: 500 });
   }
 }

@@ -99,12 +99,8 @@ export async function checkDbRateLimit(
       resetSeconds,
     };
   } catch (err) {
-    console.warn("[RateLimit] Redis rate limit notice:", err);
-    return {
-      allowed: true,
-      remaining: Math.max(0, maxAttempts - 1),
-      resetSeconds: windowSeconds,
-    };
+    console.warn("[RateLimit] Redis rate limit fallback engaged:", err);
+    return checkInMemoryRateLimit(identifier, maxAttempts, windowSeconds);
   }
 }
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { processedWebhooksMemory } from "@/lib/webhooks";
+import { processedWebhooksMemory, markWebhookProcessed } from "@/lib/webhooks";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
 import { deductInventory } from "@/lib/inventory";
 import { incrementCouponUsage } from "@/lib/couponManager";
@@ -73,7 +73,9 @@ export async function POST(request: Request) {
       headerEventId ||
       event.id ||
       event.event_id ||
-      (paymentEntity?.id ? `${paymentEntity.id}:${String(event.event || "evt")}` : `evt_${Date.now()}`)
+      (paymentEntity?.id
+        ? `${paymentEntity.id}:${String(event.event || "evt")}`
+        : `evt_${crypto.createHash("sha256").update(rawBody).digest("hex").slice(0, 24)}`)
     );
 
     // 2. Webhook Deduplication: Handle Code 23505 primary key constraint conflict
@@ -107,7 +109,7 @@ export async function POST(request: Request) {
       });
 
       if (dedupErr && dedupErr.code === "23505") {
-        processedWebhooksMemory.add(eventId);
+        markWebhookProcessed(eventId);
         return NextResponse.json({
           success: true,
           message: "Duplicate webhook event acknowledged without re-processing.",
@@ -158,6 +160,17 @@ export async function POST(request: Request) {
         }
 
         if (existingOrder) {
+          const paidCurrency = String(paymentEntity?.currency || "INR").toUpperCase();
+          if (paidCurrency !== "INR") {
+            console.error(
+              `Security Alert: Razorpay webhook currency mismatch for order ${actualOrderId}. Received: ${paidCurrency}`
+            );
+            return NextResponse.json(
+              { success: false, error: "Invalid payment currency for INR order." },
+              { status: 400 }
+            );
+          }
+
           const paidAmountPaise = Number(paymentEntity?.amount || 0);
           const expectedAmountPaise = Math.round(Number(existingOrder.total_amount) * 100);
 
@@ -266,10 +279,10 @@ export async function POST(request: Request) {
             await incrementCouponUsage(adminClient, updatedOrder.coupon_code);
           }
 
-          // Single-use proof token deduplication: consume tokens now that payment is confirmed
+          // Single-use proof token deduplication: consume tokens in Redis now that payment is confirmed
           const snapshot = updatedOrder.shipping_address_snapshot as { verification_tokens?: { phone_token?: string; email_token?: string } } | null;
           if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
-            await consumeContactProofTokens(snapshot.verification_tokens, adminClient);
+            await consumeContactProofTokens(snapshot.verification_tokens);
           }
 
           // Asynchronous email dispatch (Customer GST Tax Invoice + Admin Alert)
@@ -299,7 +312,7 @@ export async function POST(request: Request) {
       }
     }
 
-    processedWebhooksMemory.add(eventId);
+    markWebhookProcessed(eventId);
 
     return NextResponse.json({
       success: true,
@@ -307,7 +320,7 @@ export async function POST(request: Request) {
       eventId,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Razorpay webhook processing error:", err);
+    return NextResponse.json({ success: false, error: "Webhook processing failed." }, { status: 500 });
   }
 }

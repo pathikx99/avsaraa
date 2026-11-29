@@ -86,7 +86,12 @@ describe("Security Architecture & Cryptographic Verification Tests", () => {
     assert.strictEqual(isSuperAdminEmail("web.avsaraa@gmail.com"), true);
     assert.strictEqual(isSuperAdminEmail("contact.avsaraa@gmail.com"), true);
     assert.strictEqual(isSuperAdminEmail("admin@avsaraa.com"), true);
-    assert.strictEqual(isSuperAdminUser({ email: "web.avsaraa@gmail.com" }), true);
+    assert.strictEqual(
+      isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: "2026-01-01T00:00:00Z" }),
+      true
+    );
+    // Unconfirmed email_confirmed_at: undefined must be rejected
+    assert.strictEqual(isSuperAdminUser({ email: "web.avsaraa@gmail.com" }), false);
 
     // 3. Reject regular patron or malicious user
     assert.strictEqual(isSuperAdminUser({ app_metadata: { role: "customer" }, email: "customer@gmail.com" }), false);

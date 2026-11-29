@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { headers } from "next/headers";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { verifyAndConsumeOtpCode, deleteOtpCode } from "@/lib/otpStore";
 import { validateCsrfOrigin } from "@/lib/csrf";
@@ -16,8 +17,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const { contact, otp, purpose } = body;
+
+    const headerList = await headers();
+    const forwardedFor = headerList.get("x-forwarded-for");
+    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ipRateCheck = await checkDbRateLimit(`otp-verify-ip:${ip}`, 25, 300);
+    if (!ipRateCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Too many verification attempts from this network. Please retry in ${ipRateCheck.resetSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
 
     let cleanContact = String(contact || "").trim();
     const cleanOtp = String(otp || "").trim();
@@ -102,7 +120,7 @@ export async function POST(request: Request) {
       token: proofToken,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("OTP verification error:", err);
+    return NextResponse.json({ success: false, error: "OTP verification failed." }, { status: 500 });
   }
 }

@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { processedWebhooksMemory } from "@/lib/webhooks";
+import {
+  processedWebhooksMemory,
+  markWebhookProcessed,
+  mapShiprocketStatusToOrderStatus,
+} from "@/lib/webhooks";
 
 function timingSafeMatch(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf-8");
@@ -69,10 +73,15 @@ export async function POST(request: Request) {
     const fallbackParts = [
       event.awb || event.tracking_number,
       event.current_status,
-      event.current_timestamp || event.etd || event.updated_at || String(Date.now()),
+      event.current_timestamp || event.etd || event.updated_at,
     ].filter(Boolean);
+    const deterministicHash = crypto
+      .createHash("sha256")
+      .update(JSON.stringify(event))
+      .digest("hex")
+      .slice(0, 24);
     const eventId = String(
-      event.event_id || (fallbackParts.length > 0 ? fallbackParts.join(":") : `ship_${Date.now()}`)
+      event.event_id || (fallbackParts.length >= 2 ? fallbackParts.join(":") : `ship_${deterministicHash}`)
     );
 
     // Deduplication via in-memory and database
@@ -94,7 +103,7 @@ export async function POST(request: Request) {
       });
 
       if (dedupErr && dedupErr.code === "23505") {
-        processedWebhooksMemory.add(eventId);
+        markWebhookProcessed(eventId);
         return NextResponse.json({
           success: true,
           message: "Duplicate Shiprocket event handled.",
@@ -105,31 +114,9 @@ export async function POST(request: Request) {
       // Memory fallback
     }
 
-    // Map Shiprocket status to Avsaraa order_status
+    // Map Shiprocket status to Avsaraa order_status using safe exact/negative-aware mapper
     const orderId = event.order_id || event.custom_order_id;
-    const currentStatus = String(event.current_status || "").toUpperCase();
-
-    let mappedStatus: string | null = null;
-    if (currentStatus.includes("DELIVERED")) {
-      mappedStatus = "Delivered";
-    } else if (currentStatus.includes("OUT FOR DELIVERY")) {
-      mappedStatus = "Out for Delivery";
-    } else if (
-      currentStatus.includes("IN TRANSIT") ||
-      currentStatus.includes("DISPATCHED") ||
-      currentStatus.includes("PICKED UP") ||
-      currentStatus.includes("SHIPPED")
-    ) {
-      mappedStatus = "Dispatched";
-    } else if (
-      currentStatus.includes("MANIFEST") ||
-      currentStatus.includes("AWB ASSIGNED") ||
-      currentStatus.includes("PROCESSING")
-    ) {
-      mappedStatus = "Processing";
-    } else if (currentStatus.includes("CANCEL")) {
-      mappedStatus = "Cancelled";
-    }
+    const mappedStatus = mapShiprocketStatusToOrderStatus(event.current_status);
 
     if (orderId && mappedStatus) {
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
@@ -173,7 +160,8 @@ export async function POST(request: Request) {
           let updateQuery = adminClient
             .from("orders")
             .update(updatePayload)
-            .eq("id", existingOrder.id);
+            .eq("id", existingOrder.id)
+            .eq("order_status", existingOrder.order_status);
 
           if (mappedStatus === "Cancelled") {
             updateQuery = updateQuery.neq("order_status", "Cancelled");
@@ -208,7 +196,7 @@ export async function POST(request: Request) {
       }
     }
 
-    processedWebhooksMemory.add(eventId);
+    markWebhookProcessed(eventId);
 
     return NextResponse.json({
       success: true,
@@ -216,7 +204,7 @@ export async function POST(request: Request) {
       eventId,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Shiprocket webhook error:", err);
+    return NextResponse.json({ success: false, error: "Webhook processing failed." }, { status: 500 });
   }
 }

@@ -65,7 +65,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const {
       product_id,
       product_name = "Luxury Handloom Saree",
@@ -80,6 +83,7 @@ export async function POST(request: Request) {
     // 1. Detect Authenticated User Session (never trust a client-supplied user_id)
     let authUserId: string | null = null;
     let authUserEmail: string | null = null;
+    let isVerifiedUserEmail = false;
     try {
       const serverClient = await createSupabaseServerClient();
       let user = (await serverClient.auth.getUser()).data.user;
@@ -98,6 +102,8 @@ export async function POST(request: Request) {
       if (user) {
         authUserId = user.id;
         authUserEmail = user.email || authUserEmail;
+        const isGoogleOAuth = user.app_metadata?.provider === "google";
+        isVerifiedUserEmail = Boolean(user.email_confirmed_at || isGoogleOAuth);
       }
     } catch {
       // Unauthenticated session fallback
@@ -186,7 +192,7 @@ export async function POST(request: Request) {
         }
       }
 
-      if (authUserEmail && !authUserEmail.endsWith("@phone.avsaraa.in")) {
+      if (authUserEmail && isVerifiedUserEmail && !authUserEmail.endsWith("@phone.avsaraa.in")) {
         const cleanEmail = authUserEmail.toLowerCase().trim();
         const { data: emailMatchedOrders } = await adminClient
           .from("orders")
@@ -252,12 +258,21 @@ export async function POST(request: Request) {
       );
     }
 
+    const safeReview = data
+      ? (() => {
+          const cloned = { ...(data as Record<string, unknown>) };
+          delete cloned.customer_email;
+          delete cloned.user_id;
+          return cloned;
+        })()
+      : null;
+
     return NextResponse.json({
       success: true,
       message: verifiedPurchase
         ? "Thank you! Your verified review and photos have been published."
         : "Thank you for sharing your review! Our atelier concierge will review and publish your feedback shortly.",
-      review: data,
+      review: safeReview,
     });
   } catch (err: unknown) {
     console.error("Reviews POST exception:", err);

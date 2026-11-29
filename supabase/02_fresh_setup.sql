@@ -30,7 +30,7 @@ VALUES
         'items',
         true,
         52428800, -- 50 MB limit
-        ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml']
+        ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif']
     ),
     (
         'avatars',

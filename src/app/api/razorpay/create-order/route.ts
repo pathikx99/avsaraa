@@ -10,7 +10,7 @@ import {
 } from "@/lib/financials";
 import { validateCouponEngine } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import {
   validateOrderContacts,
   isContactProofTokenConsumed,
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
 
     const forwarded = request.headers.get("x-forwarded-for");
     const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
-    const rateCheck = checkRateLimit(`razorpay-create-order:${ip}`, 15, 60);
+    const rateCheck = await checkDbRateLimit(`razorpay-create-order:${ip}`, 15, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: `Too many payment creation attempts. Please retry in ${rateCheck.resetSeconds}s.` },
@@ -49,7 +49,13 @@ export async function POST(request: Request) {
     }
     const isGuest = !user;
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { success: false, message: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
     const {
       shipping_address_id,
       shipping_address_snapshot,
@@ -170,20 +176,24 @@ export async function POST(request: Request) {
       )
     );
 
-    const priceMap = new Map<string, { price: number; name: string; inDb: boolean; stockCount: number | null }>();
+    const priceMap = new Map<
+      string,
+      { price: number; name: string; imageUrl: string | null; inDb: boolean; stockCount: number | null }
+    >();
 
     if (productIds.length > 0) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, price, name, stock_count")
+          .select("id, price, name, image_url, stock_count")
           .in("id", productIds);
 
         if (dbProducts) {
           for (const p of dbProducts) {
             priceMap.set(p.id, {
               price: Number(p.price),
-              name: p.name,
+              name: String(p.name || "Avsaraa Piece"),
+              imageUrl: typeof p.image_url === "string" ? p.image_url : null,
               inDb: true,
               stockCount: p.stock_count == null ? null : Number(p.stock_count),
             });
@@ -260,11 +270,24 @@ export async function POST(request: Request) {
       const totalPrice = verifiedPrice * quantity;
       rawSubtotal += totalPrice;
 
+      const safeClientName =
+        typeof item.product_name === "string" ? item.product_name.replace(/[<>]/g, "").trim().slice(0, 200) : "";
+      const canonicalProductName =
+        safeClientName && safeClientName.startsWith(verified.name) ? safeClientName : verified.name;
+      const SAFE_IMAGE_URL_REGEX = /^(\/images\/|https:\/\/)/i;
+      const clientImg = typeof item.image_url === "string" ? item.image_url.trim() : "";
+      const canonicalImageUrl =
+        verified.imageUrl && SAFE_IMAGE_URL_REGEX.test(verified.imageUrl)
+          ? verified.imageUrl
+          : clientImg && SAFE_IMAGE_URL_REGEX.test(clientImg) && !clientImg.toLowerCase().includes(".svg")
+          ? clientImg
+          : "/images/botanical_flowers.jpg";
+
       sanitizedItems.push({
         product_id: verified.inDb ? item.product_id : null,
         catalog_product_id: item.product_id,
-        product_name: item.product_name || verified.name,
-        image_url: item.image_url || "/images/botanical_flowers.jpg",
+        product_name: canonicalProductName,
+        image_url: canonicalImageUrl,
         size: item.size || "Standard Size",
         color: item.color || "Default",
         tailored_blouse: Boolean(item.tailored_blouse),
@@ -327,10 +350,18 @@ export async function POST(request: Request) {
     const paymentStatus: PaymentStatus = "Pending";
 
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const sanitizedAddressId =
-      shipping_address_id && isUuid.test(shipping_address_id)
-        ? shipping_address_id
-        : null;
+    let sanitizedAddressId: string | null = null;
+    if (!isGuest && user?.id && shipping_address_id && isUuid.test(shipping_address_id)) {
+      const { data: ownedAddress } = await adminClient
+        .from("addresses")
+        .select("id")
+        .eq("id", shipping_address_id)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (ownedAddress?.id) {
+        sanitizedAddressId = ownedAddress.id;
+      }
+    }
 
     const estDelivery = new Date();
     estDelivery.setDate(estDelivery.getDate() + 3);
@@ -583,12 +614,23 @@ export async function POST(request: Request) {
         .digest("hex");
     }
 
+    const responseOrder = (() => {
+      if (
+        createdOrder.shipping_address_snapshot &&
+        typeof createdOrder.shipping_address_snapshot === "object"
+      ) {
+        const cleanedSnap = {
+          ...(createdOrder.shipping_address_snapshot as unknown as Record<string, unknown>),
+        };
+        delete cleanedSnap.verification_tokens;
+        return { ...createdOrder, shipping_address_snapshot: cleanedSnap, order_items: createdItems };
+      }
+      return { ...createdOrder, order_items: createdItems };
+    })();
+
     return NextResponse.json({
       success: true,
-      order: {
-        ...createdOrder,
-        order_items: createdItems,
-      },
+      order: responseOrder,
       razorpay_order_id: razorpayOrderId,
       amount: amountInPaise,
       currency: "INR",
@@ -600,7 +642,9 @@ export async function POST(request: Request) {
     });
   } catch (err: unknown) {
     console.error("Razorpay create-order unexpected error:", err);
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, message: "Unable to create payment order right now. Please try again." },
+      { status: 500 }
+    );
   }
 }

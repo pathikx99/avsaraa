@@ -5,6 +5,7 @@ import { normalizePhoneNumber } from "@/lib/phoneUtils";
 import crypto from "crypto";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { storeOtpCode, deleteOtpCode } from "@/lib/otpStore";
+import { headers } from "next/headers";
 import { validateCsrfOrigin } from "@/lib/csrf";
 
 export async function POST(request: Request) {
@@ -18,8 +19,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const { contact, channel = "email" } = body;
+
+    const headerList = await headers();
+    const forwardedFor = headerList.get("x-forwarded-for");
+    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ipRateCheck = await checkDbRateLimit(`otp-send-ip:${ip}`, 20, 300);
+    if (!ipRateCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Too many OTP requests from this network. Please wait ${ipRateCheck.resetSeconds} seconds.`,
+        },
+        { status: 429 }
+      );
+    }
 
     let cleanContact = String(contact || "").trim();
     if (!cleanContact || cleanContact.length < 5) {
