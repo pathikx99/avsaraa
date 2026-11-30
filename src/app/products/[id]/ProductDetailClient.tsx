@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { DetailedProduct, fetchRelatedProducts } from "@/lib/productDetailData";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
-import { formatINR } from "@/lib/productUtils";
+import { formatINR, getProductCategories } from "@/lib/productUtils";
 import { isValidGujaratPincode, isValidIndianPincode } from "@/lib/financials";
 import { BodyProfile } from "@/types/bodyProfile";
 import { recommendSizeForProduct } from "@/lib/sizeRecommendation";
@@ -305,6 +305,16 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       product.color_variants?.[0]
     );
   }, [product.color_variants, selectedColor]);
+
+  const activeVariantSku = useMemo(() => {
+    if (activeColorVariant?.sizes && selectedSize) {
+      const sizeMatch = activeColorVariant.sizes.find(
+        (s) => s.size.toLowerCase().trim() === selectedSize.toLowerCase().trim()
+      );
+      if (sizeMatch?.sku) return sizeMatch.sku;
+    }
+    return product.sku;
+  }, [activeColorVariant, selectedSize, product.sku]);
 
   const allAvailableSizes = useMemo(() => {
     if (selectedColor && activeColorVariant?.sizes && activeColorVariant.sizes.length > 0) {
@@ -1027,21 +1037,24 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
             {/* Category Crest & SKU + Relocated Modern Share Button */}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", marginBottom: "8px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <span
-                  style={{
-                    fontSize: "10.5px",
-                    fontWeight: 600,
-                    letterSpacing: "0.13em",
-                    textTransform: "uppercase",
-                    color: "#866951",
-                    padding: "4px 10px",
-                    borderRadius: "999px",
-                    backgroundColor: "#F2EBE3",
-                  }}
-                >
-                  {product.category}
-                </span>
-                {product.sku && (
+                {getProductCategories(product).map((catLabel) => (
+                  <span
+                    key={catLabel}
+                    style={{
+                      fontSize: "10.5px",
+                      fontWeight: 600,
+                      letterSpacing: "0.13em",
+                      textTransform: "uppercase",
+                      color: "#866951",
+                      padding: "4px 10px",
+                      borderRadius: "999px",
+                      backgroundColor: "#F2EBE3",
+                    }}
+                  >
+                    {catLabel}
+                  </span>
+                ))}
+                {activeVariantSku && (
                   <span
                     style={{
                       fontSize: "10.5px",
@@ -1051,7 +1064,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                       color: "#6E5B4E",
                     }}
                   >
-                    SKU: {product.sku}
+                    SKU: {activeVariantSku}
                   </span>
                 )}
                 {(product.occasion_tags || [])

@@ -6,6 +6,7 @@ export const FREE_DELIVERY_THRESHOLD = Number.POSITIVE_INFINITY; // Automatic fr
 export const STANDARD_COURIER_FEE = 250;
 export const COD_SURCHARGE = 20;
 export const GST_RATE = 0.05; // 5% inclusive GST
+export const VALID_GST_RATES = [0, 2.5, 5, 9, 18] as const;
 
 /**
  * Validates Indian 6-digit pincode format (100000 to 999999, Pan-India delivery).
@@ -28,25 +29,27 @@ export function isValidGujaratPincode(pincode: string | number | undefined | nul
 }
 
 /**
- * Calculates server-side inclusive 5% GST without rounding drift.
- * Tax = (Amount * 0.05) / 1.05
+ * Calculates server-side inclusive GST without rounding drift (defaults to 5%).
+ * Tax = (Amount * Rate) / (1 + Rate)
  */
-export function computeInclusiveGst(amount: number): {
+export function computeInclusiveGst(amount: number, gstPercent = 5): {
   taxableAmount: number;
   gstAmount: number;
   rate: number;
 } {
+  const safePercent = Number.isFinite(gstPercent) && gstPercent >= 0 ? gstPercent : 5;
+  const effectiveRate = safePercent / 100;
   const safeAmount = Math.max(0, Number(amount) || 0);
   if (safeAmount === 0) {
-    return { taxableAmount: 0, gstAmount: 0, rate: GST_RATE };
+    return { taxableAmount: 0, gstAmount: 0, rate: effectiveRate };
   }
-  const gstRaw = (safeAmount * GST_RATE) / (1 + GST_RATE);
+  const gstRaw = (safeAmount * effectiveRate) / (1 + effectiveRate);
   const gstAmount = Math.round(gstRaw * 100) / 100;
   const taxableAmount = Math.round((safeAmount - gstAmount) * 100) / 100;
   return {
     taxableAmount,
     gstAmount,
-    rate: GST_RATE,
+    rate: effectiveRate,
   };
 }
 

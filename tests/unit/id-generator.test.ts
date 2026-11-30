@@ -7,6 +7,10 @@ import {
   extractTrailingSequence,
   generateSequentialOrderNumber,
   generateSequentialProductSkus,
+  formatColorSkuCode,
+  formatSizeSkuCode,
+  formatVariantSku,
+  populateVariantSkus,
 } from "../../src/lib/idGenerator.ts";
 
 describe("Systematic, Sequential & Chronological ID Generator Tests", () => {
@@ -101,5 +105,42 @@ describe("Systematic, Sequential & Chronological ID Generator Tests", () => {
       "CUSTOM-DRS-99",
       "AVS-MEN-2611-0004",
     ]);
+  });
+
+  it("Formats variant SKUs as AVS-<CAT3>-<COL3>-<SIZE>-0001 and populates per-colour-size SKUs", () => {
+    assert.equal(formatColorSkuCode("Pure White"), "WHT");
+    assert.equal(formatColorSkuCode("Crimson Red"), "CRM");
+    assert.equal(formatColorSkuCode("Peacock Teal", "PKT"), "PKT");
+    assert.equal(formatSizeSkuCode("Free Size"), "FS");
+    assert.equal(formatSizeSkuCode("38 (S)"), "38");
+    assert.equal(formatVariantSku("Dresses", "Pure White", "M", 1), "AVS-DRS-WHT-M-0001");
+    assert.equal(formatVariantSku("Sarees", "Crimson Red", "Free Size", 12), "AVS-SAR-CRM-FS-0012");
+
+    const { colorVariants, primarySku } = populateVariantSkus(
+      "Dresses",
+      [
+        {
+          name: "Pure White",
+          hex: "#FAF9F6",
+          sizes: [
+            { size: "S", stock: 5 },
+            { size: "M", stock: 10 },
+          ],
+        },
+        {
+          name: "Midnight Black",
+          hex: "#1C1917",
+          sizes: [{ size: "M", stock: 7 }],
+        },
+      ],
+      4
+    );
+
+    assert.equal(primarySku, "AVS-DRS-WHT-S-0004");
+    assert.equal(colorVariants[0].code, "WHT");
+    assert.equal(colorVariants[0].sizes?.[0].sku, "AVS-DRS-WHT-S-0004");
+    assert.equal(colorVariants[0].sizes?.[1].sku, "AVS-DRS-WHT-M-0004");
+    assert.equal(colorVariants[1].code, "BLK");
+    assert.equal(colorVariants[1].sizes?.[0].sku, "AVS-DRS-BLK-M-0004");
   });
 });

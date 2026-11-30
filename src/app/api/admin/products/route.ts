@@ -5,18 +5,57 @@ import { ensureColorwayImagesForProduct } from "@/lib/colorwayGenerator";
 import { invalidateProductsCache } from "@/app/api/products/route";
 import { sortProductsByShowcase, saveShowcaseOrderedIds } from "@/lib/showcaseOrderManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
-import { generateSequentialProductSkus } from "@/lib/idGenerator";
+import {
+  extractTrailingSequence,
+  formatVariantSku,
+  populateVariantSkus,
+  resolveNextStyleSequence,
+} from "@/lib/idGenerator";
 import { normalizeProducts } from "@/lib/productUtils";
+import { dispatchBackInStockAlerts } from "@/lib/backInStockNotifier";
+import { GST_RATE_OPTIONS, PRODUCT_CATEGORIES } from "@/types/product";
 
-const VALID_CATEGORIES = [
-  "Sarees",
-  "Dresses",
-  "Co-ords",
-  "Men's Wear",
-  "New Arrivals",
-  "Occasion Wear",
-];
+const VALID_CATEGORIES: string[] = [...PRODUCT_CATEGORIES];
+const VALID_GST_RATES = new Set<number>(GST_RATE_OPTIONS);
 const SAFE_URL_REGEX = /^(\/|https?:\/\/)/i;
+
+function resolveCategoriesPayload(
+  primaryInput: unknown,
+  multiInput: unknown
+): { primary: string; all: string[] } | null {
+  const candidates: string[] = [];
+  if (typeof primaryInput === "string" && primaryInput.trim()) {
+    candidates.push(primaryInput.trim());
+  }
+  if (Array.isArray(multiInput)) {
+    for (const c of multiInput) {
+      if (typeof c === "string" && c.trim()) {
+        candidates.push(c.trim());
+      }
+    }
+  } else if (typeof multiInput === "string" && multiInput.trim()) {
+    for (const c of multiInput.split(",")) {
+      if (c.trim()) candidates.push(c.trim());
+    }
+  }
+
+  const validAll: string[] = [];
+  for (const c of candidates) {
+    if (!VALID_CATEGORIES.includes(c)) {
+      return null;
+    }
+    if (!validAll.includes(c)) validAll.push(c);
+  }
+  if (validAll.length === 0) return null;
+  return { primary: validAll[0], all: validAll };
+}
+
+function parseOptionalGstRate(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || !VALID_GST_RATES.has(num)) return NaN;
+  return num;
+}
 
 export async function GET() {
   try {
@@ -89,13 +128,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const skuBatch = await generateSequentialProductSkus(
-      supabaseAdmin,
-      rawItems.map((item) => ({
-        category: String(item.category || "").trim(),
-        explicitSku: typeof item.sku === "string" ? item.sku : null,
-      }))
-    );
+    let nextStyleSeq = await resolveNextStyleSequence(supabaseAdmin);
 
     const validatedPayloads: Record<string, unknown>[] = [];
     for (let i = 0; i < rawItems.length; i++) {
@@ -110,12 +143,24 @@ export async function POST(request: Request) {
         );
       }
 
-      const category = String(item.category || "").trim();
-      if (!VALID_CATEGORIES.includes(category)) {
+      const resolvedCats = resolveCategoriesPayload(item.category, item.categories);
+      if (!resolvedCats) {
         return NextResponse.json(
           {
             success: false,
-            error: `${prefix}Invalid category "${category}". Must be one of: ${VALID_CATEGORIES.join(", ")}`,
+            error: `${prefix}Invalid category. Must be one or more of: ${VALID_CATEGORIES.join(", ")}`,
+          },
+          { status: 400 }
+        );
+      }
+      const category = resolvedCats.primary;
+
+      const parsedGstRate = parseOptionalGstRate(item.gst_rate);
+      if (Number.isNaN(parsedGstRate)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `${prefix}Invalid GST rate. Must be one of: ${GST_RATE_OPTIONS.join(", ")}%`,
           },
           { status: 400 }
         );
@@ -156,6 +201,21 @@ export async function POST(request: Request) {
       if (Array.isArray(item.occasion_tags)) insertPayload.occasion_tags = item.occasion_tags;
       if (gallery.length > 0) insertPayload.gallery_images = gallery;
 
+      let parsedSizes: string[] = [];
+      if (Array.isArray(item.available_sizes)) {
+        parsedSizes = item.available_sizes.map((s) => String(s).trim()).filter(Boolean);
+        insertPayload.available_sizes = parsedSizes;
+      } else if (typeof item.available_sizes === "string") {
+        parsedSizes = item.available_sizes
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        insertPayload.available_sizes = parsedSizes;
+      }
+
+      const explicitSku = typeof item.sku === "string" && item.sku.trim() ? item.sku.trim() : "";
+      const styleSeqForItem = extractTrailingSequence(explicitSku) || nextStyleSeq++;
+
       let colors = item.color_variants;
       if (typeof colors === "string" && colors.trim().startsWith("[")) {
         try {
@@ -164,31 +224,31 @@ export async function POST(request: Request) {
           // ignore
         }
       }
+
+      let primarySku = explicitSku || formatVariantSku(category, "Default", parsedSizes[0] || "FS", styleSeqForItem);
       if (Array.isArray(colors)) {
-        insertPayload.color_variants = ensureColorwayImagesForProduct(
+        const withImages = ensureColorwayImagesForProduct(
           image_url.trim(),
           gallery,
           colors
         );
-      }
-
-      if (Array.isArray(item.available_sizes)) {
-        insertPayload.available_sizes = item.available_sizes;
-      } else if (typeof item.available_sizes === "string") {
-        insertPayload.available_sizes = item.available_sizes
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
+        const skuResult = populateVariantSkus(category, withImages, styleSeqForItem, parsedSizes);
+        insertPayload.color_variants = skuResult.colorVariants;
+        if (!explicitSku && skuResult.primarySku) {
+          primarySku = skuResult.primarySku;
+        }
       }
 
       if (item.fabric) insertPayload.fabric = String(item.fabric).trim();
       if (item.weave) insertPayload.weave = String(item.weave).trim();
       const specs = (item.specifications && typeof item.specifications === "object") ? { ...(item.specifications as Record<string, unknown>) } : {};
+      specs.categories = resolvedCats.all;
       if (item.size_inventory && typeof item.size_inventory === "object") {
         specs.size_inventory = item.size_inventory;
       }
-      specs.sku = skuBatch[i] || (item.sku ? String(item.sku).trim() : undefined);
+      specs.sku = primarySku;
       if (item.hsn_code) specs.hsn_code = String(item.hsn_code).trim();
+      if (parsedGstRate !== null) specs.gst_rate = parsedGstRate;
       if (item.cluster_origin) specs.cluster_origin = String(item.cluster_origin).trim();
       if (Object.keys(specs).length > 0) {
         insertPayload.specifications = specs;
@@ -274,17 +334,30 @@ export async function PUT(request: Request) {
       updatePayload.name = name.trim();
     }
 
-    if (category !== undefined) {
-      if (!VALID_CATEGORIES.includes(category)) {
+    let resolvedUpdateCategories: { primary: string; all: string[] } | null = null;
+    if (category !== undefined || body.categories !== undefined) {
+      resolvedUpdateCategories = resolveCategoriesPayload(category, body.categories);
+      if (!resolvedUpdateCategories) {
         return NextResponse.json(
           {
             success: false,
-            error: `Invalid category. Must be one of: ${VALID_CATEGORIES.join(", ")}`,
+            error: `Invalid category. Must be one or more of: ${VALID_CATEGORIES.join(", ")}`,
           },
           { status: 400 }
         );
       }
-      updatePayload.category = category;
+      updatePayload.category = resolvedUpdateCategories.primary;
+    }
+
+    const parsedPutGstRate = parseOptionalGstRate(body.gst_rate);
+    if (Number.isNaN(parsedPutGstRate)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Invalid GST rate. Must be one of: ${GST_RATE_OPTIONS.join(", ")}%`,
+        },
+        { status: 400 }
+      );
     }
 
     if (price !== undefined) {
@@ -327,44 +400,70 @@ export async function PUT(request: Request) {
         // ignore
       }
     }
-    if (Array.isArray(putColors)) {
-      const heroUrl = image_url ? image_url.trim() : (body.image_url || "");
-      updatePayload.color_variants = ensureColorwayImagesForProduct(
-        heroUrl,
-        putGallery,
-        putColors
-      );
-    }
-    if (Array.isArray(body.available_sizes)) updatePayload.available_sizes = body.available_sizes;
     const hasSpecUpdates =
       (body.specifications && typeof body.specifications === "object") ||
       (body.size_inventory && typeof body.size_inventory === "object") ||
+      Boolean(resolvedUpdateCategories) ||
+      parsedPutGstRate !== null ||
       Boolean(body.sku) ||
       Boolean(body.hsn_code) ||
       Boolean(body.cluster_origin);
 
-    if (hasSpecUpdates) {
-      let existingSpecs: Record<string, unknown> = {};
-      if (!body.specifications) {
-        const { data: existingProd } = await supabaseAdmin
-          .from("products")
-          .select("specifications")
-          .eq("id", id)
-          .maybeSingle();
-        if (existingProd?.specifications && typeof existingProd.specifications === "object") {
-          existingSpecs = { ...(existingProd.specifications as Record<string, unknown>) };
-        }
+    let existingProdSpecs: Record<string, unknown> = {};
+    let existingProdCategory = resolvedUpdateCategories?.primary || (typeof category === "string" ? category : "Dresses");
+    if (hasSpecUpdates || Array.isArray(putColors)) {
+      const { data: existingProd } = await supabaseAdmin
+        .from("products")
+        .select("category, specifications")
+        .eq("id", id)
+        .maybeSingle();
+      if (existingProd?.category) existingProdCategory = existingProd.category;
+      if (existingProd?.specifications && typeof existingProd.specifications === "object") {
+        existingProdSpecs = { ...(existingProd.specifications as Record<string, unknown>) };
       }
+    }
+
+    const activeCategoryForSku = resolvedUpdateCategories?.primary || existingProdCategory;
+    const explicitPutSku = typeof body.sku === "string" && body.sku.trim() ? body.sku.trim() : "";
+    const existingSeq =
+      extractTrailingSequence(explicitPutSku) ||
+      extractTrailingSequence(typeof existingProdSpecs.sku === "string" ? existingProdSpecs.sku : "") ||
+      (await resolveNextStyleSequence(supabaseAdmin));
+
+    let computedPrimarySku = explicitPutSku;
+    if (Array.isArray(putColors)) {
+      const heroUrl = image_url ? image_url.trim() : (body.image_url || "");
+      const withImages = ensureColorwayImagesForProduct(
+        heroUrl,
+        putGallery,
+        putColors
+      );
+      const putSizes = Array.isArray(body.available_sizes)
+        ? body.available_sizes.map((s: unknown) => String(s).trim()).filter(Boolean)
+        : ["Free Size"];
+      const skuResult = populateVariantSkus(activeCategoryForSku, withImages, existingSeq, putSizes);
+      updatePayload.color_variants = skuResult.colorVariants;
+      if (!computedPrimarySku && skuResult.primarySku) {
+        computedPrimarySku = skuResult.primarySku;
+      }
+    }
+    if (Array.isArray(body.available_sizes)) updatePayload.available_sizes = body.available_sizes;
+
+    if (hasSpecUpdates || computedPrimarySku) {
       const putSpecs =
         body.specifications && typeof body.specifications === "object"
-          ? { ...(body.specifications as Record<string, unknown>) }
-          : existingSpecs;
+          ? { ...existingProdSpecs, ...(body.specifications as Record<string, unknown>) }
+          : { ...existingProdSpecs };
+      if (resolvedUpdateCategories) {
+        putSpecs.categories = resolvedUpdateCategories.all;
+      }
       if (body.size_inventory && typeof body.size_inventory === "object") {
         putSpecs.size_inventory = body.size_inventory;
       }
-      if (body.sku) putSpecs.sku = String(body.sku).trim();
-      if (body.hsn_code) putSpecs.hsn_code = String(body.hsn_code).trim();
-      if (body.cluster_origin) putSpecs.cluster_origin = String(body.cluster_origin).trim();
+      if (computedPrimarySku) putSpecs.sku = computedPrimarySku;
+      if (body.hsn_code !== undefined) putSpecs.hsn_code = String(body.hsn_code).trim();
+      if (parsedPutGstRate !== null) putSpecs.gst_rate = parsedPutGstRate;
+      if (body.cluster_origin !== undefined) putSpecs.cluster_origin = String(body.cluster_origin).trim();
       updatePayload.specifications = putSpecs;
     }
 
@@ -406,9 +505,18 @@ export async function PUT(request: Request) {
     }
 
     invalidateProductsCache();
+
+    let backInStockNotifications = { checked: 0, notifiedCount: 0, emailSentCount: 0, whatsappSentCount: 0 };
+    try {
+      backInStockNotifications = await dispatchBackInStockAlerts(supabaseAdmin, data);
+    } catch (bisErr) {
+      console.warn("Back-in-stock dispatch warning:", bisErr);
+    }
+
     return NextResponse.json({
       success: true,
       data,
+      backInStockNotifications,
       message: "Product updated successfully.",
     });
   } catch (err: unknown) {

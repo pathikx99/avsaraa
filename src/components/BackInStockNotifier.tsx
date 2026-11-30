@@ -32,11 +32,27 @@ export default function BackInStockNotifier({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !email.includes("@")) {
+    const cleanEmail = email.trim();
+    const cleanPhone = phone.trim();
+    const hasEmail = Boolean(cleanEmail);
+    const hasPhone = Boolean(cleanPhone);
+
+    if (!hasEmail && !hasPhone) {
+      setMessage("Please enter your email address or WhatsApp number.");
+      setStatus("error");
+      return;
+    }
+    if (hasEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setMessage("Please enter a valid email address.");
       setStatus("error");
       return;
     }
+    if (hasPhone && cleanPhone.replace(/\D/g, "").length < 10) {
+      setMessage("Please enter a valid 10-digit WhatsApp mobile number.");
+      setStatus("error");
+      return;
+    }
+
     setStatus("sending");
     setMessage("");
     try {
@@ -45,8 +61,8 @@ export default function BackInStockNotifier({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           productId,
-          email: email.trim(),
-          phoneNumber: phone.trim() || undefined,
+          email: cleanEmail || undefined,
+          phoneNumber: cleanPhone || undefined,
           variantName: selectedColor,
           size: selectedSize,
         }),
@@ -54,7 +70,7 @@ export default function BackInStockNotifier({
       const data = await res.json();
       if (res.ok && data.success) {
         setStatus("success");
-        setMessage(data.message || "Subscribed! We'll notify you when it's back in stock.");
+        setMessage(data.message || "Subscribed! We'll notify you via Email / WhatsApp when it's back in stock.");
         setEmail("");
         setPhone("");
       } else {
@@ -161,7 +177,11 @@ export default function BackInStockNotifier({
               Back in Stock Notification
             </h3>
             <p style={{ fontSize: "13px", color: "#6E5B4E", lineHeight: 1.5, marginBottom: "20px" }}>
-              We&rsquo;ll let you know as soon as <strong>{productName}</strong> is available again in your selected size &amp; shade.
+              We&rsquo;ll notify you via Email and/or WhatsApp as soon as <strong>{productName}</strong>
+              {selectedColor || selectedSize ? (
+                <> ({[selectedColor, selectedSize].filter(Boolean).join(" · ")})</>
+              ) : null}{" "}
+              is available again.
             </p>
 
             {status === "success" && (
@@ -204,11 +224,10 @@ export default function BackInStockNotifier({
               <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                    Email Address *
+                    Email Address (Optional if WhatsApp entered)
                   </label>
                   <input
                     type="email"
-                    required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@example.com"
@@ -224,7 +243,7 @@ export default function BackInStockNotifier({
                 </div>
                 <div>
                 <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                  Phone Number (Optional)
+                  WhatsApp Number (Optional if Email entered)
                 </label>
                 <input
                   type="tel"
@@ -242,7 +261,7 @@ export default function BackInStockNotifier({
                   }}
                 />
                 <p style={{ fontSize: "11px", color: "#8E7D70", marginTop: "4px", lineHeight: 1.4 }}>
-                  We will notify you via email (and SMS if provided) the moment it is back in stock.
+                  Enter your Email, WhatsApp number, or both — we&rsquo;ll alert you the moment this piece restocks.
                 </p>
                 </div>
                 <button

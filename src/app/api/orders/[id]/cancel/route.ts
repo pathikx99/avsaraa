@@ -5,6 +5,7 @@ import { verifyAdminSession } from "@/lib/jwtAdmin";
 import { isSuperAdminUser } from "@/lib/adminConstants";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { dispatchBackInStockAlerts } from "@/lib/backInStockNotifier";
 
 export async function POST(
   request: Request,
@@ -126,9 +127,21 @@ export async function POST(
         .select("product_id, quantity")
         .eq("order_id", order.id);
       if (items) {
+        const restoredIds = new Set<string>();
         for (const item of items) {
           if (item.product_id) {
             await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+            restoredIds.add(item.product_id);
+          }
+        }
+        for (const prodId of restoredIds) {
+          const { data: restoredProduct } = await adminClient
+            .from("products")
+            .select("*")
+            .eq("id", prodId)
+            .maybeSingle();
+          if (restoredProduct) {
+            await dispatchBackInStockAlerts(adminClient, restoredProduct);
           }
         }
       }

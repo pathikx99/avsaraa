@@ -1,5 +1,5 @@
 import { Product, ProductCategory, ColorVariant } from "@/types/product";
-import { resolveProductImage } from "@/lib/productUtils";
+import { productMatchesCategory, resolveProductImage } from "@/lib/productUtils";
 import { supabase } from "@/lib/supabaseClient";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
 
@@ -101,6 +101,21 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
     Array.isArray(product.highlights) && product.highlights.length > 0
       ? product.highlights.map((h) => {
           if (typeof h === "string") {
+            const trimmed = h.trim();
+            if (trimmed.startsWith("{")) {
+              try {
+                const parsed = JSON.parse(trimmed) as { icon?: string; title?: string; description?: string };
+                if (parsed && typeof parsed.title === "string") {
+                  return {
+                    icon: parsed.icon || "loom",
+                    title: parsed.title,
+                    description: parsed.description || "",
+                  };
+                }
+              } catch {
+                // fallback to plain string title
+              }
+            }
             return { icon: "loom", title: h, description: "" };
           }
           return {
@@ -330,7 +345,7 @@ export async function fetchRelatedProducts(
     try {
       const catalog = await fetchCatalog();
       const related = catalog
-        .filter((p) => p.id !== currentId && p.category === category)
+        .filter((p) => p.id !== currentId && productMatchesCategory(p, category))
         .slice(0, limit);
       if (related.length > 0) {
         return related.map(enrichProductToDetailed);

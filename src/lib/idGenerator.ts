@@ -14,6 +14,149 @@ export const CATEGORY_SKU_CODES: Record<string, string> = {
   "Occasion Wear": "OCC",
 };
 
+export const COLOR_SKU_CODES: Record<string, string> = {
+  white: "WHT",
+  "pure white": "WHT",
+  "off white": "OFW",
+  ivory: "IVR",
+  cream: "CRM",
+  ecru: "ECR",
+  beige: "BGE",
+  black: "BLK",
+  "midnight black": "BLK",
+  charcoal: "CHR",
+  red: "RED",
+  crimson: "CRM",
+  "crimson red": "CRM",
+  maroon: "MRN",
+  wine: "WIN",
+  burgundy: "BRG",
+  blue: "BLU",
+  royal: "RYL",
+  "royal blue": "RYL",
+  navy: "NVY",
+  "navy blue": "NVY",
+  indigo: "IND",
+  peacock: "PCK",
+  "peacock blue": "PCK",
+  teal: "TEL",
+  turquoise: "TRQ",
+  green: "GRN",
+  emerald: "EMR",
+  "emerald green": "EMR",
+  mint: "MNT",
+  sage: "SGE",
+  olive: "OLV",
+  yellow: "YLW",
+  marigold: "MGD",
+  "marigold yellow": "MGD",
+  haldi: "HLD",
+  mustard: "MST",
+  gold: "GLD",
+  silver: "SLV",
+  pink: "PNK",
+  blush: "BLS",
+  "blush pink": "BLS",
+  rose: "RSE",
+  magenta: "MGT",
+  peach: "PCH",
+  coral: "CRL",
+  orange: "ORG",
+  rust: "RST",
+  purple: "PRP",
+  lavender: "LAV",
+  plum: "PLM",
+  brown: "BRN",
+  bronze: "BRZ",
+  taupe: "TPE",
+};
+
+const COLOR_MODIFIER_PREFIXES = new Set([
+  "pure",
+  "soft",
+  "deep",
+  "dark",
+  "light",
+  "bright",
+  "pastel",
+  "muted",
+  "antique",
+  "classic",
+  "rich",
+  "warm",
+  "cool",
+]);
+
+/**
+ * Resolves a deterministic 3-letter uppercase colour code for SKU generation.
+ */
+export function formatColorSkuCode(colorName?: string | null, explicitCode?: string | null): string {
+  const cleanExplicit = String(explicitCode || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+  if (cleanExplicit.length >= 3) {
+    return cleanExplicit.slice(0, 3);
+  }
+
+  const raw = String(colorName || "").trim().toLowerCase();
+  if (!raw) return "STD";
+
+  if (COLOR_SKU_CODES[raw]) {
+    return COLOR_SKU_CODES[raw];
+  }
+
+  const words = raw.split(/[\s\-_/]+/).filter(Boolean);
+  const meaningfulWords = words.filter((w) => !COLOR_MODIFIER_PREFIXES.has(w));
+  const targetWord = meaningfulWords[meaningfulWords.length - 1] || words[0] || "";
+
+  if (COLOR_SKU_CODES[targetWord]) {
+    return COLOR_SKU_CODES[targetWord];
+  }
+
+  const alnum = targetWord.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (alnum.length >= 3) {
+    // Prefer 1st char + next 2 consonants for readable 3-letter codes, falling back to first 3 chars
+    const consonants = alnum.slice(1).replace(/[AEIOU]/g, "");
+    if (consonants.length >= 2) {
+      return `${alnum[0]}${consonants.slice(0, 2)}`;
+    }
+    return alnum.slice(0, 3);
+  }
+  return (alnum || "STD").padEnd(3, "X").slice(0, 3);
+}
+
+/**
+ * Normalizes a garment size label into a clean SKU size token (e.g. "Free Size" -> "FS", "38 (S)" -> "38").
+ */
+export function formatSizeSkuCode(size?: string | null): string {
+  const raw = String(size || "").trim();
+  if (!raw) return "FS";
+  const lower = raw.toLowerCase();
+  if (lower === "free size" || lower === "free" || lower === "one size") return "FS";
+
+  const parenMatch = raw.match(/^([A-Za-z0-9]+)\s*\([^)]+\)$/);
+  const base = parenMatch ? parenMatch[1] : raw;
+  const cleaned = base.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return cleaned || "FS";
+}
+
+/**
+ * Formats a variant SKU as: AVS-<CAT3>-<COL3>-<SIZE>-0001
+ */
+export function formatVariantSku(
+  category: string,
+  colorName: string,
+  size: string,
+  sequenceNumber: number,
+  explicitColorCode?: string | null
+): string {
+  const catCode = CATEGORY_SKU_CODES[category] || "PRD";
+  const colCode = formatColorSkuCode(colorName, explicitColorCode);
+  const sizeCode = formatSizeSkuCode(size);
+  const seqStr = String(Math.max(1, Math.floor(sequenceNumber))).padStart(4, "0");
+  return `AVS-${catCode}-${colCode}-${sizeCode}-${seqStr}`;
+}
+
 interface SupabaseLikeQuery {
   rpc?: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
   from: (table: string) => {
@@ -219,4 +362,131 @@ export async function generateSequentialProductSkus(
   }
 
   return results;
+}
+
+/**
+ * Resolves the next numeric style sequence across existing product SKUs and variant SKUs.
+ */
+export async function resolveNextStyleSequence(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any
+): Promise<number> {
+  const client = adminClient as SupabaseLikeQuery | null | undefined;
+  let nextSeq = 1;
+  try {
+    if (client) {
+      const res = await client
+        .from("products")
+        .select("sku, specifications, color_variants", { count: "exact" })
+        .order?.("created_at", { ascending: false })
+        .limit?.(200);
+
+      const count = typeof res?.count === "number" ? res.count : 0;
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      let maxSeq = 0;
+      for (const row of rows) {
+        const specs = row.specifications as Record<string, unknown> | null | undefined;
+        const baseSeq = extractTrailingSequence(
+          (row.sku as string | undefined) || (specs?.sku as string | undefined)
+        );
+        if (baseSeq > maxSeq) maxSeq = baseSeq;
+
+        if (Array.isArray(row.color_variants)) {
+          for (const cv of row.color_variants as Array<{ sizes?: Array<{ sku?: string }> }>) {
+            if (Array.isArray(cv?.sizes)) {
+              for (const sz of cv.sizes) {
+                const vSeq = extractTrailingSequence(sz?.sku);
+                if (vSeq > maxSeq) maxSeq = vSeq;
+              }
+            }
+          }
+        }
+      }
+      nextSeq = Math.max(maxSeq, count) + 1;
+    }
+  } catch {
+    nextSeq = 1;
+  }
+  return nextSeq;
+}
+
+export interface VariantSkuInput {
+  name: string;
+  hex: string;
+  code?: string;
+  image_url?: string;
+  primary_image?: string;
+  gallery_images?: string[];
+  stock?: number;
+  sizes?: Array<{
+    size: string;
+    stock: number;
+    sku?: string;
+    price?: number;
+  }>;
+}
+
+export type PopulatedVariant<T extends VariantSkuInput> = Omit<T, "code" | "sizes"> & {
+  code: string;
+  sizes?: Array<{
+    size: string;
+    stock: number;
+    sku: string;
+    price?: number;
+  }>;
+};
+
+/**
+ * Ensures every (colour, size) entry carries a deterministic AVS-<CAT3>-<COL3>-<SIZE>-0001 SKU
+ * while preserving any explicitly entered SKU.
+ */
+export function populateVariantSkus<T extends VariantSkuInput>(
+  category: string,
+  colorVariants: T[],
+  styleSequence: number,
+  fallbackSizes: string[] = ["Free Size"]
+): { colorVariants: Array<PopulatedVariant<T>>; primarySku: string } {
+  const firstColor = colorVariants[0]?.name || "Default";
+  const firstColorCode = colorVariants[0]?.code;
+  const firstSize = colorVariants[0]?.sizes?.[0]?.size || fallbackSizes[0] || "FS";
+  const fallbackPrimarySku = formatVariantSku(
+    category,
+    firstColor,
+    firstSize,
+    styleSequence,
+    firstColorCode
+  );
+
+  if (!Array.isArray(colorVariants) || colorVariants.length === 0) {
+    return {
+      colorVariants: [] as Array<PopulatedVariant<T>>,
+      primarySku: fallbackPrimarySku,
+    };
+  }
+
+  let primarySku = "";
+  const updated: Array<PopulatedVariant<T>> = colorVariants.map((variant) => {
+    const colCode = formatColorSkuCode(variant.name, variant.code);
+    const sizes = Array.isArray(variant.sizes)
+      ? variant.sizes.map((s) => {
+          const explicit = typeof s.sku === "string" ? s.sku.trim() : "";
+          const sku =
+            explicit ||
+            formatVariantSku(category, variant.name, s.size, styleSequence, colCode);
+          if (!primarySku) primarySku = sku;
+          return { ...s, sku };
+        })
+      : undefined;
+
+    return {
+      ...variant,
+      code: colCode,
+      ...(sizes ? { sizes } : {}),
+    };
+  });
+
+  return {
+    colorVariants: updated,
+    primarySku: primarySku || fallbackPrimarySku,
+  };
 }

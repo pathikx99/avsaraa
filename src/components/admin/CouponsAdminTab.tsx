@@ -11,6 +11,7 @@ import {
   SearchIcon,
   SpinnerIcon,
   TrashIcon,
+  EditIcon,
 } from "@/components/Icons";
 
 interface CouponsAdminTabProps {
@@ -27,8 +28,9 @@ export default function CouponsAdminTab({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
 
-  // Create Modal State
+  // Create / Edit Modal State
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingCoupon, setEditingCoupon] = useState<Coupon | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newDiscountType, setNewDiscountType] = useState<"percentage" | "fixed" | "free_shipping">("percentage");
@@ -38,6 +40,7 @@ export default function CouponsAdminTab({
   const [newUsageLimit, setNewUsageLimit] = useState("");
   const [newPerUserLimit, setNewPerUserLimit] = useState("1");
   const [newValidUntil, setNewValidUntil] = useState("");
+  const [newIsActive, setNewIsActive] = useState(true);
 
   // Toggle & Delete processing states
   const [actionInProgressId, setActionInProgressId] = useState<string | null>(null);
@@ -122,8 +125,36 @@ export default function CouponsAdminTab({
     });
   }, [coupons, searchQuery, activeFilter]);
 
-  // Create Coupon Submit Handler
-  const handleCreateCoupon = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingCoupon(null);
+    setNewCode("");
+    setNewDiscountType("percentage");
+    setNewDiscountValue("");
+    setNewMinOrderAmount("");
+    setNewMaxDiscountAmount("");
+    setNewUsageLimit("");
+    setNewPerUserLimit("1");
+    setNewValidUntil("");
+    setNewIsActive(true);
+    setIsCreateModalOpen(true);
+  };
+
+  const openEditModal = (coupon: Coupon) => {
+    setEditingCoupon(coupon);
+    setNewCode(coupon.code || "");
+    setNewDiscountType(coupon.discount_type || "percentage");
+    setNewDiscountValue(coupon.discount_type === "free_shipping" ? "" : String(coupon.discount_value || ""));
+    setNewMinOrderAmount(coupon.min_order_amount ? String(coupon.min_order_amount) : "");
+    setNewMaxDiscountAmount(coupon.max_discount_amount ? String(coupon.max_discount_amount) : "");
+    setNewUsageLimit(coupon.usage_limit ? String(coupon.usage_limit) : "");
+    setNewPerUserLimit(coupon.per_user_limit ? String(coupon.per_user_limit) : "1");
+    setNewValidUntil(coupon.valid_until ? new Date(coupon.valid_until).toISOString().slice(0, 10) : "");
+    setNewIsActive(Boolean(coupon.is_active));
+    setIsCreateModalOpen(true);
+  };
+
+  // Create or Update Coupon Submit Handler
+  const handleSaveCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCode.trim()) {
       showToast("Please enter a promo code.", "error");
@@ -143,7 +174,7 @@ export default function CouponsAdminTab({
     try {
       setIsSubmitting(true);
       const headers = await getAuthHeaders();
-      const payload = {
+      const basePayload = {
         code: newCode.trim().toUpperCase(),
         discount_type: newDiscountType,
         discount_value: val,
@@ -151,37 +182,38 @@ export default function CouponsAdminTab({
         max_discount_amount: newMaxDiscountAmount ? Number(newMaxDiscountAmount) : null,
         usage_limit: newUsageLimit ? Number(newUsageLimit) : null,
         per_user_limit: newPerUserLimit ? Number(newPerUserLimit) : 1,
-        valid_until: newValidUntil ? new Date(newValidUntil).toISOString() : null,
+        valid_until: newValidUntil ? new Date(`${newValidUntil}T23:59:59.000Z`).toISOString() : null,
       };
 
+      const isEdit = Boolean(editingCoupon);
       const res = await fetch("/api/admin/coupons", {
-        method: "POST",
+        method: isEdit ? "PATCH" : "POST",
         headers: {
           ...headers,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(
+          isEdit
+            ? { id: editingCoupon!.id, is_active: newIsActive, ...basePayload }
+            : basePayload
+        ),
       });
 
       const data = await res.json();
       if (data.success) {
-        showToast(data.message || `Coupon ${payload.code} created!`, "success");
+        showToast(
+          data.message || (isEdit ? `Coupon ${basePayload.code} updated!` : `Coupon ${basePayload.code} created!`),
+          "success"
+        );
         setIsCreateModalOpen(false);
-        // Reset inputs
-        setNewCode("");
-        setNewDiscountValue("");
-        setNewMinOrderAmount("");
-        setNewMaxDiscountAmount("");
-        setNewUsageLimit("");
-        setNewPerUserLimit("1");
-        setNewValidUntil("");
+        setEditingCoupon(null);
         fetchCoupons();
       } else {
-        showToast(data.error || "Failed to create coupon.", "error");
+        showToast(data.error || `Failed to ${isEdit ? "update" : "create"} coupon.`, "error");
       }
     } catch (err) {
-      console.error("Create coupon error:", err);
-      showToast("An error occurred while creating coupon.", "error");
+      console.error("Save coupon error:", err);
+      showToast("An error occurred while saving coupon.", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -305,7 +337,7 @@ export default function CouponsAdminTab({
         </div>
 
         <button
-          onClick={() => setIsCreateModalOpen(true)}
+          onClick={openCreateModal}
           style={{
             display: "inline-flex",
             alignItems: "center",
@@ -717,25 +749,50 @@ export default function CouponsAdminTab({
 
                       {/* Actions */}
                       <td style={{ padding: "16px 20px", textAlign: "right" }}>
-                        <button
-                          onClick={() => handleDeleteCoupon(coupon)}
-                          disabled={isBusy}
-                          title="Delete coupon"
-                          style={{
-                            background: "none",
-                            border: "none",
-                            cursor: isBusy ? "not-allowed" : "pointer",
-                            padding: 6,
-                            borderRadius: 6,
-                            color: "#C62828",
-                            opacity: isBusy ? 0.4 : 0.8,
-                            transition: "all 0.15s ease",
-                          }}
-                          onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
-                          onMouseLeave={(e) => (e.currentTarget.style.opacity = isBusy ? "0.4" : "0.8")}
-                        >
-                          <TrashIcon size={16} />
-                        </button>
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(coupon)}
+                            disabled={isBusy}
+                            title="Edit coupon"
+                            aria-label={`Edit coupon ${coupon.code}`}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              cursor: isBusy ? "not-allowed" : "pointer",
+                              padding: 6,
+                              borderRadius: 6,
+                              color: "#866951",
+                              opacity: isBusy ? 0.4 : 0.85,
+                              transition: "all 0.15s ease",
+                            }}
+                            onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
+                            onMouseLeave={(e) => (e.currentTarget.style.opacity = isBusy ? "0.4" : "0.85")}
+                          >
+                            <EditIcon size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCoupon(coupon)}
+                            disabled={isBusy}
+                            title="Delete coupon"
+                            aria-label={`Delete coupon ${coupon.code}`}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              cursor: isBusy ? "not-allowed" : "pointer",
+                              padding: 6,
+                              borderRadius: 6,
+                              color: "#C62828",
+                              opacity: isBusy ? 0.4 : 0.8,
+                              transition: "all 0.15s ease",
+                            }}
+                            onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
+                            onMouseLeave={(e) => (e.currentTarget.style.opacity = isBusy ? "0.4" : "0.8")}
+                          >
+                            <TrashIcon size={16} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -796,14 +853,19 @@ export default function CouponsAdminTab({
                     color: "#261B13",
                   }}
                 >
-                  New Promo Code
+                  {editingCoupon ? `Edit Promo Code · ${editingCoupon.code}` : "New Promo Code"}
                 </h3>
                 <p style={{ margin: "2px 0 0", fontSize: "0.8rem", color: "#8E8782" }}>
-                  Add a discount or free delivery code for checkout.
+                  {editingCoupon
+                    ? "Update discount value, minimum bag, usage limits, or expiry date."
+                    : "Add a discount or free delivery code for checkout."}
                 </p>
               </div>
               <button
-                onClick={() => setIsCreateModalOpen(false)}
+                onClick={() => {
+                  setIsCreateModalOpen(false);
+                  setEditingCoupon(null);
+                }}
                 style={{
                   background: "none",
                   border: "none",
@@ -816,7 +878,7 @@ export default function CouponsAdminTab({
             </div>
 
             {/* Form */}
-            <form onSubmit={handleCreateCoupon} style={{ padding: "24px" }}>
+            <form onSubmit={handleSaveCoupon} style={{ padding: "24px" }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
                 {/* Promo Code */}
                 <div>
@@ -911,7 +973,7 @@ export default function CouponsAdminTab({
                             fontWeight: 600,
                           }}
                         >
-                          🚚 Standard delivery fee (₹50) is 100% waived
+                          🚚 Standard delivery fee is 100% waived
                         </div>
                       </div>
                     ) : (
@@ -1111,6 +1173,31 @@ export default function CouponsAdminTab({
                   </div>
                 </div>
 
+                {editingCoupon && (
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderRadius: 8, backgroundColor: "#FAF9F5", border: "1px solid #EFEBE4" }}>
+                    <div>
+                      <div style={{ fontSize: "0.82rem", fontWeight: 600, color: "#261B13" }}>Promo Status</div>
+                      <div style={{ fontSize: "0.74rem", color: "#7D7571" }}>Enable or pause this code at checkout</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setNewIsActive((prev) => !prev)}
+                      style={{
+                        padding: "6px 14px",
+                        borderRadius: 999,
+                        border: "none",
+                        fontSize: "0.78rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        backgroundColor: newIsActive ? "#E8F5E9" : "#F5F5F5",
+                        color: newIsActive ? "#2E7D32" : "#757575",
+                      }}
+                    >
+                      {newIsActive ? "● Active" : "○ Disabled"}
+                    </button>
+                  </div>
+                )}
+
                 {/* Actions */}
                 <div
                   style={{
@@ -1122,7 +1209,10 @@ export default function CouponsAdminTab({
                 >
                   <button
                     type="button"
-                    onClick={() => setIsCreateModalOpen(false)}
+                    onClick={() => {
+                      setIsCreateModalOpen(false);
+                      setEditingCoupon(null);
+                    }}
                     style={{
                       padding: "10px 18px",
                       borderRadius: 8,
@@ -1157,12 +1247,12 @@ export default function CouponsAdminTab({
                     {isSubmitting ? (
                       <>
                         <SpinnerIcon size={14} color="#FAF7F2" />
-                        Publishing...
+                        {editingCoupon ? "Saving..." : "Publishing..."}
                       </>
                     ) : (
                       <>
                         <CheckIcon size={14} color="#E2BE72" />
-                        Publish Coupon
+                        {editingCoupon ? "Save Changes" : "Publish Coupon"}
                       </>
                     )}
                   </button>

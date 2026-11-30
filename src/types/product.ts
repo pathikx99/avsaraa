@@ -6,12 +6,33 @@ export type ProductCategory =
   | "New Arrivals"
   | "Occasion Wear";
 
+export const PRODUCT_CATEGORIES: ProductCategory[] = [
+  "Sarees",
+  "Dresses",
+  "Co-ords",
+  "Men's Wear",
+  "New Arrivals",
+  "Occasion Wear",
+];
+
+export const GST_RATE_OPTIONS = [0, 2.5, 5, 9, 18] as const;
+export type GstRateOption = (typeof GST_RATE_OPTIONS)[number];
+
+export const HSN_CODE_PRESETS: Array<{ code: string; label: string; defaultGst: GstRateOption }> = [
+  { code: "5007", label: "5007 · Woven Silk Fabrics & Sarees", defaultGst: 5 },
+  { code: "5208", label: "5208 · Woven Cotton Fabrics", defaultGst: 5 },
+  { code: "5407", label: "5407 · Woven Synthetic / Organza Fabrics", defaultGst: 5 },
+  { code: "6204", label: "6204 · Women's Dresses, Suits & Co-ords", defaultGst: 5 },
+  { code: "6205", label: "6205 · Men's Kurtas & Shirts", defaultGst: 5 },
+  { code: "6211", label: "6211 · Ethnic & Occasion Garments", defaultGst: 5 },
+];
+
 export type OccasionType =
   | "Everyday Essentials"
   | "Festive Edit"
-  | "Wedding Guest"
+  | "Wedding"
   | "Haldi & Mehendi"
-  | "Traditional & Ceremonial Wear"
+  | "Memorial Ceremony"
   | "Party & Special Occasions";
 
 export type ProductType = "standalone" | "top" | "bottom" | "set";
@@ -26,6 +47,7 @@ export interface ColorVariantSize {
 export interface ColorVariant {
   name: string;
   hex: string;
+  code?: string;
   image_url?: string;
   primary_image?: string;
   gallery_images?: string[];
@@ -43,6 +65,7 @@ export interface Product {
   id: string;
   name: string;
   category: ProductCategory;
+  categories?: ProductCategory[];
   price: number;
   image_url: string;
   description?: string;
@@ -66,6 +89,7 @@ export interface Product {
   highlights?: Array<string | ProductHighlight>;
   sku?: string;
   hsn_code?: string;
+  gst_rate?: number;
   weight_grams?: number;
   cluster_origin?: string;
   status?: "published" | "draft" | "archived";
@@ -110,10 +134,10 @@ export const OCCASIONS_LIST: OccasionCategory[] = [
     image: "/images/occasion_festive.jpg",
   },
   {
-    id: "wedding-guest",
-    title: "Wedding Guest",
+    id: "wedding",
+    title: "Wedding",
     subtitle: "Romantic Organzas & Embroidered Drapes",
-    slug: "wedding-guest",
+    slug: "wedding",
     image: "/images/occasion_wedding.jpg",
   },
   {
@@ -124,11 +148,11 @@ export const OCCASIONS_LIST: OccasionCategory[] = [
     image: "/images/occasion_haldi.jpg",
   },
   {
-    id: "traditional",
-    title: "Traditional & Ceremonial",
-    subtitle: "Heritage Banarasi Weaves & Gold Kadhwa",
-    slug: "traditional",
-    image: "/images/occasion_traditional.jpg",
+    id: "memorial",
+    title: "Memorial Ceremony",
+    subtitle: "White Dresses & Serene Ivory Silhouettes",
+    slug: "memorial",
+    image: "/images/occasion_memorial.jpg",
   },
   {
     id: "party",

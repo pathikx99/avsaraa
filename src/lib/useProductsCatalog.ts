@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Product } from "@/types/product";
+import { productMatchesCategory } from "@/lib/productUtils";
 
 // Module-level in-memory cache shared across all components
 interface CatalogCache {
@@ -103,9 +104,7 @@ export function useProductsCatalog(options?: {
     ) {
       displayed = displayed.filter((p) => p.price <= 1299);
     } else {
-      displayed = displayed.filter(
-        (p) => p.category.toLowerCase() === options.category!.toLowerCase()
-      );
+      displayed = displayed.filter((p) => productMatchesCategory(p, options.category!));
     }
   }
 

@@ -43,6 +43,7 @@ export function ensureColorwayImagesForProduct(
 
     return {
       ...variant,
+      ...(variant.code ? { code: String(variant.code).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) } : {}),
       primary_image: primaryImg,
       image_url: primaryImg,
       gallery_images: variantGallery,

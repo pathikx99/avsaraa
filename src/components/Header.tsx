@@ -19,7 +19,7 @@ import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { useScrolled } from "./RevealSection";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
-import { formatINR, resolveProductImage } from "@/lib/productUtils";
+import { formatINR, getProductCategories, resolveProductImage } from "@/lib/productUtils";
 import type { Product } from "@/types/product";
 import type { User } from "@supabase/supabase-js";
 
@@ -138,7 +138,7 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
       .filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
+          getProductCategories(p).some((c) => c.toLowerCase().includes(q)) ||
           p.fabric?.toLowerCase().includes(q) ||
           p.description?.toLowerCase().includes(q)
       )

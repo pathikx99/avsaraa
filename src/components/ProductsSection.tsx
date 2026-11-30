@@ -6,7 +6,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Product, ProductCategory, OCCASIONS_LIST } from "@/types/product";
-import { productMatchesOccasion, getOccasionTitleBySlug, resolveProductImage, formatINR } from "@/lib/productUtils";
+import {
+  productMatchesCategory,
+  getProductCategories,
+  productMatchesOccasion,
+  getOccasionTitleBySlug,
+  normalizeOccasionSlug,
+  resolveProductImage,
+  formatINR,
+} from "@/lib/productUtils";
 import { SlidersIcon, CloseIcon, SearchIcon, ShoppingBagIcon, CheckIcon } from "./Icons";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
 import { useCart } from "@/context/CartContext";
@@ -38,7 +46,7 @@ export default function ProductsSection({
   const urlDefaults = useMemo(() => {
     const categoryQuery = searchParams?.get("category");
     const searchParam = searchParams?.get("search") || "";
-    const occasionParam = searchParams?.get("occasion") || null;
+    const occasionParam = normalizeOccasionSlug(searchParams?.get("occasion"));
     const maxPriceParam = searchParams?.get("maxPrice");
     const sortParam = searchParams?.get("sort");
 
@@ -196,9 +204,11 @@ export default function ProductsSection({
         .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
         .slice(0, 20);
     } else if (activeCategory === "Occasion Wear") {
-      result = result.filter((p) => p.occasion_tags && p.occasion_tags.length > 0);
+      result = result.filter(
+        (p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)
+      );
     } else if (activeCategory !== "ALL") {
-      result = result.filter((p) => p.category.toLowerCase() === activeCategory.toLowerCase());
+      result = result.filter((p) => productMatchesCategory(p, activeCategory));
     }
 
     if (activeOccasion) {
@@ -232,7 +242,7 @@ export default function ProductsSection({
       result = result.filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
+          getProductCategories(p).some((c) => c.toLowerCase().includes(q)) ||
           p.fabric?.toLowerCase().includes(q) ||
           p.description?.toLowerCase().includes(q) ||
           (p.occasion_tags && p.occasion_tags.some((tag) => tag.toLowerCase().includes(q)))
@@ -367,8 +377,8 @@ export default function ProductsSection({
                   : cat === "New Arrivals"
                   ? Math.min(20, products.length)
                   : cat === "Occasion Wear"
-                  ? products.filter((p) => p.occasion_tags && p.occasion_tags.length > 0).length
-                  : products.filter((p) => p.category.toLowerCase() === cat.toLowerCase()).length;
+                  ? products.filter((p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)).length
+                  : products.filter((p) => productMatchesCategory(p, cat)).length;
               return (
                 <button
                   key={cat}

@@ -1,5 +1,5 @@
-import type { Product, ColorVariant, ProductType } from "../types/product.ts";
-import { OCCASIONS_LIST } from "../types/product.ts";
+import type { Product, ProductCategory, ColorVariant, ProductType } from "../types/product.ts";
+import { OCCASIONS_LIST, PRODUCT_CATEGORIES } from "../types/product.ts";
 
 interface ExtractedMeta {
   occasion_tags?: string[];
@@ -36,9 +36,12 @@ const LOCAL_IMAGE_FILES = new Set([
   "occasion_everyday.jpg",
   "occasion_festive.jpg",
   "occasion_haldi.jpg",
+  "occasion_memorial.jpg",
   "occasion_party.jpg",
   "occasion_traditional.jpg",
   "occasion_wedding.jpg",
+  "memorial_white_anarkali.jpg",
+  "memorial_white_linen_dress.jpg",
   "saree_model_hero.jpg",
 ]);
 
@@ -76,13 +79,52 @@ export function cleanDescription(description?: string): string {
   return description.replace(/<!--meta:.*?-->/g, "").trim();
 }
 
+const VALID_CATEGORY_SET = new Set<string>(PRODUCT_CATEGORIES);
+
 /**
- * Normalizes a product record, ensuring occasion_tags, color_variants, sales_count,
+ * Resolves all assigned categories for a product (primary category first, deduplicated).
+ */
+export function getProductCategories(
+  product: Pick<Product, "category" | "categories" | "specifications">
+): ProductCategory[] {
+  const specCategories = Array.isArray((product.specifications as Record<string, unknown> | undefined)?.categories)
+    ? ((product.specifications as Record<string, unknown>).categories as unknown[])
+    : [];
+  const rawList = [
+    product.category,
+    ...(Array.isArray(product.categories) ? product.categories : []),
+    ...specCategories,
+  ];
+  const unique: ProductCategory[] = [];
+  for (const item of rawList) {
+    if (typeof item === "string" && VALID_CATEGORY_SET.has(item.trim()) && !unique.includes(item.trim() as ProductCategory)) {
+      unique.push(item.trim() as ProductCategory);
+    }
+  }
+  return unique.length > 0 ? unique : product.category ? [product.category] : [];
+}
+
+/**
+ * Checks whether a product belongs to a target category (supporting multiple categories per SKU).
+ */
+export function productMatchesCategory(
+  product: Pick<Product, "category" | "categories" | "specifications">,
+  targetCategory?: string | null
+): boolean {
+  if (!targetCategory) return true;
+  const target = targetCategory.trim().toLowerCase();
+  if (!target || target === "all") return true;
+  return getProductCategories(product).some((cat) => cat.toLowerCase() === target);
+}
+
+/**
+ * Normalizes a product record, ensuring occasion_tags, categories, color_variants, sales_count,
  * and product_type are available whether they were retrieved from native columns
  * or extracted from description metadata.
  */
 export function normalizeProduct(raw: Product): Product {
   const meta = extractMetaFromDescription(raw.description);
+  const categories = getProductCategories(raw);
 
   const occasion_tags =
     Array.isArray(raw.occasion_tags) && raw.occasion_tags.length > 0
@@ -96,6 +138,10 @@ export function normalizeProduct(raw: Product): Product {
   ).map((v) => ({
     ...v,
     image_url: v.image_url ? resolveProductImage(v.image_url) : undefined,
+    primary_image: v.primary_image ? resolveProductImage(v.primary_image) : v.image_url ? resolveProductImage(v.image_url) : undefined,
+    gallery_images: Array.isArray(v.gallery_images)
+      ? v.gallery_images.map((img) => resolveProductImage(img))
+      : undefined,
   }));
 
   const sales_count =
@@ -109,6 +155,8 @@ export function normalizeProduct(raw: Product): Product {
 
   return {
     ...raw,
+    category: categories[0] || raw.category,
+    categories,
     image_url: resolveProductImage(raw.image_url),
     occasion_tags,
     color_variants,
@@ -119,6 +167,17 @@ export function normalizeProduct(raw: Product): Product {
       (typeof (raw.specifications as Record<string, unknown> | undefined)?.sku === "string"
         ? String((raw.specifications as Record<string, unknown>).sku).trim()
         : undefined),
+    hsn_code:
+      raw.hsn_code ||
+      (typeof (raw.specifications as Record<string, unknown> | undefined)?.hsn_code === "string"
+        ? String((raw.specifications as Record<string, unknown>).hsn_code).trim()
+        : undefined),
+    gst_rate:
+      typeof raw.gst_rate === "number"
+        ? raw.gst_rate
+        : typeof (raw.specifications as Record<string, unknown> | undefined)?.gst_rate === "number"
+        ? Number((raw.specifications as Record<string, unknown>).gst_rate)
+        : undefined,
     display_order:
       typeof raw.display_order === "number"
         ? raw.display_order
@@ -150,11 +209,25 @@ export function formatINR(price: number): string {
 const SLUG_TO_OCCASION: Record<string, string[]> = {
   everyday: ["everyday essentials", "daily wear", "everyday"],
   festive: ["festive edit", "festive"],
-  "wedding-guest": ["wedding guest", "wedding"],
+  wedding: ["wedding", "wedding guest"],
+  "wedding-guest": ["wedding", "wedding guest"],
   "haldi-mehendi": ["haldi & mehendi", "haldi", "mehendi"],
-  traditional: ["traditional & ceremonial wear", "traditional & ceremonial", "traditional"],
+  memorial: ["memorial ceremony", "memorial ceremony dresses", "memorial", "white dress", "white dresses"],
   party: ["party & special occasions", "party", "cocktail"],
 };
+
+const OCCASION_SLUG_ALIASES: Record<string, string> = {
+  "wedding-guest": "wedding",
+};
+
+/**
+ * Normalizes legacy occasion query slugs (e.g. "wedding-guest" -> "wedding")
+ */
+export function normalizeOccasionSlug(slug?: string | null): string | null {
+  if (!slug) return null;
+  const lower = slug.toLowerCase();
+  return OCCASION_SLUG_ALIASES[lower] || slug;
+}
 
 /**
  * Checks if a product matches a given occasion slug
@@ -173,6 +246,7 @@ export function productMatchesOccasion(product: Product, slug: string): boolean 
  * Retrieves the display title for an occasion slug
  */
 export function getOccasionTitleBySlug(slug: string): string {
-  const found = OCCASIONS_LIST.find((o) => o.slug.toLowerCase() === slug.toLowerCase());
+  const normalized = normalizeOccasionSlug(slug)?.toLowerCase() || slug.toLowerCase();
+  const found = OCCASIONS_LIST.find((o) => o.slug.toLowerCase() === normalized);
   return found ? found.title : slug;
 }

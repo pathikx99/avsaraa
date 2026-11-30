@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { normalizeProducts } from "@/lib/productUtils";
+import { normalizeProducts, productMatchesCategory, productMatchesOccasion } from "@/lib/productUtils";
 import { Product } from "@/types/product";
 import { sortProductsByShowcase } from "@/lib/showcaseOrderManager";
 
@@ -54,9 +54,7 @@ export async function GET(request: Request) {
       if (category.toLowerCase() === "under ₹1,299" || category.toLowerCase() === "under 1299") {
         filtered = filtered.filter((p) => p.price <= 1299);
       } else {
-        filtered = filtered.filter(
-          (p) => p.category.toLowerCase() === category.toLowerCase()
-        );
+        filtered = filtered.filter((p) => productMatchesCategory(p, category));
       }
     }
 
@@ -65,11 +63,7 @@ export async function GET(request: Request) {
     }
 
     if (occasion) {
-      filtered = filtered.filter(
-        (p) =>
-          Array.isArray(p.occasion_tags) &&
-          p.occasion_tags.some((t) => t.toLowerCase().includes(occasion.toLowerCase()))
-      );
+      filtered = filtered.filter((p) => productMatchesOccasion(p, occasion));
     }
 
     // Apply Sorting

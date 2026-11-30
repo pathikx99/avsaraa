@@ -1,7 +1,17 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sortProductsByShowcase } from "../../src/lib/showcaseOrderManager.ts";
-import type { Product } from "../../src/types/product.ts";
+import { OCCASIONS_LIST, type Product } from "../../src/types/product.ts";
+import {
+  getOccasionTitleBySlug,
+  getProductCategories,
+  normalizeOccasionSlug,
+  normalizeProduct,
+  productMatchesCategory,
+  productMatchesOccasion,
+  resolveProductImage,
+} from "../../src/lib/productUtils.ts";
+import { computeInclusiveGst } from "../../src/lib/financials.ts";
 
 describe("UX Features Unit Tests", () => {
   describe("1. Real-Time Express Delivery Countdown & Cutoff Calculations", () => {
@@ -121,6 +131,83 @@ describe("UX Features Unit Tests", () => {
       const sorted = sortProductsByShowcase(mockProducts);
       assert.equal(sorted.length, 3);
       assert.ok(Array.isArray(sorted));
+    });
+  });
+
+  describe("5. Shop by Occasion Curated Categories & Matching", () => {
+    it("includes Wedding and Memorial Ceremony (replacing Wedding Guest and Traditional & Ceremonial)", () => {
+      const titles = OCCASIONS_LIST.map((o) => o.title);
+      assert.ok(titles.includes("Wedding"));
+      assert.ok(titles.includes("Memorial Ceremony"));
+      assert.ok(!titles.includes("Wedding Guest"));
+      assert.ok(!titles.includes("Traditional & Ceremonial"));
+
+      const memorial = OCCASIONS_LIST.find((o) => o.slug === "memorial");
+      assert.equal(memorial?.image, "/images/occasion_memorial.jpg");
+      assert.equal(getOccasionTitleBySlug("wedding"), "Wedding");
+      assert.equal(getOccasionTitleBySlug("wedding-guest"), "Wedding");
+      assert.equal(getOccasionTitleBySlug("memorial"), "Memorial Ceremony");
+      assert.equal(normalizeOccasionSlug("wedding-guest"), "wedding");
+    });
+
+    it("matches memorial ceremony white dresses and wedding products accurately", () => {
+      const memorialDress: Product = {
+        id: "mem-1",
+        name: "Serene Pure White Chikankari Anarkali Dress",
+        category: "Dresses",
+        price: 3499,
+        image_url: "memorial_white_anarkali.jpg",
+        occasion_tags: ["Memorial Ceremony"],
+      };
+      const legacyWeddingGuestProduct: Product = {
+        id: "wed-1",
+        name: "Rose Organza Drape",
+        category: "Sarees",
+        price: 6999,
+        image_url: "/images/occasion_wedding.jpg",
+        occasion_tags: ["Wedding Guest"],
+      };
+
+      assert.equal(productMatchesOccasion(memorialDress, "memorial"), true);
+      assert.equal(productMatchesOccasion(memorialDress, "wedding"), false);
+      assert.equal(productMatchesOccasion(legacyWeddingGuestProduct, "wedding"), true);
+      assert.equal(resolveProductImage(memorialDress.image_url), "/images/memorial_white_anarkali.jpg");
+      assert.equal(resolveProductImage("occasion_memorial.jpg"), "/images/occasion_memorial.jpg");
+    });
+  });
+
+  describe("6. Multi-Category Support, HSN & GST Rates", () => {
+    it("matches products across all assigned categories and hydrates hsn_code and gst_rate", () => {
+      const multiCatRaw: Product = {
+        id: "multi-1",
+        name: "Ivory Chanderi Dress",
+        category: "Dresses",
+        price: 2999,
+        image_url: "/images/memorial_white_anarkali.jpg",
+        specifications: {
+          categories: ["Dresses", "Occasion Wear", "New Arrivals"],
+          hsn_code: "6204",
+          gst_rate: 12,
+        },
+      };
+
+      const normalized = normalizeProduct(multiCatRaw);
+      assert.deepEqual(getProductCategories(normalized), ["Dresses", "Occasion Wear", "New Arrivals"]);
+      assert.equal(productMatchesCategory(normalized, "Dresses"), true);
+      assert.equal(productMatchesCategory(normalized, "Occasion Wear"), true);
+      assert.equal(productMatchesCategory(normalized, "New Arrivals"), true);
+      assert.equal(productMatchesCategory(normalized, "Sarees"), false);
+      assert.equal(normalized.hsn_code, "6204");
+      assert.equal(normalized.gst_rate, 12);
+    });
+
+    it("computes inclusive GST accurately for 0% (No GST), 2.5%, 5%, 9%, and 18%", () => {
+      assert.equal(computeInclusiveGst(1000, 0).gstAmount, 0);
+      assert.equal(computeInclusiveGst(1000, 0).taxableAmount, 1000);
+      assert.equal(computeInclusiveGst(1025, 2.5).gstAmount, 25);
+      assert.equal(computeInclusiveGst(1050, 5).gstAmount, 50);
+      assert.equal(computeInclusiveGst(1090, 9).gstAmount, 90);
+      assert.equal(computeInclusiveGst(1180, 18).gstAmount, 180);
     });
   });
 });

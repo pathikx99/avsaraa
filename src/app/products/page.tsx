@@ -25,7 +25,9 @@ function ProductsContent() {
   } else if (occasion) {
     const occasionTitle = getOccasionTitleBySlug(occasion);
     bannerTitle = occasionTitle;
-    bannerSubtitle = `Curated festive, wedding, and celebration wear styled for ${occasionTitle}.`;
+    bannerSubtitle = occasion.toLowerCase().includes("memorial")
+      ? "Serene white dresses, breathable cotton-silks, and dignified ivory silhouettes styled for Memorial Ceremony."
+      : `Curated festive, wedding, and celebration wear styled for ${occasionTitle}.`;
     badgeText = `✦ SHOP BY OCCASION ✦`;
   } else if (category) {
     bannerTitle = category;

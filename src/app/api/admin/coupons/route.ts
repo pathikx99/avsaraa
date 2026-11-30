@@ -214,7 +214,18 @@ export async function PATCH(request: Request) {
 
     const supabaseAdmin = getAdminSupabaseClient();
     const body = await request.json();
-    const { id, is_active, discount_value, min_order_amount, max_discount_amount, usage_limit, valid_until, per_user_limit } = body;
+    const {
+      id,
+      code,
+      discount_type,
+      is_active,
+      discount_value,
+      min_order_amount,
+      max_discount_amount,
+      usage_limit,
+      valid_until,
+      per_user_limit,
+    } = body;
 
     if (!id) {
       return NextResponse.json(
@@ -223,9 +234,77 @@ export async function PATCH(request: Request) {
       );
     }
 
+    const { data: existingRow } = await supabaseAdmin
+      .from("coupons")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (!existingRow) {
+      return NextResponse.json(
+        { success: false, error: "Coupon not found." },
+        { status: 404 }
+      );
+    }
+
+    const existingEnriched = enrichCoupon(existingRow as Coupon);
     const updates: Record<string, unknown> = {};
+
+    let nextCode = existingEnriched.code;
+    if (code !== undefined) {
+      const cleanCode = String(code || "").trim().toUpperCase();
+      if (!cleanCode || cleanCode.length < 3 || cleanCode.length > 30) {
+        return NextResponse.json(
+          { success: false, error: "Coupon code must be between 3 and 30 characters." },
+          { status: 400 }
+        );
+      }
+      if (!/^[A-Z0-9_-]+$/.test(cleanCode)) {
+        return NextResponse.json(
+          { success: false, error: "Coupon code can only contain letters, numbers, hyphens, and underscores." },
+          { status: 400 }
+        );
+      }
+      updates.code = cleanCode;
+      nextCode = cleanCode;
+    }
+
+    const nextType: "percentage" | "fixed" | "free_shipping" =
+      discount_type === "free_shipping"
+        ? "free_shipping"
+        : discount_type === "fixed"
+        ? "fixed"
+        : discount_type === "percentage"
+        ? "percentage"
+        : existingEnriched.discount_type;
+
+    const isFreeShipping = nextType === "free_shipping";
+
+    if (discount_type !== undefined) {
+      updates.discount_type = nextType;
+      if (isFreeShipping) {
+        updates.discount_value = 0;
+      }
+    }
+
+    if (!isFreeShipping && discount_value !== undefined) {
+      const numVal = Number(discount_value);
+      if (isNaN(numVal) || numVal <= 0) {
+        return NextResponse.json(
+          { success: false, error: "Discount value must be a positive number." },
+          { status: 400 }
+        );
+      }
+      if (nextType === "percentage" && numVal > 100) {
+        return NextResponse.json(
+          { success: false, error: "Percentage discount cannot exceed 100%." },
+          { status: 400 }
+        );
+      }
+      updates.discount_value = numVal;
+    }
+
     if (typeof is_active === "boolean") updates.is_active = is_active;
-    if (discount_value !== undefined && Number(discount_value) > 0) updates.discount_value = Number(discount_value);
     if (min_order_amount !== undefined) updates.min_order_amount = Number(min_order_amount) || 0;
     if (max_discount_amount !== undefined) updates.max_discount_amount = max_discount_amount ? Number(max_discount_amount) : null;
     if (usage_limit !== undefined) updates.usage_limit = usage_limit ? Number(usage_limit) : null;
@@ -253,7 +332,32 @@ export async function PATCH(request: Request) {
         updateError = retry.error;
       }
 
+      if (
+        updateError &&
+        isFreeShipping &&
+        (updateError.code === "23514" ||
+          updateError.message?.toLowerCase().includes("check") ||
+          updateError.message?.toLowerCase().includes("constraint"))
+      ) {
+        updates.discount_type = "fixed";
+        updates.discount_value = 250;
+        const fallbackRetry = await supabaseAdmin
+          .from("coupons")
+          .update(updates)
+          .eq("id", id)
+          .select()
+          .single();
+        data = fallbackRetry.data;
+        updateError = fallbackRetry.error;
+      }
+
       if (updateError) {
+        if (updateError.code === "23505") {
+          return NextResponse.json(
+            { success: false, error: `Coupon code '${nextCode}' already exists.` },
+            { status: 409 }
+          );
+        }
         return NextResponse.json(
           { success: false, error: updateError.message || "Failed to update coupon." },
           { status: 500 }
@@ -261,12 +365,18 @@ export async function PATCH(request: Request) {
       }
       updatedCoupon = data as Coupon;
     } else {
-      const { data } = await supabaseAdmin.from("coupons").select("*").eq("id", id).maybeSingle();
-      updatedCoupon = data as Coupon;
+      updatedCoupon = existingRow as Coupon;
     }
 
-    if (updatedCoupon && per_user_limit !== undefined) {
-      saveCouponMetadata(updatedCoupon.code, Number(per_user_limit));
+    if (updatedCoupon) {
+      if (existingEnriched.code !== nextCode) {
+        removeCouponMetadata(existingEnriched.code);
+      }
+      const nextPerUser =
+        per_user_limit !== undefined && Number(per_user_limit) > 0
+          ? Number(per_user_limit)
+          : existingEnriched.per_user_limit || 1;
+      saveCouponMetadata(nextCode, nextPerUser, isFreeShipping);
     }
 
     const enriched = updatedCoupon ? enrichCoupon(updatedCoupon) : null;

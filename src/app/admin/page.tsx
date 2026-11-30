@@ -27,11 +27,22 @@ import {
   RefreshIcon,
 } from "@/components/Icons";
 import { AdminUser, CustomerProfile, ContactInquiry, NewsletterSubscriber, ProductReview } from "@/types/admin";
-import { Product, ProductCategory } from "@/types/product";
+import {
+  Product,
+  ProductCategory,
+  PRODUCT_CATEGORIES,
+  OCCASIONS_LIST,
+  GST_RATE_OPTIONS,
+  HSN_CODE_PRESETS,
+} from "@/types/product";
 import { Order } from "@/types/order";
 import OrdersAdminTab from "@/components/admin/OrdersAdminTab";
 import CouponsAdminTab from "@/components/admin/CouponsAdminTab";
+import AnalyticsAdminTab from "@/components/admin/AnalyticsAdminTab";
+import VariantBuilderSection, { AdminColorVariant } from "@/components/admin/VariantBuilderSection";
 import { ADMIN_EMAIL, isSuperAdminUser } from "@/lib/adminConstants";
+import { extractTrailingSequence, formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
+import { getProductCategories, normalizeProduct, productMatchesCategory } from "@/lib/productUtils";
 
 // Single Super Admin Default
 const DEFAULT_SUPER_ADMIN: AdminUser = {
@@ -58,8 +69,8 @@ const DEFAULT_SUPER_ADMIN: AdminUser = {
 export default function AdminDashboardPage() {
   // Navigation tabs - Orders & Fulfillment, Customer Accounts, etc.
   const [activeTab, setActiveTab] = useState<
-    "orders" | "customers" | "reviews" | "super_admin" | "products" | "inquiries" | "coupons"
-  >("orders");
+    "analytics" | "orders" | "customers" | "reviews" | "super_admin" | "products" | "inquiries" | "coupons"
+  >("analytics");
 
   // Authentication & Security State
   const [sessionUser, setSessionUser] = useState<User | null>(null);
@@ -129,44 +140,39 @@ export default function AdminDashboardPage() {
   // Form states
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Product Form state (with Promotional, Stock, Sizes, Colourways & Atelier Craftsmanship capabilities)
+  // Product Form state (with Multi-Category, Promotional, Stock, Sizes, Colourways & Tax capabilities)
   const [productForm, setProductForm] = useState<{
     name: string;
     category: ProductCategory;
+    categories: ProductCategory[];
     price: string;
     mrp: string;
     discount_percent: string;
     stock_count: string;
     promo_tag: string;
+    occasion_tags: string[];
     image_url: string;
     gallery_images: string[];
     available_sizes: string[];
     size_inventory: Record<string, number>;
-    color_variants: Array<{
-      name: string;
-      hex: string;
-      image_url: string;
-      gallery_images?: string[];
-      stock?: number;
-      sizes?: Array<{
-        size: string;
-        stock: number;
-      }>;
-    }>;
+    color_variants: AdminColorVariant[];
     description: string;
     fabric: string;
     weave: string;
     sku: string;
     hsn_code: string;
+    gst_rate: string;
     cluster_origin: string;
   }>({
     name: "",
     category: "Sarees",
+    categories: ["Sarees"],
     price: "",
     mrp: "",
     discount_percent: "0",
     stock_count: "10",
     promo_tag: "",
+    occasion_tags: [],
     image_url: "",
     gallery_images: [],
     available_sizes: ["Free Size"],
@@ -177,10 +183,10 @@ export default function AdminDashboardPage() {
     weave: "",
     sku: "",
     hsn_code: "",
+    gst_rate: "5",
     cluster_origin: "",
   });
 
-  const [customSizeInput, setCustomSizeInput] = useState("");
   const [uploadingColorVariantIdx, setUploadingColorVariantIdx] = useState<number | null>(null);
 
   // Customer Form state (with Concierge Notes)
@@ -589,16 +595,43 @@ export default function AdminDashboardPage() {
   // ---------------------------------------------------------------------------
   // Product CRUD
   // ---------------------------------------------------------------------------
+  const nextStyleSequence = useMemo(() => {
+    if (editingProduct) {
+      const existingSeq = extractTrailingSequence(
+        editingProduct.sku || (typeof editingProduct.specifications?.sku === "string" ? editingProduct.specifications.sku : "")
+      );
+      if (existingSeq > 0) return existingSeq;
+    }
+    let maxSeq = 0;
+    for (const p of products) {
+      const seq = extractTrailingSequence(
+        p.sku || (typeof p.specifications?.sku === "string" ? p.specifications.sku : "")
+      );
+      if (seq > maxSeq) maxSeq = seq;
+      for (const cv of p.color_variants || []) {
+        for (const sz of cv.sizes || []) {
+          const sSeq = extractTrailingSequence(sz.sku);
+          if (sSeq > maxSeq) maxSeq = sSeq;
+        }
+      }
+    }
+    return Math.max(maxSeq, products.length) + 1;
+  }, [products, editingProduct]);
+
+  const PROMO_TAG_LIST = ["Special Promo", "Festive Offer", "Sale", "Under ₹1,299", "Flash Deal", "Limited Deal"];
+
   const openAddProductModal = () => {
     setEditingProduct(null);
     setProductForm({
       name: "",
       category: "Sarees",
+      categories: ["Sarees"],
       price: "",
       mrp: "",
       discount_percent: "0",
       stock_count: "10",
       promo_tag: "",
+      occasion_tags: [],
       image_url: "",
       gallery_images: [],
       available_sizes: ["Free Size"],
@@ -608,10 +641,10 @@ export default function AdminDashboardPage() {
       fabric: "",
       weave: "",
       sku: "",
-      hsn_code: "",
+      hsn_code: "5007",
+      gst_rate: "5",
       cluster_origin: "",
     });
-    setCustomSizeInput("");
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
     setShowAddProductModal(true);
@@ -619,13 +652,13 @@ export default function AdminDashboardPage() {
 
   const openEditProductModal = (product: Product) => {
     setEditingProduct(product);
-    const promoTag = (product.occasion_tags || []).find((t) =>
-      ["Special Promo", "Festive Offer", "Sale", "Under ₹1,299", "Flash Deal", "Limited Deal"].includes(t)
-    ) || "";
+    const promoTag = (product.occasion_tags || []).find((t) => PROMO_TAG_LIST.includes(t)) || "";
+    const nonPromoOccasions = (product.occasion_tags || []).filter((t) => !PROMO_TAG_LIST.includes(t));
+    const resolvedCategories = getProductCategories(product);
 
     const sizes = Array.isArray(product.available_sizes) && product.available_sizes.length > 0
       ? product.available_sizes
-      : product.category === "Sarees"
+      : resolvedCategories[0] === "Sarees"
       ? ["Free Size"]
       : ["S", "M", "L", "XL"];
 
@@ -639,30 +672,48 @@ export default function AdminDashboardPage() {
       sizeInv[sz] = existingSizeInv[sz] !== undefined ? existingSizeInv[sz] : 10;
     });
 
-    const colors = Array.isArray(product.color_variants)
-      ? product.color_variants.map((v) => ({
-          name: v.name || "",
-          hex: v.hex || "#8B0000",
-          image_url: v.image_url || v.primary_image || "",
-          gallery_images: Array.isArray(v.gallery_images) ? v.gallery_images : [],
-          stock: v.stock !== undefined ? v.stock : undefined,
-          sizes: Array.isArray(v.sizes)
-            ? v.sizes.map((s) => ({
-                size: s.size || "",
-                stock: s.stock !== undefined ? s.stock : 5,
-              }))
-            : [],
-        }))
+    const editSeq =
+      extractTrailingSequence(product.sku || (typeof product.specifications?.sku === "string" ? product.specifications.sku : "")) ||
+      nextStyleSequence;
+
+    const colors: AdminColorVariant[] = Array.isArray(product.color_variants)
+      ? product.color_variants.map((v) => {
+          const colCode = formatColorSkuCode(v.name, v.code);
+          return {
+            name: v.name || "",
+            hex: v.hex || "#8B0000",
+            code: colCode,
+            image_url: v.image_url || v.primary_image || "",
+            gallery_images: Array.isArray(v.gallery_images) ? v.gallery_images : [],
+            stock: v.stock !== undefined ? v.stock : undefined,
+            sizes: Array.isArray(v.sizes)
+              ? v.sizes.map((s) => ({
+                  size: s.size || "",
+                  stock: s.stock !== undefined ? s.stock : 5,
+                  sku: s.sku || formatVariantSku(resolvedCategories[0] || product.category, v.name, s.size || "FS", editSeq, colCode),
+                }))
+              : [],
+          };
+        })
       : [];
+
+    const existingGst =
+      typeof product.gst_rate === "number"
+        ? product.gst_rate
+        : typeof product.specifications?.gst_rate === "number"
+        ? Number(product.specifications.gst_rate)
+        : 5;
 
     setProductForm({
       name: product.name,
-      category: product.category,
+      category: resolvedCategories[0] || product.category,
+      categories: resolvedCategories.length > 0 ? resolvedCategories : [product.category],
       price: String(product.price),
       mrp: product.mrp ? String(product.mrp) : "",
       discount_percent: product.discount_percent !== undefined ? String(product.discount_percent) : "0",
       stock_count: product.stock_count !== undefined ? String(product.stock_count) : "10",
       promo_tag: promoTag,
+      occasion_tags: nonPromoOccasions,
       image_url: product.image_url,
       gallery_images: Array.isArray(product.gallery_images) ? product.gallery_images : [],
       available_sizes: sizes,
@@ -673,9 +724,9 @@ export default function AdminDashboardPage() {
       weave: product.weave || (typeof product.specifications?.work === "string" ? product.specifications.work : ""),
       sku: product.sku || (typeof product.specifications?.sku === "string" ? product.specifications.sku : ""),
       hsn_code: product.hsn_code || (typeof product.specifications?.hsn_code === "string" ? product.specifications.hsn_code : ""),
+      gst_rate: String(existingGst),
       cluster_origin: product.cluster_origin || (typeof product.specifications?.cluster_origin === "string" ? product.specifications.cluster_origin : ""),
     });
-    setCustomSizeInput("");
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
   };
@@ -686,10 +737,82 @@ export default function AdminDashboardPage() {
     setProductForm((prev) => ({
       ...prev,
       name: `${prev.name} (Copy)`,
-      sku: prev.sku ? `${prev.sku}-COPY` : "",
+      sku: "",
+      color_variants: prev.color_variants.map((cv) => ({
+        ...cv,
+        sizes: cv.sizes?.map((s) => ({ ...s, sku: "" })),
+      })),
     }));
     setShowAddProductModal(true);
     showToast(`Copied "${product.name}" into new product form.`);
+  };
+
+  const buildProductMutationPayload = (includeId?: string) => {
+    const primaryCat = productForm.categories[0] || productForm.category;
+    const numPrice = Number(productForm.price);
+    const numMrp = productForm.mrp ? Number(productForm.mrp) : undefined;
+    const numDiscount = Number(productForm.discount_percent) || 0;
+    const numStock = Number(productForm.stock_count) || 0;
+    const occasionTags = Array.from(
+      new Set([
+        ...(productForm.occasion_tags || []),
+        ...(productForm.promo_tag && productForm.promo_tag !== "None" ? [productForm.promo_tag] : []),
+      ])
+    );
+
+    const cleanColors = (productForm.color_variants || [])
+      .filter((c) => c.name.trim().length > 0)
+      .map((c) => {
+        const colCode = formatColorSkuCode(c.name, c.code);
+        const cleanSizes = (c.sizes || [])
+          .filter((s) => s.size.trim().length > 0)
+          .map((s) => ({
+            size: s.size.trim(),
+            stock: Math.max(0, Number(s.stock) || 0),
+            sku:
+              (s.sku && s.sku.trim()) ||
+              formatVariantSku(primaryCat, c.name, s.size, nextStyleSequence, colCode),
+          }));
+        const colorStock = cleanSizes.length > 0
+          ? cleanSizes.reduce((sum, s) => sum + s.stock, 0)
+          : c.stock !== undefined
+          ? Math.max(0, Number(c.stock) || 0)
+          : undefined;
+        return {
+          name: c.name.trim(),
+          hex: c.hex.trim() || "#8B0000",
+          code: colCode,
+          image_url: c.image_url.trim(),
+          primary_image: c.image_url.trim(),
+          gallery_images: c.gallery_images || [],
+          ...(cleanSizes.length > 0 ? { sizes: cleanSizes } : {}),
+          ...(colorStock !== undefined ? { stock: colorStock } : {}),
+        };
+      });
+
+    return {
+      ...(includeId ? { id: includeId } : {}),
+      name: productForm.name,
+      category: primaryCat,
+      categories: productForm.categories.length > 0 ? productForm.categories : [primaryCat],
+      price: numPrice,
+      mrp: numMrp,
+      discount_percent: numDiscount,
+      stock_count: numStock,
+      occasion_tags: occasionTags,
+      image_url: productForm.image_url,
+      gallery_images: productForm.gallery_images,
+      available_sizes: productForm.available_sizes,
+      size_inventory: productForm.size_inventory,
+      color_variants: cleanColors,
+      description: productForm.description,
+      fabric: productForm.fabric?.trim() || undefined,
+      weave: productForm.weave?.trim() || undefined,
+      sku: productForm.sku?.trim() || undefined,
+      hsn_code: productForm.hsn_code?.trim() || undefined,
+      gst_rate: productForm.gst_rate !== "" ? Number(productForm.gst_rate) : 5,
+      cluster_origin: productForm.cluster_origin?.trim() || undefined,
+    };
   };
 
   const handleCreateProduct = async (e: React.FormEvent) => {
@@ -697,59 +820,7 @@ export default function AdminDashboardPage() {
     setIsSubmitting(true);
     try {
       const headers = await getAuthHeaders();
-      const numPrice = Number(productForm.price);
-      const numMrp = productForm.mrp ? Number(productForm.mrp) : undefined;
-      const numDiscount = Number(productForm.discount_percent) || 0;
-      const numStock = Number(productForm.stock_count) || 10;
-      const occasionTags = productForm.promo_tag && productForm.promo_tag !== "None"
-        ? [productForm.promo_tag]
-        : [];
-
-      const cleanColors = (productForm.color_variants || [])
-        .filter((c) => c.name.trim().length > 0)
-        .map((c) => {
-          const cleanSizes = (c.sizes || [])
-            .filter((s) => s.size.trim().length > 0)
-            .map((s) => ({
-              size: s.size.trim(),
-              stock: Math.max(0, Number(s.stock) || 0),
-            }));
-          const colorStock = cleanSizes.length > 0
-            ? cleanSizes.reduce((sum, s) => sum + s.stock, 0)
-            : c.stock !== undefined
-            ? Math.max(0, Number(c.stock) || 0)
-            : undefined;
-          return {
-            name: c.name.trim(),
-            hex: c.hex.trim() || "#8B0000",
-            image_url: c.image_url.trim(),
-            primary_image: c.image_url.trim(),
-            gallery_images: c.gallery_images || [],
-            ...(cleanSizes.length > 0 ? { sizes: cleanSizes } : {}),
-            ...(colorStock !== undefined ? { stock: colorStock } : {}),
-          };
-        });
-
-      const payload = {
-        name: productForm.name,
-        category: productForm.category,
-        price: numPrice,
-        mrp: numMrp,
-        discount_percent: numDiscount,
-        stock_count: numStock,
-        occasion_tags: occasionTags,
-        image_url: productForm.image_url,
-        gallery_images: productForm.gallery_images,
-        available_sizes: productForm.available_sizes,
-        size_inventory: productForm.size_inventory,
-        color_variants: cleanColors,
-        description: productForm.description,
-        fabric: productForm.fabric?.trim() || undefined,
-        weave: productForm.weave?.trim() || undefined,
-        sku: productForm.sku?.trim() || undefined,
-        hsn_code: productForm.hsn_code?.trim() || undefined,
-        cluster_origin: productForm.cluster_origin?.trim() || undefined,
-      };
+      const payload = buildProductMutationPayload();
 
       const res = await fetch("/api/admin/products", {
         method: "POST",
@@ -762,11 +833,13 @@ export default function AdminDashboardPage() {
         throw new Error(json.error || "Failed to create product");
       }
 
-      const created: Product = json.data || {
-        id: crypto.randomUUID(),
-        ...payload,
-        created_at: new Date().toISOString(),
-      };
+      const created: Product = normalizeProduct(
+        json.data || {
+          id: crypto.randomUUID(),
+          ...payload,
+          created_at: new Date().toISOString(),
+        }
+      );
 
       setProducts([created, ...products]);
       setShowAddProductModal(false);
@@ -785,60 +858,7 @@ export default function AdminDashboardPage() {
     setIsSubmitting(true);
     try {
       const headers = await getAuthHeaders();
-      const numPrice = Number(productForm.price);
-      const numMrp = productForm.mrp ? Number(productForm.mrp) : undefined;
-      const numDiscount = Number(productForm.discount_percent) || 0;
-      const numStock = Number(productForm.stock_count) || 10;
-      const occasionTags = productForm.promo_tag && productForm.promo_tag !== "None"
-        ? [productForm.promo_tag]
-        : [];
-
-      const cleanColors = (productForm.color_variants || [])
-        .filter((c) => c.name.trim().length > 0)
-        .map((c) => {
-          const cleanSizes = (c.sizes || [])
-            .filter((s) => s.size.trim().length > 0)
-            .map((s) => ({
-              size: s.size.trim(),
-              stock: Math.max(0, Number(s.stock) || 0),
-            }));
-          const colorStock = cleanSizes.length > 0
-            ? cleanSizes.reduce((sum, s) => sum + s.stock, 0)
-            : c.stock !== undefined
-            ? Math.max(0, Number(c.stock) || 0)
-            : undefined;
-          return {
-            name: c.name.trim(),
-            hex: c.hex.trim() || "#8B0000",
-            image_url: c.image_url.trim(),
-            primary_image: c.image_url.trim(),
-            gallery_images: c.gallery_images || [],
-            ...(cleanSizes.length > 0 ? { sizes: cleanSizes } : {}),
-            ...(colorStock !== undefined ? { stock: colorStock } : {}),
-          };
-        });
-
-      const payload = {
-        id: editingProduct.id,
-        name: productForm.name,
-        category: productForm.category,
-        price: numPrice,
-        mrp: numMrp,
-        discount_percent: numDiscount,
-        stock_count: numStock,
-        occasion_tags: occasionTags,
-        image_url: productForm.image_url,
-        gallery_images: productForm.gallery_images,
-        available_sizes: productForm.available_sizes,
-        size_inventory: productForm.size_inventory,
-        color_variants: cleanColors,
-        description: productForm.description,
-        fabric: productForm.fabric?.trim() || undefined,
-        weave: productForm.weave?.trim() || undefined,
-        sku: productForm.sku?.trim() || undefined,
-        hsn_code: productForm.hsn_code?.trim() || undefined,
-        cluster_origin: productForm.cluster_origin?.trim() || undefined,
-      };
+      const payload = buildProductMutationPayload(editingProduct.id);
 
       const res = await fetch("/api/admin/products", {
         method: "PUT",
@@ -851,14 +871,23 @@ export default function AdminDashboardPage() {
         throw new Error(json.error || "Failed to update product");
       }
 
-      const updated: Product = json.data || {
-        ...editingProduct,
-        ...payload,
-      };
+      const updated: Product = normalizeProduct(
+        json.data || {
+          ...editingProduct,
+          ...payload,
+        }
+      );
 
       setProducts(products.map((p) => (p.id === updated.id ? updated : p)));
       setEditingProduct(null);
-      showToast(`Product "${updated.name}" updated successfully.`);
+      const bisCount = Number(json.backInStockNotifications?.notifiedCount || 0);
+      if (bisCount > 0) {
+        showToast(
+          `Product "${updated.name}" updated · Notified ${bisCount} waiting customer${bisCount > 1 ? "s" : ""} via Email/WhatsApp!`
+        );
+      } else {
+        showToast(`Product "${updated.name}" updated successfully.`);
+      }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Update failed";
       showToast(message, "error");
@@ -1529,7 +1558,7 @@ export default function AdminDashboardPage() {
       } else if (categoryFilter === "OUT_OF_STOCK") {
         matchCategory = p.stock_count === 0;
       } else if (categoryFilter !== "ALL") {
-        matchCategory = p.category === categoryFilter;
+        matchCategory = productMatchesCategory(p, categoryFilter);
       }
       return matchSearch && matchCategory;
     });
@@ -2114,14 +2143,14 @@ export default function AdminDashboardPage() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => setActiveTab("orders")}
-            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setActiveTab("orders"); } }}
+            onClick={() => setActiveTab("analytics")}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setActiveTab("analytics"); } }}
             style={{
               backgroundColor: "#FFFFFF",
-              border: activeTab === "orders" ? "2px solid #866951" : "1px solid #E8DED3",
+              border: activeTab === "analytics" ? "2px solid #866951" : "1px solid #E8DED3",
               borderRadius: "14px",
               padding: "18px 20px",
-              boxShadow: activeTab === "orders" ? "0 8px 24px rgba(134,105,81,0.12)" : "0 3px 12px rgba(38,27,19,0.03)",
+              boxShadow: activeTab === "analytics" ? "0 8px 24px rgba(134,105,81,0.12)" : "0 3px 12px rgba(38,27,19,0.03)",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
@@ -2377,6 +2406,7 @@ export default function AdminDashboardPage() {
             }}
           >
             {[
+              { id: "analytics", label: "Sales & KPIs", icon: <DiamondCrownIcon size={16} /> },
               { id: "orders", label: "Orders", count: adminOrders.length, icon: <DeliveryVanIcon size={16} /> },
               { id: "products", label: "Products", count: products.length, icon: <ShoppingBagIcon size={16} /> },
               { id: "customers", label: "Customers", count: customerProfiles.length, icon: <UserIcon size={16} /> },
@@ -2808,6 +2838,17 @@ export default function AdminDashboardPage() {
         )}
 
         {/* ================================================================= */}
+        {/* VIEW 00: SALES, REVENUE & BUSINESS KPI ANALYTICS                  */}
+        {/* ================================================================= */}
+        {activeTab === "analytics" && (
+          <AnalyticsAdminTab
+            orders={adminOrders}
+            products={products}
+            customers={customerProfiles}
+          />
+        )}
+
+        {/* ================================================================= */}
         {/* VIEW 0: ORDERS & FULFILLMENT MANAGEMENT                           */}
         {/* ================================================================= */}
         {activeTab === "orders" && (
@@ -3142,20 +3183,25 @@ export default function AdminDashboardPage() {
 
                         <td style={{ padding: "14px 18px" }}>
                           <div style={{ display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" }}>
-                            <span
-                              style={{
-                                display: "inline-block",
-                                padding: "3px 9px",
-                                borderRadius: "20px",
-                                fontSize: "11px",
-                                fontWeight: 600,
-                                backgroundColor: "#FAF7F2",
-                                color: "#866951",
-                                border: "1px solid #CFBEAD",
-                              }}
-                            >
-                              {product.category}
-                            </span>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                              {getProductCategories(product).map((catName) => (
+                                <span
+                                  key={catName}
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "3px 9px",
+                                    borderRadius: "20px",
+                                    fontSize: "11px",
+                                    fontWeight: 600,
+                                    backgroundColor: "#FAF7F2",
+                                    color: "#866951",
+                                    border: "1px solid #CFBEAD",
+                                  }}
+                                >
+                                  {catName}
+                                </span>
+                              ))}
+                            </div>
                             {product.occasion_tags && product.occasion_tags.length > 0 && product.occasion_tags.map((tag, tIdx) => (
                               <span
                                 key={tIdx}
@@ -4771,28 +4817,50 @@ export default function AdminDashboardPage() {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                      Collection Category *
+                      Collection Categories * <span style={{ fontWeight: 400, fontSize: "11px" }}>(Multi-select · 1st sets SKU code)</span>
                     </label>
-                    <select
-                      value={productForm.category}
-                      onChange={(e) => setProductForm({ ...productForm, category: e.target.value as ProductCategory })}
-                      style={{
-                        width: "100%",
-                        padding: "10px 14px",
-                        borderRadius: "8px",
-                        border: "1px solid #CFBEAD",
-                        backgroundColor: "#FCFAF7",
-                        fontSize: "14px",
-                        color: "#261B13",
-                      }}
-                    >
-                      <option value="Sarees">Sarees</option>
-                      <option value="Dresses">Dresses</option>
-                      <option value="Co-ords">Co-ords</option>
-                      <option value="Men's Wear">{"Men's Wear"}</option>
-                      <option value="New Arrivals">New Arrivals</option>
-                      <option value="Occasion Wear">Occasion Wear</option>
-                    </select>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", padding: "8px", borderRadius: "8px", border: "1px solid #CFBEAD", backgroundColor: "#FCFAF7" }}>
+                      {PRODUCT_CATEGORIES.map((cat) => {
+                        const selected = productForm.categories.includes(cat);
+                        const isPrimary = productForm.categories[0] === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => {
+                              setProductForm((prev) => {
+                                const already = prev.categories.includes(cat);
+                                if (already && prev.categories.length === 1) return prev;
+                                const nextCats = already
+                                  ? prev.categories.filter((c) => c !== cat)
+                                  : [...prev.categories, cat];
+                                return {
+                                  ...prev,
+                                  categories: nextCats,
+                                  category: nextCats[0],
+                                };
+                              });
+                            }}
+                            style={{
+                              padding: "4px 10px",
+                              borderRadius: "999px",
+                              border: selected ? "1px solid #261B13" : "1px solid #CFBEAD",
+                              backgroundColor: selected ? "#261B13" : "#FFFFFF",
+                              color: selected ? "#FAF7F2" : "#5A4535",
+                              fontSize: "11.5px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                            }}
+                          >
+                            <span>{cat}</span>
+                            {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div>
@@ -4820,6 +4888,50 @@ export default function AdminDashboardPage() {
                       <option value="Flash Deal">⚡ Flash Deal</option>
                       <option value="Limited Deal">⏳ Limited Deal</option>
                     </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
+                    Shop by Occasion Tags
+                  </label>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {OCCASIONS_LIST.map((occ) => {
+                      const active = productForm.occasion_tags.some(
+                        (t) => t.toLowerCase() === occ.title.toLowerCase()
+                      );
+                      return (
+                        <button
+                          key={occ.id}
+                          type="button"
+                          onClick={() => {
+                            setProductForm((prev) => {
+                              const exists = prev.occasion_tags.some(
+                                (t) => t.toLowerCase() === occ.title.toLowerCase()
+                              );
+                              return {
+                                ...prev,
+                                occasion_tags: exists
+                                  ? prev.occasion_tags.filter((t) => t.toLowerCase() !== occ.title.toLowerCase())
+                                  : [...prev.occasion_tags, occ.title],
+                              };
+                            });
+                          }}
+                          style={{
+                            padding: "4px 10px",
+                            borderRadius: "999px",
+                            border: active ? "1px solid #866951" : "1px solid #CFBEAD",
+                            backgroundColor: active ? "#866951" : "#FFFFFF",
+                            color: active ? "#FAF7F2" : "#5A4535",
+                            fontSize: "11px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {active ? "✓ " : ""}{occ.title}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -5157,735 +5269,19 @@ export default function AdminDashboardPage() {
                   )}
                 </div>
 
-                {/* Available Sizes Section */}
-                <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
-                    <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                      Available Sizes & Inventory ({productForm.available_sizes?.length || 0})
-                    </label>
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const sizes = ["Free Size"];
-                          const inv: Record<string, number> = { "Free Size": 10 };
-                          setProductForm((prev) => ({
-                            ...prev,
-                            available_sizes: sizes,
-                            size_inventory: inv,
-                            stock_count: prev.color_variants.length > 0 && prev.color_variants.some((v) => v.sizes && v.sizes.length > 0)
-                              ? prev.stock_count
-                              : "10",
-                          }));
-                        }}
-                        style={{ fontSize: "11px", padding: "3px 8px", borderRadius: "4px", border: "1px solid #CFBEAD", backgroundColor: "#FFFFFF", color: "#866951", cursor: "pointer" }}
-                      >
-                        Saree (Free Size)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const sizes = ["XS", "S", "M", "L", "XL", "XXL"];
-                          const inv: Record<string, number> = { XS: 5, S: 10, M: 10, L: 10, XL: 5, XXL: 5 };
-                          const total = 45;
-                          setProductForm((prev) => ({
-                            ...prev,
-                            available_sizes: sizes,
-                            size_inventory: inv,
-                            stock_count: prev.color_variants.length > 0 && prev.color_variants.some((v) => v.sizes && v.sizes.length > 0)
-                              ? prev.stock_count
-                              : String(total),
-                          }));
-                        }}
-                        style={{ fontSize: "11px", padding: "3px 8px", borderRadius: "4px", border: "1px solid #CFBEAD", backgroundColor: "#FFFFFF", color: "#866951", cursor: "pointer" }}
-                      >
-                        XS–XXL
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const sizes = ["S", "M", "L", "XL"];
-                          const inv: Record<string, number> = { S: 10, M: 10, L: 10, XL: 10 };
-                          const total = 40;
-                          setProductForm((prev) => ({
-                            ...prev,
-                            available_sizes: sizes,
-                            size_inventory: inv,
-                            stock_count: prev.color_variants.length > 0 && prev.color_variants.some((v) => v.sizes && v.sizes.length > 0)
-                              ? prev.stock_count
-                              : String(total),
-                          }));
-                        }}
-                        style={{ fontSize: "11px", padding: "3px 8px", borderRadius: "4px", border: "1px solid #CFBEAD", backgroundColor: "#FFFFFF", color: "#866951", cursor: "pointer" }}
-                      >
-                        S–XL
-                      </button>
-                    </div>
-                  </div>
-
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
-                    {productForm.available_sizes.map((sz, idx) => {
-                      const stockVal = productForm.size_inventory[sz] !== undefined ? productForm.size_inventory[sz] : 5;
-                      const isOos = stockVal === 0;
-                      return (
-                        <span
-                          key={idx}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            padding: "4px 8px",
-                            borderRadius: "6px",
-                            backgroundColor: isOos ? "#FEF2F2" : "#FFFFFF",
-                            border: isOos ? "1px solid #FCA5A5" : "1px solid #CFBEAD",
-                            color: "#261B13",
-                            fontSize: "12px",
-                            fontWeight: 600,
-                          }}
-                        >
-                          <span>{sz}</span>
-                          <span style={{ fontSize: "10px", color: "#866951" }}>Stock:</span>
-                          <input
-                            type="number"
-                            min="0"
-                            value={stockVal}
-                            onChange={(e) => {
-                              const num = Math.max(0, parseInt(e.target.value, 10) || 0);
-                              setProductForm((prev) => {
-                                const newInv = { ...prev.size_inventory, [sz]: num };
-                                const hasColorSizes = prev.color_variants.some((v) => v.sizes && v.sizes.length > 0);
-                                const newTotal = hasColorSizes
-                                  ? prev.stock_count
-                                  : String(prev.available_sizes.reduce((sum, s) => sum + (newInv[s] !== undefined ? newInv[s] : 5), 0));
-                                return {
-                                  ...prev,
-                                  size_inventory: newInv,
-                                  stock_count: newTotal,
-                                };
-                              });
-                            }}
-                            style={{
-                              width: "46px",
-                              padding: "2px 4px",
-                              border: isOos ? "1px solid #EF4444" : "1px solid #CFBEAD",
-                              borderRadius: "4px",
-                              fontSize: "11px",
-                              fontWeight: 700,
-                              color: isOos ? "#DC2626" : "#261B13",
-                              backgroundColor: isOos ? "#FEF2F2" : "#FFFFFF",
-                              textAlign: "center",
-                            }}
-                          />
-                          {isOos ? (
-                            <span style={{ fontSize: "9px", color: "#DC2626", fontWeight: 700 }}>OOS</span>
-                          ) : (
-                            <span style={{ fontSize: "9px", color: "#0F7A50", fontWeight: 600 }}>✓</span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setProductForm((prev) => {
-                                const newSizes = prev.available_sizes.filter((_, i) => i !== idx);
-                                const newInv = { ...prev.size_inventory };
-                                delete newInv[sz];
-                                const hasColorSizes = prev.color_variants.some((v) => v.sizes && v.sizes.length > 0);
-                                const newTotal = hasColorSizes
-                                  ? prev.stock_count
-                                  : String(newSizes.reduce((sum, s) => sum + (newInv[s] !== undefined ? newInv[s] : 5), 0));
-                                return {
-                                  ...prev,
-                                  available_sizes: newSizes,
-                                  size_inventory: newInv,
-                                  stock_count: newTotal,
-                                };
-                              });
-                            }}
-                            style={{
-                              background: "none",
-                              border: "none",
-                              color: "#866951",
-                              cursor: "pointer",
-                              fontSize: "11px",
-                              padding: 0,
-                              lineHeight: 1,
-                            }}
-                          >
-                            ✕
-                          </button>
-                        </span>
-                      );
-                    })}
-                    {productForm.available_sizes.length === 0 && (
-                      <span style={{ fontSize: "11.5px", color: "#B91C1C", fontStyle: "italic" }}>
-                        No sizes selected. Click a preset above or add custom sizes below.
-                      </span>
-                    )}
-                  </div>
-
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    <input
-                      type="text"
-                      value={customSizeInput}
-                      onChange={(e) => setCustomSizeInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          const val = customSizeInput.trim();
-                          if (val && !productForm.available_sizes.includes(val)) {
-                            setProductForm((prev) => {
-                              const newSizes = [...prev.available_sizes, val];
-                              const newInv = { ...prev.size_inventory, [val]: 5 };
-                              const hasColorSizes = prev.color_variants.some((v) => v.sizes && v.sizes.length > 0);
-                              const newTotal = hasColorSizes
-                                ? prev.stock_count
-                                : String(newSizes.reduce((sum, s) => sum + (newInv[s] !== undefined ? newInv[s] : 5), 0));
-                              return {
-                                ...prev,
-                                available_sizes: newSizes,
-                                size_inventory: newInv,
-                                stock_count: newTotal,
-                              };
-                            });
-                            setCustomSizeInput("");
-                          }
-                        }
-                      }}
-                      placeholder="Add custom size (e.g. 38, 40, Custom, Made to Measure) & press Enter"
-                      style={{
-                        flex: 1,
-                        padding: "7px 10px",
-                        borderRadius: "6px",
-                        border: "1px solid #CFBEAD",
-                        backgroundColor: "#FFFFFF",
-                        fontSize: "12px",
-                        color: "#261B13",
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const val = customSizeInput.trim();
-                        if (val && !productForm.available_sizes.includes(val)) {
-                          setProductForm((prev) => {
-                            const newSizes = [...prev.available_sizes, val];
-                            const newInv = { ...prev.size_inventory, [val]: 5 };
-                            const hasColorSizes = prev.color_variants.some((v) => v.sizes && v.sizes.length > 0);
-                            const newTotal = hasColorSizes
-                              ? prev.stock_count
-                              : String(newSizes.reduce((sum, s) => sum + (newInv[s] !== undefined ? newInv[s] : 5), 0));
-                            return {
-                              ...prev,
-                              available_sizes: newSizes,
-                              size_inventory: newInv,
-                              stock_count: newTotal,
-                            };
-                          });
-                          setCustomSizeInput("");
-                        }
-                      }}
-                      style={{
-                        padding: "7px 14px",
-                        borderRadius: "6px",
-                        backgroundColor: "#866951",
-                        color: "#FFFFFF",
-                        border: "none",
-                        fontSize: "12px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      + Add
-                    </button>
-                  </div>
-                </div>
-
-                {/* Colourways & Dedicated Imagery Section */}
-                <div style={{ padding: "16px", backgroundColor: "#FCFAF7", borderRadius: "10px", border: "1px solid #E8DED3" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px", gap: "10px" }}>
-                    <div>
-                      <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em", display: "block" }}>
-                        🎨 Colourways & Dedicated Imagery ({productForm.color_variants?.length || 0})
-                      </label>
-                      <span style={{ fontSize: "11px", color: "#6E5B4E", lineHeight: "1.4", display: "block", marginTop: "2px" }}>
-                        Different colours have different images! When shoppers click a colour on the storefront, the photo gallery automatically changes to show that exact colour.
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setProductForm((prev) => ({
-                          ...prev,
-                          color_variants: [
-                            ...prev.color_variants,
-                            {
-                              name: "",
-                              hex: "#8B0000",
-                              image_url: "",
-                              gallery_images: [],
-                            },
-                          ],
-                        }))
-                      }
-                      style={{
-                        padding: "6px 12px",
-                        borderRadius: "6px",
-                        backgroundColor: "#261B13",
-                        color: "#FAF7F2",
-                        border: "none",
-                        fontSize: "11.5px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "5px",
-                        whiteSpace: "nowrap",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <PlusIcon size={13} color="#FFFFFF" />
-                      <span>+ Add Colour</span>
-                    </button>
-                  </div>
-
-                  {productForm.color_variants.length === 0 ? (
-                    <div style={{ fontSize: "11.5px", color: "#866951", fontStyle: "italic", textAlign: "center", padding: "12px", backgroundColor: "#F7F2EE", borderRadius: "6px", marginTop: "8px" }}>
-                      No separate colourways added. The garment will use its hero photo. Click <strong>&quot;+ Add Colour&quot;</strong> if this garment is offered in multiple shades (e.g. Crimson Red, Peacock Blue, Emerald Green) with their own photos.
-                    </div>
-                  ) : (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "12px" }}>
-                      {productForm.color_variants.map((variant, vIdx) => (
-                        <div
-                          key={vIdx}
-                          style={{
-                            padding: "14px",
-                            borderRadius: "8px",
-                            backgroundColor: "#FFFFFF",
-                            border: "1px solid #CFBEAD",
-                            boxShadow: "0 2px 6px rgba(0,0,0,0.03)",
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                              <span
-                                style={{
-                                  width: "20px",
-                                  height: "20px",
-                                  borderRadius: "50%",
-                                  backgroundColor: variant.hex || "#261B13",
-                                  border: "2px solid #FFFFFF",
-                                  boxShadow: "0 0 0 1px #CFBEAD",
-                                  display: "inline-block",
-                                }}
-                              />
-                              <span style={{ fontSize: "12px", fontWeight: 700, color: "#261B13" }}>
-                                Colourway #{vIdx + 1}: {variant.name || "(Unnamed Shade)"}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setProductForm((prev) => ({
-                                  ...prev,
-                                  color_variants: prev.color_variants.filter((_, i) => i !== vIdx),
-                                }))
-                              }
-                              style={{
-                                fontSize: "11px",
-                                color: "#B91C1C",
-                                background: "none",
-                                border: "none",
-                                cursor: "pointer",
-                                fontWeight: 600,
-                              }}
-                            >
-                              ✕ Remove Colour
-                            </button>
-                          </div>
-
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "10px", marginBottom: "10px" }}>
-                            <div>
-                              <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                                Colour Name *
-                              </label>
-                              <input
-                                type="text"
-                                required
-                                value={variant.name}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setProductForm((prev) => ({
-                                    ...prev,
-                                    color_variants: prev.color_variants.map((v, i) =>
-                                      i === vIdx ? { ...v, name: val } : v
-                                    ),
-                                  }));
-                                }}
-                                placeholder="e.g. Crimson Red, Peacock Blue, Emerald Green"
-                                style={{
-                                  width: "100%",
-                                  padding: "8px 10px",
-                                  borderRadius: "6px",
-                                  border: "1px solid #CFBEAD",
-                                  fontSize: "12.5px",
-                                  color: "#261B13",
-                                }}
-                              />
-                            </div>
-
-                            <div>
-                              <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                                Swatch Hex
-                              </label>
-                              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                <input
-                                  type="color"
-                                  value={variant.hex || "#8B0000"}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setProductForm((prev) => ({
-                                      ...prev,
-                                      color_variants: prev.color_variants.map((v, i) =>
-                                        i === vIdx ? { ...v, hex: val } : v
-                                      ),
-                                    }));
-                                  }}
-                                  style={{
-                                    width: "34px",
-                                    height: "34px",
-                                    padding: 0,
-                                    border: "1px solid #CFBEAD",
-                                    borderRadius: "6px",
-                                    cursor: "pointer",
-                                  }}
-                                />
-                                <input
-                                  type="text"
-                                  value={variant.hex || ""}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setProductForm((prev) => ({
-                                      ...prev,
-                                      color_variants: prev.color_variants.map((v, i) =>
-                                        i === vIdx ? { ...v, hex: val } : v
-                                      ),
-                                    }));
-                                  }}
-                                  placeholder="#8B0000"
-                                  style={{
-                                    width: "80px",
-                                    padding: "8px 8px",
-                                    borderRadius: "6px",
-                                    border: "1px solid #CFBEAD",
-                                    fontSize: "12px",
-                                    color: "#261B13",
-                                    fontFamily: "monospace",
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          </div>
-
-                          <div>
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-                              <label style={{ fontSize: "11px", fontWeight: 600, color: "#866951" }}>
-                                Dedicated Photo for this Colour *
-                              </label>
-                              <label
-                                style={{
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "4px",
-                                  padding: "3px 8px",
-                                  borderRadius: "4px",
-                                  backgroundColor: uploadingColorVariantIdx === vIdx ? "#CFBEAD" : "#866951",
-                                  color: "#FAF7F2",
-                                  fontSize: "11px",
-                                  fontWeight: 600,
-                                  cursor: uploadingColorVariantIdx === vIdx ? "not-allowed" : "pointer",
-                                }}
-                              >
-                                <input
-                                  type="file"
-                                  accept="image/jpeg,image/png,image/webp,image/jpg"
-                                  disabled={uploadingColorVariantIdx === vIdx}
-                                  onChange={async (e) => {
-                                    const file = e.target.files?.[0];
-                                    if (!file) return;
-                                    setUploadingColorVariantIdx(vIdx);
-                                    try {
-                                      const formData = new FormData();
-                                      formData.append("file", file);
-                                      formData.append("folder", "products");
-                                      if (productForm.name) formData.append("product_name", productForm.name);
-                                      if (productForm.category) formData.append("category", productForm.category);
-                                      const colorRole = (variant.name || `shade-${vIdx + 1}`).toLowerCase().replace(/[^a-z0-9]/g, "-");
-                                      formData.append("role", `color-${colorRole}`);
-
-                                      const res = await fetch("/api/admin/upload", {
-                                        method: "POST",
-                                        body: formData,
-                                      });
-                                      const data = await res.json();
-                                      if (!res.ok || !data.success || !data.url) {
-                                        throw new Error(data.error || "Failed to upload photo for colour");
-                                      }
-                                      setProductForm((prev) => ({
-                                        ...prev,
-                                        color_variants: prev.color_variants.map((v, i) =>
-                                          i === vIdx ? { ...v, image_url: data.url } : v
-                                        ),
-                                      }));
-                                      showToast(`Uploaded dedicated photo for ${variant.name || `Colour #${vIdx + 1}`}!`);
-                                    } catch (err: unknown) {
-                                      const msg = err instanceof Error ? err.message : "Upload error";
-                                      showToast(msg, "error");
-                                    } finally {
-                                      setUploadingColorVariantIdx(null);
-                                      e.target.value = "";
-                                    }
-                                  }}
-                                  style={{ display: "none" }}
-                                />
-                                <span>{uploadingColorVariantIdx === vIdx ? "Uploading..." : "📷 Upload Photo"}</span>
-                              </label>
-                            </div>
-
-                            <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                              <input
-                                type="text"
-                                value={variant.image_url || ""}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setProductForm((prev) => ({
-                                    ...prev,
-                                    color_variants: prev.color_variants.map((v, i) =>
-                                      i === vIdx ? { ...v, image_url: val } : v
-                                    ),
-                                  }));
-                                }}
-                                placeholder="Paste Cloudflare URL or click 'Upload Photo' above"
-                                style={{
-                                  flex: 1,
-                                  padding: "7px 10px",
-                                  borderRadius: "6px",
-                                  border: "1px solid #CFBEAD",
-                                  fontSize: "12px",
-                                  color: "#261B13",
-                                }}
-                              />
-
-                              {variant.image_url && (
-                                <div
-                                  style={{
-                                    width: "36px",
-                                    height: "46px",
-                                    borderRadius: "4px",
-                                    overflow: "hidden",
-                                    border: "1px solid #CFBEAD",
-                                    flexShrink: 0,
-                                    position: "relative",
-                                  }}
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={variant.image_url}
-                                    alt={variant.name || "Variant"}
-                                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Sizes & Stock for this Shade */}
-                          <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px dashed #E8DED3" }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                                <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                  Sizes & Stock for {variant.name || `Shade #${vIdx + 1}`} ({variant.sizes?.length || 0})
-                                </span>
-                                <span style={{ fontSize: "11px", fontWeight: 600, color: (variant.sizes?.reduce((acc, s) => acc + (Number(s.stock) || 0), 0) || 0) > 0 ? "#0F7A50" : "#B91C1C", backgroundColor: (variant.sizes?.reduce((acc, s) => acc + (Number(s.stock) || 0), 0) || 0) > 0 ? "#EBF8F2" : "#FEF2F2", padding: "2px 6px", borderRadius: "4px" }}>
-                                  Total: {variant.sizes?.reduce((acc, s) => acc + (Number(s.stock) || 0), 0) || 0} pcs
-                                </span>
-                              </div>
-                              <div style={{ display: "flex", gap: "6px" }}>
-                                {productForm.available_sizes.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const garmentSizes = productForm.available_sizes.map((sz) => ({
-                                        size: sz,
-                                        stock: productForm.size_inventory[sz] !== undefined ? productForm.size_inventory[sz] : 5,
-                                      }));
-                                      setProductForm((prev) => {
-                                        const updated = prev.color_variants.map((v, i) =>
-                                          i === vIdx ? { ...v, sizes: garmentSizes, stock: garmentSizes.reduce((sum, s) => sum + s.stock, 0) } : v
-                                        );
-                                        const totalStock = updated.reduce((sum, v) => sum + (v.sizes?.reduce((sSum, s) => sSum + (Number(s.stock) || 0), 0) || v.stock || 0), 0);
-                                        return { ...prev, color_variants: updated, stock_count: String(totalStock) };
-                                      });
-                                    }}
-                                    style={{
-                                      fontSize: "10.5px",
-                                      padding: "3px 8px",
-                                      borderRadius: "4px",
-                                      border: "1px solid #CFBEAD",
-                                      backgroundColor: "#FFFFFF",
-                                      color: "#866951",
-                                      cursor: "pointer",
-                                      fontWeight: 500,
-                                    }}
-                                  >
-                                    📋 Copy Product Sizes
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setProductForm((prev) => {
-                                      const curSizes = variant.sizes || [];
-                                      const nextSizeName = `Size ${curSizes.length + 1}`;
-                                      const updatedSizes = [...curSizes, { size: nextSizeName, stock: 5 }];
-                                      const updatedVariants = prev.color_variants.map((v, i) =>
-                                        i === vIdx ? { ...v, sizes: updatedSizes, stock: updatedSizes.reduce((sum, s) => sum + s.stock, 0) } : v
-                                      );
-                                      const totalStock = updatedVariants.reduce((sum, v) => sum + (v.sizes?.reduce((sSum, s) => sSum + (Number(s.stock) || 0), 0) || v.stock || 0), 0);
-                                      return { ...prev, color_variants: updatedVariants, stock_count: String(totalStock) };
-                                    });
-                                  }}
-                                  style={{
-                                    fontSize: "10.5px",
-                                    padding: "3px 8px",
-                                    borderRadius: "4px",
-                                    backgroundColor: "#866951",
-                                    color: "#FFFFFF",
-                                    border: "none",
-                                    cursor: "pointer",
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  + Add Size
-                                </button>
-                              </div>
-                            </div>
-
-                            {(!variant.sizes || variant.sizes.length === 0) ? (
-                              <div style={{ fontSize: "11px", color: "#866951", fontStyle: "italic", padding: "6px 0" }}>
-                                No specific size stock set for this shade. Click &quot;📋 Copy Product Sizes&quot; or &quot;+ Add Size&quot;.
-                              </div>
-                            ) : (
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                                {variant.sizes.map((szObj, szIdx) => (
-                                  <div
-                                    key={szIdx}
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: "6px",
-                                      padding: "4px 8px",
-                                      borderRadius: "6px",
-                                      backgroundColor: "#FFFFFF",
-                                      border: Number(szObj.stock) === 0 ? "1px solid #FCA5A5" : "1px solid #CFBEAD",
-                                      fontSize: "12px",
-                                    }}
-                                  >
-                                    <input
-                                      type="text"
-                                      value={szObj.size}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setProductForm((prev) => ({
-                                          ...prev,
-                                          color_variants: prev.color_variants.map((v, i) =>
-                                            i === vIdx
-                                              ? {
-                                                  ...v,
-                                                  sizes: v.sizes?.map((s, si) => (si === szIdx ? { ...s, size: val } : s)),
-                                                }
-                                              : v
-                                          ),
-                                        }));
-                                      }}
-                                      style={{
-                                        width: "55px",
-                                        padding: "2px 4px",
-                                        border: "1px solid #E8DED3",
-                                        borderRadius: "3px",
-                                        fontSize: "11px",
-                                        fontWeight: 600,
-                                        color: "#261B13",
-                                      }}
-                                      placeholder="Size"
-                                    />
-                                    <span style={{ fontSize: "10.5px", color: "#866951" }}>Qty:</span>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      value={szObj.stock}
-                                      onChange={(e) => {
-                                        const num = Math.max(0, parseInt(e.target.value, 10) || 0);
-                                        setProductForm((prev) => {
-                                          const updatedVariants = prev.color_variants.map((v, i) => {
-                                            if (i !== vIdx) return v;
-                                            const newSizes = v.sizes?.map((s, si) => (si === szIdx ? { ...s, stock: num } : s)) || [];
-                                            return { ...v, sizes: newSizes, stock: newSizes.reduce((sum, s) => sum + s.stock, 0) };
-                                          });
-                                          const totalStock = updatedVariants.reduce((sum, v) => sum + (v.sizes?.reduce((sSum, s) => sSum + (Number(s.stock) || 0), 0) || v.stock || 0), 0);
-                                          return { ...prev, color_variants: updatedVariants, stock_count: String(totalStock) };
-                                        });
-                                      }}
-                                      style={{
-                                        width: "48px",
-                                        padding: "2px 4px",
-                                        border: Number(szObj.stock) === 0 ? "1px solid #EF4444" : "1px solid #E8DED3",
-                                        borderRadius: "3px",
-                                        fontSize: "11px",
-                                        fontWeight: 600,
-                                        color: Number(szObj.stock) === 0 ? "#DC2626" : "#261B13",
-                                        backgroundColor: Number(szObj.stock) === 0 ? "#FEF2F2" : "#FFFFFF",
-                                        textAlign: "center",
-                                      }}
-                                    />
-                                    {Number(szObj.stock) === 0 ? (
-                                      <span style={{ fontSize: "9px", fontWeight: 700, color: "#DC2626", textTransform: "uppercase" }}>OOS</span>
-                                    ) : (
-                                      <span style={{ fontSize: "9px", fontWeight: 600, color: "#0F7A50" }}>✓</span>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setProductForm((prev) => {
-                                          const updatedVariants = prev.color_variants.map((v, i) => {
-                                            if (i !== vIdx) return v;
-                                            const newSizes = v.sizes?.filter((_, si) => si !== szIdx) || [];
-                                            return { ...v, sizes: newSizes, stock: newSizes.reduce((sum, s) => sum + s.stock, 0) };
-                                          });
-                                          const totalStock = updatedVariants.reduce((sum, v) => sum + (v.sizes?.reduce((sSum, s) => sSum + (Number(s.stock) || 0), 0) || v.stock || 0), 0);
-                                          return { ...prev, color_variants: updatedVariants, stock_count: String(totalStock) };
-                                        });
-                                      }}
-                                      style={{
-                                        background: "none",
-                                        border: "none",
-                                        color: "#991B1B",
-                                        cursor: "pointer",
-                                        fontSize: "11px",
-                                        padding: "0 2px",
-                                        lineHeight: 1,
-                                      }}
-                                    >
-                                      ✕
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <VariantBuilderSection
+                  productName={productForm.name}
+                  primaryCategory={productForm.categories[0] || productForm.category}
+                  styleSequence={nextStyleSequence}
+                  mainImageUrl={productForm.image_url}
+                  availableSizes={productForm.available_sizes}
+                  sizeInventory={productForm.size_inventory}
+                  colorVariants={productForm.color_variants}
+                  uploadingColorVariantIdx={uploadingColorVariantIdx}
+                  setUploadingColorVariantIdx={setUploadingColorVariantIdx}
+                  onChange={(patch) => setProductForm((prev) => ({ ...prev, ...patch }))}
+                  showToast={showToast}
+                />
 
                 <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
                   <span style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "10px", letterSpacing: "0.06em" }}>
@@ -5957,16 +5353,16 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px" }}>
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        SKU Code
+                        Base Style SKU Code
                       </label>
                       <input
                         type="text"
                         value={productForm.sku}
                         onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
-                        placeholder="Auto-generated (e.g. AVS-SAR-2611-0001)"
+                        placeholder={`Auto (e.g. AVS-DRS-WHT-M-${String(nextStyleSequence).padStart(4, "0")})`}
                         style={{
                           width: "100%",
                           padding: "8px 10px",
@@ -5985,9 +5381,10 @@ export default function AdminDashboardPage() {
                       </label>
                       <input
                         type="text"
+                        list="avsaraa-hsn-presets"
                         value={productForm.hsn_code}
                         onChange={(e) => setProductForm({ ...productForm, hsn_code: e.target.value })}
-                        placeholder="e.g. 5007 (Silk) or 5208 (Cotton)"
+                        placeholder="e.g. 5007, 5208, 6204"
                         style={{
                           width: "100%",
                           padding: "8px 10px",
@@ -5996,9 +5393,75 @@ export default function AdminDashboardPage() {
                           backgroundColor: "#FFFFFF",
                           fontSize: "13px",
                           color: "#261B13",
+                          fontFamily: "monospace",
                         }}
                       />
+                      <datalist id="avsaraa-hsn-presets">
+                        {HSN_CODE_PRESETS.map((h) => (
+                          <option key={h.code} value={h.code}>
+                            {h.label}
+                          </option>
+                        ))}
+                      </datalist>
                     </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                        GST Rate (%)
+                      </label>
+                      <div style={{ display: "flex", gap: "5px", alignItems: "center", height: "36px" }}>
+                        {GST_RATE_OPTIONS.map((rate) => {
+                          const isSelected = Number(productForm.gst_rate) === rate;
+                          return (
+                            <button
+                              key={rate}
+                              type="button"
+                              onClick={() => setProductForm({ ...productForm, gst_rate: String(rate) })}
+                              style={{
+                                flex: 1,
+                                height: "100%",
+                                padding: "0 4px",
+                                whiteSpace: "nowrap",
+                                borderRadius: "6px",
+                                border: isSelected ? "1px solid #261B13" : "1px solid #CFBEAD",
+                                backgroundColor: isSelected ? "#261B13" : "#FFFFFF",
+                                color: isSelected ? "#FAF7F2" : "#261B13",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {rate === 0 ? "No GST" : `${rate}%`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+                    {HSN_CODE_PRESETS.map((h) => (
+                      <button
+                        key={h.code}
+                        type="button"
+                        onClick={() =>
+                          setProductForm({
+                            ...productForm,
+                            hsn_code: h.code,
+                            gst_rate: productForm.gst_rate || String(h.defaultGst),
+                          })
+                        }
+                        style={{
+                          fontSize: "10.5px",
+                          padding: "2px 8px",
+                          borderRadius: "4px",
+                          border: productForm.hsn_code === h.code ? "1px solid #866951" : "1px solid #E8DED3",
+                          backgroundColor: productForm.hsn_code === h.code ? "#F2EBE3" : "#FFFFFF",
+                          color: "#5A4535",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {h.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
