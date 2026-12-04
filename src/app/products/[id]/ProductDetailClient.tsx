@@ -9,6 +9,7 @@ import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { formatINR, getProductCategories } from "@/lib/productUtils";
 import { isValidGujaratPincode, isValidIndianPincode } from "@/lib/financials";
+import { supabase } from "@/lib/supabaseClient";
 import { BodyProfile } from "@/types/bodyProfile";
 import { recommendSizeForProduct } from "@/lib/sizeRecommendation";
 import BackInStockNotifier from "@/components/BackInStockNotifier";
@@ -268,17 +269,22 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
     };
   }, [product.id, product.category]);
 
-  // Load saved customer body profiles for "Suggest Size for You"
+  // Load saved customer body profiles for "Suggest Size for You" only when signed in
   useEffect(() => {
     let isMounted = true;
-    fetch("/api/customer/profile")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!isMounted || !data?.body_profiles) return;
-        const profiles = data.body_profiles as BodyProfile[];
-        setSavedBodyProfiles(profiles);
-        const def = profiles.find((p) => p.is_default) || profiles[0];
-        if (def) setSelectedBodyProfileId(def.id);
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!isMounted || !data?.session) return;
+        return fetch("/api/customer/profile")
+          .then((res) => (res.ok ? res.json() : null))
+          .then((profileData) => {
+            if (!isMounted || !profileData?.body_profiles) return;
+            const profiles = profileData.body_profiles as BodyProfile[];
+            setSavedBodyProfiles(profiles);
+            const def = profiles.find((p) => p.is_default) || profiles[0];
+            if (def) setSelectedBodyProfileId(def.id);
+          });
       })
       .catch(() => {});
     return () => {

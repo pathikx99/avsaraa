@@ -127,12 +127,19 @@ export async function PATCH(
       updateFields.notes = typeof notes === "string" ? notes.trim().slice(0, 1000) : null;
     }
 
+    const stripTokens = (snap: unknown) => {
+      if (!snap || typeof snap !== "object") return snap;
+      const cloned = { ...(snap as Record<string, unknown>) };
+      delete cloned.verification_tokens;
+      return cloned;
+    };
+
     const derivedEditType = shipping_address_snapshot ? "address_change" : "note_change";
     const safeBeforeSnapshot: Record<string, unknown> = {};
     const safeAfterSnapshot: Record<string, unknown> = {};
     if (shipping_address_snapshot) {
-      safeBeforeSnapshot.shipping_address_snapshot = order.shipping_address_snapshot;
-      safeAfterSnapshot.shipping_address_snapshot = updateFields.shipping_address_snapshot;
+      safeBeforeSnapshot.shipping_address_snapshot = stripTokens(order.shipping_address_snapshot);
+      safeAfterSnapshot.shipping_address_snapshot = stripTokens(updateFields.shipping_address_snapshot);
     }
     if (notes !== undefined) {
       safeBeforeSnapshot.notes = order.notes ?? null;

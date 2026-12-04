@@ -74,7 +74,6 @@ export async function POST(request: Request) {
     const { normalized, formatted } = phoneValidation;
     const digitsOnly = normalized.replace(/\D/g, "");
     const last10Digits = digitsOnly.slice(-10);
-    const encNormalized = encodeURIComponent(normalized);
 
     const supabaseAdmin = getAdminSupabaseClient();
 
@@ -83,7 +82,7 @@ export async function POST(request: Request) {
       .from("profiles")
       .select("id, email, full_name, phone_number")
       .or(
-        `phone_number.eq.${encNormalized},phone_number.eq.${digitsOnly},phone_number.ilike.%${last10Digits}`
+        `phone_number.eq.${normalized},phone_number.eq.${digitsOnly},phone_number.ilike.%${last10Digits}`
       )
       .limit(1);
 

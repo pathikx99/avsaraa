@@ -109,12 +109,33 @@ export async function GET(
       }
     }
 
-    // Sanitize internal OTP tokens out of snapshots before sending any response
+    // Sanitize internal OTP tokens out of snapshots and edit_history before sending any response
     const stripInternalTokens = (snapshot: Record<string, unknown> | null | undefined) => {
       if (!snapshot || typeof snapshot !== "object") return snapshot;
       const cleaned = { ...snapshot };
       delete cleaned.verification_tokens;
       return cleaned;
+    };
+
+    const sanitizeEditHistory = (history: unknown) => {
+      if (!Array.isArray(history)) return [];
+      return history.map((entry: unknown) => {
+        if (!entry || typeof entry !== "object") return entry;
+        const item = { ...(entry as Record<string, unknown>) };
+        for (const key of ["before_snapshot", "after_snapshot"] as const) {
+          const sub = item[key];
+          if (sub && typeof sub === "object") {
+            const subObj = { ...(sub as Record<string, unknown>) };
+            if (subObj.shipping_address_snapshot && typeof subObj.shipping_address_snapshot === "object") {
+              subObj.shipping_address_snapshot = stripInternalTokens(
+                subObj.shipping_address_snapshot as Record<string, unknown>
+              );
+            }
+            item[key] = subObj;
+          }
+        }
+        return item;
+      });
     };
 
     // If guest and not verified by contact, mask sensitive PII to prevent scraping
@@ -135,6 +156,7 @@ export async function GET(
         order: {
           ...order,
           shipping_address_snapshot: maskedSnap,
+          edit_history: [],
           payments: (order.payments || []).map((p: Record<string, unknown>) => {
             const safePayment = { ...p };
             delete safePayment.raw_payload;
@@ -150,6 +172,7 @@ export async function GET(
       order: {
         ...order,
         shipping_address_snapshot: stripInternalTokens(order.shipping_address_snapshot),
+        edit_history: sanitizeEditHistory((order as { edit_history?: unknown }).edit_history),
       },
     });
   } catch (err: unknown) {

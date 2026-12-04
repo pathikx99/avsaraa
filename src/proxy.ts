@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isSuperAdminUser } from "@/lib/adminConstants";
 import { getSupabaseUrl, getSupabasePublishableKey } from "@/lib/env";
+import { PRODUCT_SKU_REGEX } from "@/lib/idGenerator";
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -81,9 +82,8 @@ export async function proxy(request: NextRequest) {
     const rawId = pathname.slice("/products/".length).split("/")[0]?.trim();
     if (rawId) {
       const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const SKU_REGEX = /^AVS-[A-Z]{3}-\d{4}-\d{4,}$/i;
       const isUuid = UUID_REGEX.test(rawId);
-      const isSku = SKU_REGEX.test(rawId);
+      const isSku = PRODUCT_SKU_REGEX.test(rawId);
 
       if (!isUuid && !isSku) {
         return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });

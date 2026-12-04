@@ -152,3 +152,92 @@ export function calculateOrderTotals(params: {
     taxableAmount,
   };
 }
+
+/**
+ * Derives the Cash-on-Delivery handling fee included in an order's grand total.
+ */
+export function computeOrderCodHandlingFee(order: {
+  payment_method?: string | null;
+  subtotal?: number | null;
+  discount_amount?: number | null;
+  shipping_fee?: number | null;
+  total_amount?: number | null;
+}): number {
+  const subtotal = Math.max(0, Number(order.subtotal) || 0);
+  const discount = Math.min(subtotal, Math.max(0, Number(order.discount_amount) || 0));
+  const shipping = Math.max(0, Number(order.shipping_fee) || 0);
+  const total = Math.max(0, Number(order.total_amount) || 0);
+  const expectedWithoutCod = subtotal - discount + shipping;
+  const diff = Math.round((total - expectedWithoutCod) * 100) / 100;
+  return diff > 0 ? diff : 0;
+}
+
+const ONES = [
+  "",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+  "Nine",
+  "Ten",
+  "Eleven",
+  "Twelve",
+  "Thirteen",
+  "Fourteen",
+  "Fifteen",
+  "Sixteen",
+  "Seventeen",
+  "Eighteen",
+  "Nineteen",
+];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+function twoDigitWords(n: number): string {
+  if (n < 20) return ONES[n];
+  const t = Math.floor(n / 10);
+  const o = n % 10;
+  return o > 0 ? `${TENS[t]} ${ONES[o]}` : TENS[t];
+}
+
+function threeDigitWords(n: number): string {
+  const h = Math.floor(n / 100);
+  const rem = n % 100;
+  const parts: string[] = [];
+  if (h > 0) parts.push(`${ONES[h]} Hundred`);
+  if (rem > 0) parts.push(twoDigitWords(rem));
+  return parts.join(" ");
+}
+
+/**
+ * Formats a numeric INR amount into formal Indian English words for statutory tax invoices.
+ */
+export function formatAmountInWordsINR(amount: number): string {
+  const safe = Math.max(0, Number(amount) || 0);
+  const whole = Math.floor(safe);
+  const paise = Math.round((safe - whole) * 100);
+
+  if (whole === 0 && paise === 0) {
+    return "Indian Rupees Zero Only";
+  }
+
+  const parts: string[] = [];
+  const crores = Math.floor(whole / 10000000);
+  const lakhs = Math.floor((whole % 10000000) / 100000);
+  const thousands = Math.floor((whole % 100000) / 1000);
+  const hundreds = whole % 1000;
+
+  if (crores > 0) parts.push(`${threeDigitWords(crores)} Crore`);
+  if (lakhs > 0) parts.push(`${twoDigitWords(lakhs)} Lakh`);
+  if (thousands > 0) parts.push(`${twoDigitWords(thousands)} Thousand`);
+  if (hundreds > 0) parts.push(threeDigitWords(hundreds));
+
+  const rupeeText = parts.length > 0 ? `Indian Rupees ${parts.join(" ")}` : "Indian Rupees Zero";
+  if (paise > 0) {
+    return `${rupeeText} and ${twoDigitWords(paise)} Paise Only`;
+  }
+  return `${rupeeText} Only`;
+}

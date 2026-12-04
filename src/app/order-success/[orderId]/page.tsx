@@ -6,7 +6,11 @@ import Image from "next/image";
 import { useParams } from "next/navigation";
 import { Order } from "@/types/order";
 import { formatINR, resolveProductImage } from "@/lib/productUtils";
-import { computeInclusiveGst } from "@/lib/financials";
+import {
+  computeInclusiveGst,
+  computeOrderCodHandlingFee,
+  formatAmountInWordsINR,
+} from "@/lib/financials";
 import AvsaraaLogo from "@/components/AvsaraaLogo";
 import {
   CheckIcon,
@@ -298,7 +302,11 @@ function OrderSuccessContent() {
                 Payment Method
               </span>
               <span style={{ fontSize: "13px", fontWeight: 600, color: "#261B13" }}>
-                {order?.payment_method === "COD" ? "Cash on Delivery (Pending)" : "Online Verified (Paid)"}
+                {order?.payment_method === "COD"
+                  ? `Cash on Delivery (${order?.payment_status || "Pending"})`
+                  : order?.payment_status === "Paid"
+                    ? "Online Verified (Paid)"
+                    : `${order?.payment_method || "Online"} (${order?.payment_status || "Pending"})`}
               </span>
             </div>
           </div>
@@ -463,8 +471,12 @@ function OrderSuccessContent() {
               ) : null}
 
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: "#5A4535" }}>
-                <span>Complimentary Shipping</span>
-                <span style={{ color: "#28a745", fontWeight: 600 }}>FREE</span>
+                <span>{(order?.shipping_fee || 0) === 0 ? "Complimentary Shipping" : "Shipping & Handling"}</span>
+                {(order?.shipping_fee || 0) === 0 ? (
+                  <span style={{ color: "#28a745", fontWeight: 600 }}>FREE</span>
+                ) : (
+                  <span>{formatINR(order?.shipping_fee || 0)}</span>
+                )}
               </div>
 
               <div
@@ -710,7 +722,7 @@ function OrderSuccessContent() {
                   <strong>AVSARAA LOOMS & ATELIER PVT. LTD.</strong><br />
                   Gujarat — 395002, India<br />
                   <strong>GSTIN:</strong> 24AAACA0000A1Z5 | <strong>State Code:</strong> 24 (Gujarat)<br />
-                  <strong>Contact:</strong> contact.avsaraa@gmail.com | +91 98765 43210
+                  <strong>Contact:</strong> order@avsaraa.in | +91 98250 12345
                 </div>
               </div>
 
@@ -831,6 +843,7 @@ function OrderSuccessContent() {
               const cgst = isIntra ? Math.round((gstAmt / 2) * 100) / 100 : 0;
               const sgst = isIntra ? Math.round((gstAmt - cgst) * 100) / 100 : 0;
               const igst = !isIntra ? gstAmt : 0;
+              const codFee = computeOrderCodHandlingFee(order);
 
               return (
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "20px" }}>
@@ -838,6 +851,10 @@ function OrderSuccessContent() {
                     <p style={{ margin: "0 0 4px" }}>
                       <strong>Statutory Tax Declaration:</strong><br />
                       GST computed @ 5% inclusive rate applicable under Indian Tariff Heading 5208 (Woven Silk / Handloom).
+                    </p>
+                    <p style={{ margin: "6px 0 4px" }}>
+                      <strong>Amount in Words:</strong><br />
+                      {formatAmountInWordsINR(order.total_amount)}
                     </p>
                     <p style={{ margin: "4px 0 0" }}>
                       <strong>Courier Partner:</strong> {order.courier_partner || "Blue Dart Express"}<br />
@@ -881,6 +898,12 @@ function OrderSuccessContent() {
                             {order.shipping_fee === 0 ? "FREE" : formatINR(order.shipping_fee)}
                           </td>
                         </tr>
+                        {codFee > 0 ? (
+                          <tr>
+                            <td style={{ padding: "4px 0", color: "#555" }}>COD Handling Fee:</td>
+                            <td style={{ padding: "4px 0", textAlign: "right" }}>{formatINR(codFee)}</td>
+                          </tr>
+                        ) : null}
                         <tr style={{ borderTop: "2px solid #261B13", borderBottom: "2px solid #261B13" }}>
                           <td style={{ padding: "8px 0", fontWeight: 700, fontSize: "14px" }}>TOTAL INVOICE VALUE:</td>
                           <td style={{ padding: "8px 0", textAlign: "right", fontWeight: 700, fontSize: "15px" }}>

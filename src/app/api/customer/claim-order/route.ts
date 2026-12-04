@@ -96,12 +96,21 @@ export async function POST(request: Request) {
     const emailMatches = Boolean(addressEmail && userEmail && addressEmail === userEmail);
     const phoneMatches = Boolean(userPhoneDigits.length === 10 && addressPhone.length === 10 && userPhoneDigits === addressPhone);
 
+    const sanitizeOrderSnapshot = (rawOrder: typeof order) => {
+      if (!rawOrder?.shipping_address_snapshot || typeof rawOrder.shipping_address_snapshot !== "object") {
+        return rawOrder;
+      }
+      const cleanedSnap = { ...(rawOrder.shipping_address_snapshot as Record<string, unknown>) };
+      delete cleanedSnap.verification_tokens;
+      return { ...rawOrder, shipping_address_snapshot: cleanedSnap };
+    };
+
     // If order is already owned by this user
     if (order.user_id === user.id) {
       return NextResponse.json({
         success: true,
         message: "Order is already linked to your account.",
-        order,
+        order: sanitizeOrderSnapshot(order),
       });
     }
 
@@ -146,15 +155,6 @@ export async function POST(request: Request) {
         { status: 500 }
       );
     }
-
-    const sanitizeOrderSnapshot = (rawOrder: typeof updatedOrder) => {
-      if (!rawOrder?.shipping_address_snapshot || typeof rawOrder.shipping_address_snapshot !== "object") {
-        return rawOrder;
-      }
-      const cleanedSnap = { ...(rawOrder.shipping_address_snapshot as Record<string, unknown>) };
-      delete cleanedSnap.verification_tokens;
-      return { ...rawOrder, shipping_address_snapshot: cleanedSnap };
-    };
 
     return NextResponse.json({
       success: true,

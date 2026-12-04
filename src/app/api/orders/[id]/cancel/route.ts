@@ -6,6 +6,7 @@ import { isSuperAdminUser } from "@/lib/adminConstants";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { dispatchBackInStockAlerts } from "@/lib/backInStockNotifier";
+import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 
 export async function POST(
   request: Request,
@@ -120,32 +121,36 @@ export async function POST(
       );
     }
 
-    // Restore inventory stock only for the winning transition
-    try {
-      const { data: items } = await adminClient
-        .from("order_items")
-        .select("product_id, quantity")
-        .eq("order_id", order.id);
-      if (items) {
-        const restoredIds = new Set<string>();
-        for (const item of items) {
-          if (item.product_id) {
-            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-            restoredIds.add(item.product_id);
+    const stockWasDeducted = shouldRestoreInventoryOnCancel(order);
+
+    // Restore inventory stock only for orders where stock was actually deducted
+    if (stockWasDeducted) {
+      try {
+        const { data: items } = await adminClient
+          .from("order_items")
+          .select("product_id, quantity")
+          .eq("order_id", order.id);
+        if (items) {
+          const restoredIds = new Set<string>();
+          for (const item of items) {
+            if (item.product_id) {
+              await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+              restoredIds.add(item.product_id);
+            }
+          }
+          for (const prodId of restoredIds) {
+            const { data: restoredProduct } = await adminClient
+              .from("products")
+              .select("*")
+              .eq("id", prodId)
+              .maybeSingle();
+            if (restoredProduct) {
+              await dispatchBackInStockAlerts(adminClient, restoredProduct);
+            }
           }
         }
-        for (const prodId of restoredIds) {
-          const { data: restoredProduct } = await adminClient
-            .from("products")
-            .select("*")
-            .eq("id", prodId)
-            .maybeSingle();
-          if (restoredProduct) {
-            await dispatchBackInStockAlerts(adminClient, restoredProduct);
-          }
-        }
-      }
-    } catch {}
+      } catch {}
+    }
 
     const sanitizedOrder = (() => {
       if (
@@ -161,7 +166,9 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
-      message: "Order cancelled successfully. Inventory has been restored.",
+      message: stockWasDeducted
+        ? "Order cancelled successfully. Inventory has been restored."
+        : "Order cancelled successfully.",
       order: sanitizedOrder,
     });
   } catch (err: unknown) {

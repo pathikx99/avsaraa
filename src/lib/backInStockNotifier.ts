@@ -1,5 +1,5 @@
 import { sendEmail, SUPPORT_EMAIL } from "./emailService.ts";
-import { escapeHtml } from "./emailTemplates.ts";
+import { escapeHtml, renderBrandedEmailHeader } from "./emailTemplates.ts";
 import { formatINR } from "./productUtils.ts";
 import { sendWhatsAppRestockAlert } from "./whatsappService.ts";
 import type { Product } from "../types/product.ts";
@@ -101,36 +101,42 @@ export function buildBackInStockEmailHtml(params: {
   const safePrice = escapeHtml(formatINR(params.price));
   const safeUrl = escapeHtml(params.productUrl);
 
-  return `
-    <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;background:#FAF7F2;border:1px solid #E6DACF;border-radius:12px;overflow:hidden;color:#261B13;">
-      <div style="background:#261B13;padding:24px 28px;text-align:center;">
-        <div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#ECC880;margin-bottom:6px;">
-          AVSARAA · WEAR THE MOMENT
-        </div>
-        <h1 style="margin:0;font-size:22px;font-weight:500;color:#FAF7F2;">
-          Back in Stock Alert
-        </h1>
-      </div>
-      <div style="padding:28px;">
-        <p style="font-size:15px;line-height:1.6;margin:0 0 14px;">
-          Good news! The piece you requested is now available again at AVSARAA:
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Back in Stock Alert · AVSARAA</title>
+</head>
+<body style="margin: 0; padding: 24px 12px; background-color: #F5F2EB; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #261B13;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width: 600px; margin: 0 auto; background: #FAF7F2; border: 1px solid #E6DACF; border-radius: 12px; overflow: hidden;">
+    ${renderBrandedEmailHeader({
+      eyebrow: "Atelier Restock Concierge",
+      title: "Back in Stock Alert",
+    })}
+    <tr>
+      <td style="padding: 26px 28px;">
+        <p style="font-size: 14.5px; line-height: 1.6; margin: 0 0 16px; color: #4A392C;">
+          Good news! The handcrafted piece you requested is now available again at AVSARAA:
         </p>
-        <div style="background:#FFFFFF;border:1px solid #E6DACF;border-radius:10px;padding:16px 18px;margin-bottom:20px;">
-          <div style="font-size:17px;font-weight:600;color:#261B13;margin-bottom:4px;">${safeName}</div>
-          ${safeVariant ? `<div style="font-size:13px;color:#6E5B4E;margin-bottom:6px;">Edition: <strong>${safeVariant}</strong></div>` : ""}
-          <div style="font-size:15px;font-weight:700;color:#866951;">${safePrice}</div>
+        <div style="background: #FFFFFF; border: 1px solid #E6DACF; border-radius: 10px; padding: 16px 18px; margin-bottom: 22px;">
+          <div style="font-family: Georgia, serif; font-size: 17px; font-weight: 600; color: #261B13; margin-bottom: 4px;">${safeName}</div>
+          ${safeVariant ? `<div style="font-size: 13px; color: #6E5B4E; margin-bottom: 6px;">Edition: <strong>${safeVariant}</strong></div>` : ""}
+          <div style="font-size: 15px; font-weight: 700; color: #866951;">${safePrice}</div>
         </div>
-        <div style="text-align:center;margin:24px 0;">
-          <a href="${safeUrl}" style="display:inline-block;background:#261B13;color:#FAF7F2;text-decoration:none;padding:12px 26px;border-radius:999px;font-size:13px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;">
+        <div style="text-align: center; margin: 22px 0;">
+          <a href="${safeUrl}" target="_blank" style="display: inline-block; background: #261B13; color: #FAF7F2; text-decoration: none; padding: 12px 28px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;">
             Shop Now →
           </a>
         </div>
-        <p style="font-size:12px;color:#866951;line-height:1.5;margin:0;">
-          Handcrafted editions restock in limited quantities. Need sizing help? Reply to ${escapeHtml(SUPPORT_EMAIL)}.
+        <p style="font-size: 12px; color: #866951; line-height: 1.5; margin: 0; text-align: center;">
+          Handcrafted editions restock in limited quantities. Need sizing help? Reply to <a href="mailto:${escapeHtml(SUPPORT_EMAIL)}" style="color: #261B13; font-weight: 600;">${escapeHtml(SUPPORT_EMAIL)}</a>.
         </p>
-      </div>
-    </div>
-  `;
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 /**

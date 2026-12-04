@@ -2,6 +2,7 @@ import { Product, ProductCategory, ColorVariant } from "@/types/product";
 import { productMatchesCategory, resolveProductImage } from "@/lib/productUtils";
 import { supabase } from "@/lib/supabaseClient";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
+import { PRODUCT_SKU_REGEX } from "@/lib/idGenerator";
 
 export interface DetailedProduct extends Product {
   mrp: number;
@@ -292,8 +293,11 @@ export async function fetchProductById(id: string): Promise<DetailedProduct | nu
 
   // 2. Query Supabase (primary source of truth if not in memory)
   try {
+    const isPublishedProduct = (p: Partial<Product> | null | undefined) =>
+      Boolean(p) && (!p?.publish_status || p.publish_status === "published");
+
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-    const isSkuCode = /^AVS-[A-Z]{3}-\d{4}-\d{4,}$/i.test(id.trim());
+    const isSkuCode = PRODUCT_SKU_REGEX.test(id.trim());
     if (isUuid) {
       const { data, error } = await supabase
         .from("products")
@@ -301,7 +305,7 @@ export async function fetchProductById(id: string): Promise<DetailedProduct | nu
         .eq("id", id)
         .maybeSingle();
 
-      if (data && !error) {
+      if (data && !error && isPublishedProduct(data as Product)) {
         return enrichProductToDetailed(data as Product);
       }
     } else if (isSkuCode) {
@@ -311,7 +315,7 @@ export async function fetchProductById(id: string): Promise<DetailedProduct | nu
         .eq("specifications->>sku", id.trim().toUpperCase())
         .maybeSingle();
 
-      if (data && !error) {
+      if (data && !error && isPublishedProduct(data as Product)) {
         return enrichProductToDetailed(data as Product);
       }
     } else {
@@ -319,10 +323,11 @@ export async function fetchProductById(id: string): Promise<DetailedProduct | nu
         .from("products")
         .select("*")
         .ilike("name", `%${id.replace(/-/g, " ")}%`)
+        .or("publish_status.is.null,publish_status.eq.published")
         .limit(1)
         .maybeSingle();
 
-      if (data && !error) {
+      if (data && !error && isPublishedProduct(data as Product)) {
         return enrichProductToDetailed(data as Product);
       }
     }
@@ -345,7 +350,7 @@ export async function fetchRelatedProducts(
     try {
       const catalog = await fetchCatalog();
       const related = catalog
-        .filter((p) => p.id !== currentId && productMatchesCategory(p, category))
+        .filter((p) => p.id !== currentId && (!p.publish_status || p.publish_status === "published") && productMatchesCategory(p, category))
         .slice(0, limit);
       if (related.length > 0) {
         return related.map(enrichProductToDetailed);
@@ -360,10 +365,13 @@ export async function fetchRelatedProducts(
       .from("products")
       .select("*")
       .neq("id", currentId)
-      .limit(limit);
+      .or("publish_status.is.null,publish_status.eq.published")
+      .limit(limit * 2);
 
     if (data && data.length > 0) {
-      return data.map((p) => enrichProductToDetailed(p as Product));
+      const categoryMatched = (data as Product[]).filter((p) => productMatchesCategory(p, category));
+      const selected = (categoryMatched.length > 0 ? categoryMatched : (data as Product[])).slice(0, limit);
+      return selected.map((p) => enrichProductToDetailed(p));
     }
   } catch (err) {
     console.warn("fetchRelatedProducts notice:", err);

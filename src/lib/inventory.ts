@@ -150,3 +150,5 @@ export async function deductInventory(
     failedProducts,
   };
 }
+
+export { shouldRestoreInventoryOnCancel, type OrderInventoryState } from "@/lib/orderLifecycle";

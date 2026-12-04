@@ -3,6 +3,7 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { OrderStatus } from "@/types/order";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 
 const VALID_STATUSES: OrderStatus[] = [
   "Pending",
@@ -115,6 +116,16 @@ export async function PATCH(request: Request) {
       updatePayload.notes = notes;
     }
 
+    let shouldRestoreOnCancel = false;
+    if (order_status === "Cancelled") {
+      const { data: preCancelOrder } = await supabaseAdmin
+        .from("orders")
+        .select("order_status, payment_status, payment_method")
+        .eq("id", id)
+        .maybeSingle();
+      shouldRestoreOnCancel = shouldRestoreInventoryOnCancel(preCancelOrder);
+    }
+
     let updateQuery = supabaseAdmin
       .from("orders")
       .update(updatePayload)
@@ -147,8 +158,8 @@ export async function PATCH(request: Request) {
       );
     }
 
-    // Restore inventory stock only if this PATCH atomically transitioned the order to Cancelled
-    if (order_status === "Cancelled") {
+    // Restore inventory stock only if this PATCH atomically transitioned a stock-deducted order to Cancelled
+    if (order_status === "Cancelled" && shouldRestoreOnCancel) {
       try {
         const items = (updatedOrder.order_items || []) as Array<{ product_id?: string | null; quantity: number }>;
         for (const item of items) {

@@ -6,6 +6,7 @@ import {
   markWebhookProcessed,
   mapShiprocketStatusToOrderStatus,
 } from "@/lib/webhooks";
+import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 
 function timingSafeMatch(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf-8");
@@ -123,7 +124,7 @@ export async function POST(request: Request) {
       const lookupColumn = isUuid ? "id" : "order_number";
       const { data: existingOrder } = await adminClient
         .from("orders")
-        .select("id, order_status")
+        .select("id, order_status, payment_status, payment_method")
         .eq(lookupColumn, orderId)
         .maybeSingle();
 
@@ -178,8 +179,8 @@ export async function POST(request: Request) {
               .neq("status", "Paid");
           }
 
-          // Atomically restore inventory only if this webhook transitioned order -> Cancelled
-          if (updatedOrder && mappedStatus === "Cancelled") {
+          // Atomically restore inventory only if this webhook transitioned a stock-deducted order -> Cancelled
+          if (updatedOrder && mappedStatus === "Cancelled" && shouldRestoreInventoryOnCancel(existingOrder)) {
             const { data: items } = await adminClient
               .from("order_items")
               .select("product_id, quantity")

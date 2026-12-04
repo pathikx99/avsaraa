@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import crypto from "crypto";
 import {
   generateCustomerTaxInvoiceEmailHtml,
+  generateCustomerTaxInvoiceText,
   generateAdminOrderAlertEmailHtml,
   generateInquiryAcknowledgementEmailHtml,
   generateEmailVerificationHtml,
   isGujaratSupply,
+  EMAIL_LOGO_CID,
 } from "../../src/lib/emailTemplates.ts";
 import {
   sendEmail,
@@ -14,6 +16,7 @@ import {
   sendInquiryAcknowledgementEmail,
   sendEmailVerificationEmail,
   dispatchOrderSuccessEmails,
+  prepareResendEmailRequest,
   ORDER_EMAIL,
   SUPPORT_EMAIL,
   VERIFICATION_EMAIL,
@@ -21,6 +24,7 @@ import {
   getSupportSender,
   getVerificationSender,
 } from "../../src/lib/emailService.ts";
+import { buildBackInStockEmailHtml } from "../../src/lib/backInStockNotifier.ts";
 import { issueContactProofToken } from "../../src/lib/contactVerification.ts";
 import type { Order } from "../../src/types/order.ts";
 import fs from "fs";
@@ -154,10 +158,10 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
       assert.equal(isGujaratSupply(interstateOrder), false);
     });
 
-    it("Generates compliant GST Tax Invoice HTML with HSN 5208 and State Code 24", () => {
+    it("Generates compliant GST Tax Invoice HTML with HSN 5208, State Code 24, Avsaraa Logo, and Amount in Words", () => {
       const html = generateCustomerTaxInvoiceEmailHtml(mockSampleOrder);
       assert.match(html, /24AAACA0000A1Z5/); // Avsaraa GSTIN
-      assert.match(html, /State Code: 24/);
+      assert.match(html, /State Code:<\/strong> 24/);
       assert.match(html, /5208/); // HSN code
       assert.match(html, /CGST \(2\.5%\)/);
       assert.match(html, /SGST \(2\.5%\)/);
@@ -165,6 +169,41 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
       assert.match(html, /Meera Desai/);
       assert.match(html, /395007/);
       assert.match(html, /AUTHORIZED SIGNATORY/);
+      assert.match(html, /avsaraa_logo_email\.png/);
+      assert.match(html, /Indian Rupees Nine Thousand Only/);
+      assert.match(html, /Track Your Order/);
+    });
+
+    it("Renders COD Handling Fee when total includes surcharge and generates multipart plain-text invoice", () => {
+      const codOrder: Order = {
+        ...mockSampleOrder,
+        payment_method: "COD",
+        payment_status: "Pending",
+        shipping_fee: 250,
+        total_amount: 9270, // 10000 - 1000 + 250 + 20 COD surcharge
+      };
+      const html = generateCustomerTaxInvoiceEmailHtml(codOrder);
+      const text = generateCustomerTaxInvoiceText(codOrder);
+      assert.match(html, /COD Handling Fee/);
+      assert.match(html, /₹20/);
+      assert.match(text, /COD Handling Fee/);
+      assert.match(text, /Indian Rupees Nine Thousand Two Hundred Seventy Only/);
+    });
+
+    it("Embeds inline CID logo attachment and plain-text multipart fallback in prepareResendEmailRequest", () => {
+      const html = generateCustomerTaxInvoiceEmailHtml(mockSampleOrder);
+      const text = generateCustomerTaxInvoiceText(mockSampleOrder);
+      const prepared = prepareResendEmailRequest({
+        to: "meera@example.com",
+        subject: "Your Avsaraa Tax Invoice",
+        html,
+        text,
+      });
+      assert.match(prepared.html, new RegExp(`src="cid:${EMAIL_LOGO_CID}"`));
+      assert.ok(Array.isArray(prepared.attachments) && prepared.attachments.length === 1);
+      assert.equal(prepared.attachments![0].content_id, EMAIL_LOGO_CID);
+      assert.ok(prepared.attachments![0].content.length > 1000);
+      assert.match(prepared.text, /AVS-20261115-TEST/);
     });
 
     it("Escapes customer inputs to prevent HTML and email injection attacks", () => {
@@ -182,11 +221,14 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
       assert.match(html, /John &amp; Doe/);
     });
 
-    it("Generates urgent Admin Order Alert HTML", () => {
+    it("Generates urgent Admin Order Alert HTML with brand logo and valid portal URL", () => {
       const adminHtml = generateAdminOrderAlertEmailHtml(mockSampleOrder);
       assert.match(adminHtml, /🚨 New Order Received: #AVS-20261115-TEST/);
       assert.match(adminHtml, /Packing Slip Items/);
       assert.match(adminHtml, /Avsaraa Local Atelier Hand-Delivery/);
+      assert.match(adminHtml, /avsaraa_logo_email\.png/);
+      assert.doesNotMatch(adminHtml, /https:\/\/avsaraa\.com\/admin/);
+      assert.match(adminHtml, /\/admin/);
     });
 
     it("Generates compliant Inquiry Acknowledgement HTML with support@avsaraa.in", () => {
@@ -213,6 +255,18 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
       assert.match(html, /847291/);
       assert.match(html, /EMAIL VERIFICATION/);
       assert.match(html, /support@avsaraa\.in/);
+      assert.match(html, /avsaraa_logo_email\.png/);
+    });
+
+    it("Generates branded Back-in-Stock email HTML with logo", () => {
+      const restockHtml = buildBackInStockEmailHtml({
+        productName: "Banarasi Tissue Saree",
+        price: 12999,
+        variantLabel: "Crimson Gold · Free Size",
+        productUrl: "https://avsaraa.in/products/banarasi-01",
+      });
+      assert.match(restockHtml, /avsaraa_logo_email\.png/);
+      assert.match(restockHtml, /Banarasi Tissue Saree/);
     });
   });
 
@@ -319,7 +373,10 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
       });
       const prodData = await prodRes.json().catch(() => null);
       ephemeralProductId = prodData?.data?.id || prodData?.product?.id || "";
-      assert.match(String(prodData?.data?.specifications?.sku || ""), /^AVS-SAR-\d{4}-\d{4,}$/);
+      assert.match(
+        String(prodData?.data?.specifications?.sku || ""),
+        /^AVS-SAR-(?:\d{4}|[A-Z0-9]{3}-[A-Z0-9]{1,8})-\d{4,}$/
+      );
     });
 
     after(async () => {

@@ -230,15 +230,18 @@ export default function LoginForm({
 
       if (data.user) {
         try {
-          await supabase.from("profiles").upsert({
-            id: data.user.id,
-            email: cleanEmail,
-            full_name: data.user.user_metadata?.full_name || cleanEmail.split("@")[0],
-            status: "Active",
-            membership_tier: "Standard",
-            reward_points: 100,
-            updated_at: new Date().toISOString(),
-          });
+          await supabase.from("profiles").upsert(
+            {
+              id: data.user.id,
+              email: cleanEmail,
+              full_name: data.user.user_metadata?.full_name || cleanEmail.split("@")[0],
+              status: "Active",
+              membership_tier: "Standard",
+              reward_points: 100,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "id", ignoreDuplicates: true }
+          );
         } catch {
           // Ignore background profile sync error
         }

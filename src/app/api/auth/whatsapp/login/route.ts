@@ -220,8 +220,8 @@ export async function POST(request: Request) {
         authUserId = createAuthUser.user.id;
       }
 
-      // Upsert profile record
-      await adminClient.from("profiles").upsert({
+      // Upsert profile record (avoid throwing opaque failures if an unverified phone conflict exists)
+      const { error: upsertErr } = await adminClient.from("profiles").upsert({
         id: authUserId,
         email: syntheticEmail,
         full_name: displayName,
@@ -234,6 +234,17 @@ export async function POST(request: Request) {
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
+
+      if (upsertErr) {
+        console.error("WhatsApp login profile upsert error:", upsertErr);
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Unable to link this phone number right now. Please sign in with your existing account email.",
+          },
+          { status: 409 }
+        );
+      }
     }
 
     // 6. Establish SSR Session via magic link token exchange

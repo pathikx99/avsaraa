@@ -61,15 +61,18 @@ export default function Footer() {
       if (error && error.code === "23505") {
         setStatusMessage("You are already subscribed!");
         setSubscribed(true);
+        setEmail("");
+      } else if (error) {
+        setSubscribed(false);
+        setStatusMessage("Unable to subscribe right now. Please try again.");
       } else {
         setSubscribed(true);
         setStatusMessage("Thank you for subscribing! Welcome to Avsaraa.");
+        setEmail("");
       }
-      setEmail("");
     } catch {
-      setSubscribed(true);
-      setStatusMessage("Thank you for subscribing!");
-      setEmail("");
+      setSubscribed(false);
+      setStatusMessage("Unable to subscribe right now. Please try again.");
     } finally {
       setIsSubmitting(false);
       setTimeout(() => {
@@ -208,7 +211,16 @@ export default function Footer() {
             </button>
           </form>
           {statusMessage && (
-            <p style={{ marginTop: "10px", fontSize: "13px", color: "#6E5B4E", fontWeight: 500 }}>
+            <p
+              role={subscribed ? "status" : "alert"}
+              aria-live="polite"
+              style={{
+                marginTop: "10px",
+                fontSize: "13px",
+                color: subscribed ? "#6E5B4E" : "#9E2A2B",
+                fontWeight: 500,
+              }}
+            >
               {statusMessage}
             </p>
           )}

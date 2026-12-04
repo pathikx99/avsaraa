@@ -18,6 +18,23 @@ function timingSafeMatch(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function sanitizeOrderResponse<T extends { shipping_address_snapshot?: unknown } | null>(
+  orderRecord: T
+): T {
+  if (
+    orderRecord &&
+    orderRecord.shipping_address_snapshot &&
+    typeof orderRecord.shipping_address_snapshot === "object"
+  ) {
+    const cleanedSnap = {
+      ...(orderRecord.shipping_address_snapshot as Record<string, unknown>),
+    };
+    delete cleanedSnap.verification_tokens;
+    return { ...orderRecord, shipping_address_snapshot: cleanedSnap };
+  }
+  return orderRecord;
+}
+
 export async function POST(request: Request) {
   try {
     // CSRF protection for state-changing payment verification
@@ -218,7 +235,7 @@ export async function POST(request: Request) {
         success: true,
         message: "Payment already verified for this transaction.",
         payment_id: razorpay_payment_id,
-        order: existingOrder,
+        order: sanitizeOrderResponse(existingOrder),
       });
     }
 
@@ -344,20 +361,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const safeResponseOrder = (() => {
-      if (
-        fullOrder &&
-        fullOrder.shipping_address_snapshot &&
-        typeof fullOrder.shipping_address_snapshot === "object"
-      ) {
-        const cleanedSnap = {
-          ...(fullOrder.shipping_address_snapshot as unknown as Record<string, unknown>),
-        };
-        delete cleanedSnap.verification_tokens;
-        return { ...fullOrder, shipping_address_snapshot: cleanedSnap };
-      }
-      return fullOrder;
-    })();
+    const safeResponseOrder = sanitizeOrderResponse(fullOrder);
 
     return NextResponse.json({
       success: true,

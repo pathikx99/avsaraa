@@ -265,12 +265,14 @@ BEGIN
             NEW.status := 'Active';
             NEW.phone_verified := false;
             NEW.phone_verified_at := NULL;
+            NEW.concierge_notes := NULL;
         ELSIF TG_OP = 'UPDATE' THEN
             NEW.membership_tier := OLD.membership_tier;
             NEW.reward_points := OLD.reward_points;
             NEW.status := OLD.status;
             NEW.phone_verified := OLD.phone_verified;
             NEW.phone_verified_at := OLD.phone_verified_at;
+            NEW.concierge_notes := OLD.concierge_notes;
         END IF;
     END IF;
     RETURN NEW;
@@ -394,7 +396,7 @@ ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Anyone can view products" 
     ON public.products FOR SELECT 
-    USING (true);
+    USING (publish_status IS NULL OR publish_status = 'published' OR public.is_admin());
 
 CREATE POLICY "Only super admin can add products" 
     ON public.products FOR INSERT 
@@ -583,9 +585,9 @@ CREATE TABLE public.coupons (
 
 ALTER TABLE public.coupons ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Active coupons are viewable by everyone" 
+CREATE POLICY "Active coupons are viewable by admins only" 
     ON public.coupons FOR SELECT 
-    USING (is_active = true OR public.is_admin());
+    USING (public.is_admin());
 
 CREATE POLICY "Super admin can insert coupons" 
     ON public.coupons FOR INSERT 
@@ -984,8 +986,10 @@ GRANT ALL ON ALL ROUTINES IN SCHEMA public TO postgres, service_role;
 -- Restrict sensitive SECURITY DEFINER RPCs strictly to server service_role
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.check_phone_exists(TEXT, UUID) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.check_email_exists(TEXT, UUID) TO anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.check_phone_exists(TEXT, UUID) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.check_email_exists(TEXT, UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.check_phone_exists(TEXT, UUID) TO service_role;
+GRANT EXECUTE ON FUNCTION public.check_email_exists(TEXT, UUID) TO service_role;
 GRANT EXECUTE ON FUNCTION public.next_order_number() TO service_role;
 GRANT EXECUTE ON FUNCTION public.next_product_sku(TEXT) TO service_role;
 

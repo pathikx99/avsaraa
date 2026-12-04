@@ -17,7 +17,7 @@ import { GST_RATE_OPTIONS, PRODUCT_CATEGORIES } from "@/types/product";
 
 const VALID_CATEGORIES: string[] = [...PRODUCT_CATEGORIES];
 const VALID_GST_RATES = new Set<number>(GST_RATE_OPTIONS);
-const SAFE_URL_REGEX = /^(\/|https?:\/\/)/i;
+const SAFE_URL_REGEX = /^(\/(?!\/)|https?:\/\/)/i;
 
 function resolveCategoriesPayload(
   primaryInput: unknown,
@@ -410,14 +410,16 @@ export async function PUT(request: Request) {
       Boolean(body.cluster_origin);
 
     let existingProdSpecs: Record<string, unknown> = {};
+    let existingProdImageUrl = "";
     let existingProdCategory = resolvedUpdateCategories?.primary || (typeof category === "string" ? category : "Dresses");
     if (hasSpecUpdates || Array.isArray(putColors)) {
       const { data: existingProd } = await supabaseAdmin
         .from("products")
-        .select("category, specifications")
+        .select("category, specifications, image_url")
         .eq("id", id)
         .maybeSingle();
       if (existingProd?.category) existingProdCategory = existingProd.category;
+      if (existingProd?.image_url) existingProdImageUrl = existingProd.image_url;
       if (existingProd?.specifications && typeof existingProd.specifications === "object") {
         existingProdSpecs = { ...(existingProd.specifications as Record<string, unknown>) };
       }
@@ -432,7 +434,7 @@ export async function PUT(request: Request) {
 
     let computedPrimarySku = explicitPutSku;
     if (Array.isArray(putColors)) {
-      const heroUrl = image_url ? image_url.trim() : (body.image_url || "");
+      const heroUrl = image_url ? image_url.trim() : existingProdImageUrl;
       const withImages = ensureColorwayImagesForProduct(
         heroUrl,
         putGallery,
@@ -491,6 +493,10 @@ export async function PUT(request: Request) {
     if (body.fabric !== undefined) updatePayload.fabric = body.fabric ? String(body.fabric).trim() : null;
     if (body.weave !== undefined) updatePayload.weave = body.weave ? String(body.weave).trim() : null;
     if (Array.isArray(body.highlights)) updatePayload.highlights = body.highlights;
+
+    if (Object.keys(updatePayload).length <= 1) {
+      return NextResponse.json({ success: false, error: "No valid product fields supplied for update." }, { status: 400 });
+    }
 
     const { data, error } = await supabaseAdmin
       .from("products")

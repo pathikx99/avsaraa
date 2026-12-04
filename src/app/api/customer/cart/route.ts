@@ -63,10 +63,46 @@ export async function PUT(request: Request) {
     }
 
     const body = await request.json();
-    const items = (Array.isArray(body?.items) ? body.items : []).slice(0, 50);
+    if (!body || !Array.isArray(body.items)) {
+      return NextResponse.json({ success: false, error: "Invalid cart payload: items array is required." }, { status: 400 });
+    }
+
+    const sanitizedItems = body.items
+      .slice(0, 50)
+      .filter((entry: unknown): entry is Record<string, unknown> => {
+        if (!entry || typeof entry !== "object") return false;
+        const item = entry as Record<string, unknown>;
+        const prod = item.product as Record<string, unknown> | undefined;
+        if (!prod || typeof prod !== "object" || typeof prod.id !== "string" || !prod.id.trim()) return false;
+        if (typeof prod.name !== "string" || !prod.name.trim()) return false;
+        const price = Number(prod.price);
+        if (!Number.isFinite(price) || price < 0) return false;
+        const qty = Number(item.quantity);
+        if (!Number.isInteger(qty) || qty < 1 || qty > 50) return false;
+        return true;
+      })
+      .map((entry: Record<string, unknown>) => {
+        const prod = entry.product as Record<string, unknown>;
+        const sizeVal = typeof entry.size === "string" ? entry.size.trim().slice(0, 32) : "";
+        return {
+          product: {
+            id: String(prod.id).trim().slice(0, 64),
+            name: String(prod.name).trim().slice(0, 200),
+            price: Number(prod.price),
+            image_url: typeof prod.image_url === "string" ? prod.image_url.trim().slice(0, 500) : "",
+            category: typeof prod.category === "string" ? prod.category.trim().slice(0, 80) : undefined,
+          },
+          quantity: Number(entry.quantity),
+          ...(sizeVal ? { size: sizeVal } : {}),
+        };
+      });
+
+    if (JSON.stringify(sanitizedItems).length > 65536) {
+      return NextResponse.json({ success: false, error: "Cart payload exceeds maximum size." }, { status: 413 });
+    }
 
     // Store in-memory
-    fallbackUserCarts.set(user.id, items);
+    fallbackUserCarts.set(user.id, sanitizedItems);
 
     // Persist cart items directly on user profile in database
     const adminClient = getAdminSupabaseClient();
@@ -75,7 +111,7 @@ export async function PUT(request: Request) {
       await adminClient
         .from("profiles")
         .update({
-          cart_items: items,
+          cart_items: sanitizedItems,
           cart_updated_at: nowIso,
           updated_at: nowIso,
         })
@@ -87,7 +123,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({
       success: true,
       message: "Cart synchronized successfully",
-      count: items.length,
+      count: sanitizedItems.length,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal error";

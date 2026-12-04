@@ -5,6 +5,9 @@
  * Product SKU format:  AVS-<CAT>-YYMM-0001 (Category code + YYMM + 4-digit zero-padded sequence)
  */
 
+/** Matches both legacy style SKUs (AVS-SAR-2611-0001) and variant SKUs (AVS-SAR-DFL-FS-0001). */
+export const PRODUCT_SKU_REGEX = /^AVS-[A-Z]{3}-(?:\d{4}|[A-Z0-9]{3}-[A-Z0-9]{1,8})-\d{4,}$/i;
+
 export const CATEGORY_SKU_CODES: Record<string, string> = {
   Sarees: "SAR",
   Dresses: "DRS",

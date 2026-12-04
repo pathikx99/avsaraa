@@ -108,8 +108,8 @@ export default function ProductCard({
             style={{
               objectFit: "cover",
               objectPosition: "center 20%",
-              opacity: imgLoaded ? 1 : 0,
-              transition: "opacity 0.3s ease, transform 0.65s cubic-bezier(0.16, 1, 0.3, 1)",
+              opacity: 1,
+              transition: "transform 0.65s cubic-bezier(0.16, 1, 0.3, 1)",
             }}
             onLoad={() => setImgLoaded(true)}
             onError={() => {

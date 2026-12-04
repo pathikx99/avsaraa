@@ -1,6 +1,11 @@
+import fs from "fs";
+import path from "path";
 import type { Order } from "../types/order.ts";
 import {
+  EMAIL_LOGO_CID,
+  EMAIL_LOGO_RELATIVE_PATH,
   generateCustomerTaxInvoiceEmailHtml,
+  generateCustomerTaxInvoiceText,
   generateAdminOrderAlertEmailHtml,
   generateInquiryAcknowledgementEmailHtml,
   generateEmailVerificationHtml,
@@ -36,13 +41,21 @@ export function getVerificationSender(): string {
   );
 }
 
+export interface EmailAttachment {
+  filename: string;
+  content: string;
+  content_id?: string;
+}
+
 export interface SendEmailPayload {
   to: string | string[];
   subject: string;
   html: string;
+  text?: string;
   from?: string;
   replyTo?: string;
   bcc?: string | string[];
+  attachments?: EmailAttachment[];
 }
 
 export interface EmailDispatchResult {
@@ -52,21 +65,105 @@ export interface EmailDispatchResult {
   simulated?: boolean;
 }
 
+let cachedLogoBase64: string | null | undefined;
+
+function getInlineLogoBase64(): string | null {
+  if (cachedLogoBase64 !== undefined) return cachedLogoBase64;
+  try {
+    const logoPath = path.join(process.cwd(), "public", "images", "avsaraa_logo_email.png");
+    cachedLogoBase64 = fs.readFileSync(/*turbopackIgnore: true*/ logoPath).toString("base64");
+    return cachedLogoBase64;
+  } catch {
+    // Non-fatal fallback to remote URL when file is unavailable
+  }
+  cachedLogoBase64 = null;
+  return null;
+}
+
+function htmlToPlainText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h[1-6])[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Prepares the outbound Resend request body:
+ * - Embeds the Avsaraa wordmark inline via Content-ID (cid:avsaraa-logo) when present
+ *   so logos render reliably in email clients without waiting on remote downloads.
+ * - Includes a clean multipart plain-text companion for improved inbox deliverability.
+ */
+export function prepareResendEmailRequest(payload: SendEmailPayload): {
+  from: string;
+  to: string[];
+  subject: string;
+  html: string;
+  text: string;
+  reply_to: string;
+  attachments?: EmailAttachment[];
+} {
+  const fromAddress = payload.from?.trim() || getOrderSender();
+  const replyToAddress =
+    payload.replyTo?.trim() ||
+    (fromAddress.includes("support@") ? SUPPORT_EMAIL : ORDER_EMAIL);
+  const recipients = Array.isArray(payload.to) ? payload.to : [payload.to];
+  const validRecipients = recipients.filter((r) => r && r.includes("@"));
+
+  let outboundHtml = payload.html;
+  const outboundAttachments: EmailAttachment[] = [...(payload.attachments || [])];
+
+  const referencesLogo =
+    outboundHtml.includes(EMAIL_LOGO_RELATIVE_PATH) ||
+    outboundHtml.includes("/images/avsaraa_wordmark.png") ||
+    outboundHtml.includes(`cid:${EMAIL_LOGO_CID}`);
+
+  if (referencesLogo) {
+    const logoBase64 = getInlineLogoBase64();
+    if (logoBase64) {
+      outboundHtml = outboundHtml.replace(
+        /https?:\/\/[^"'\s>]+(?:\/images\/avsaraa_logo_email\.png|\/images\/avsaraa_wordmark\.png)|(?:\/images\/avsaraa_logo_email\.png|\/images\/avsaraa_wordmark\.png)/gi,
+        `cid:${EMAIL_LOGO_CID}`
+      );
+      if (!outboundAttachments.some((a) => a.content_id === EMAIL_LOGO_CID)) {
+        outboundAttachments.push({
+          filename: "avsaraa-logo.png",
+          content: logoBase64,
+          content_id: EMAIL_LOGO_CID,
+        });
+      }
+    }
+  }
+
+  return {
+    from: fromAddress,
+    to: validRecipients,
+    subject: payload.subject,
+    html: outboundHtml,
+    text: payload.text?.trim() || htmlToPlainText(payload.html),
+    reply_to: replyToAddress,
+    ...(outboundAttachments.length > 0 ? { attachments: outboundAttachments } : {}),
+  };
+}
+
 /**
  * Sends a transactional email using the Resend REST API (zero dependencies).
  * Gracefully falls back to simulated development mode when RESEND_API_KEY is not configured.
  */
 export async function sendEmail(payload: SendEmailPayload): Promise<EmailDispatchResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  const fromAddress = payload.from?.trim() || getOrderSender();
-  const replyToAddress =
-    payload.replyTo?.trim() ||
-    (fromAddress.includes("support@") ? SUPPORT_EMAIL : ORDER_EMAIL);
+  const prepared = prepareResendEmailRequest(payload);
 
-  const recipients = Array.isArray(payload.to) ? payload.to : [payload.to];
-  const validRecipients = recipients.filter((r) => r && r.includes("@"));
-
-  if (validRecipients.length === 0) {
+  if (prepared.to.length === 0) {
     return {
       success: false,
       error: "No valid recipient email addresses provided.",
@@ -76,7 +173,7 @@ export async function sendEmail(payload: SendEmailPayload): Promise<EmailDispatc
   // Fallback in local development or CI when Resend API key is not configured
   if (!apiKey) {
     console.info(
-      `[EmailService:Simulated] Would send email from: "${fromAddress}" to: ${validRecipients.join(", ")} | Subject: "${payload.subject}"`
+      `[EmailService:Simulated] Would send email from: "${prepared.from}" to: ${prepared.to.join(", ")} | Subject: "${prepared.subject}"`
     );
     return {
       success: true,
@@ -92,13 +189,7 @@ export async function sendEmail(payload: SendEmailPayload): Promise<EmailDispatc
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: validRecipients,
-        subject: payload.subject,
-        html: payload.html,
-        reply_to: replyToAddress,
-      }),
+      body: JSON.stringify(prepared),
       signal: AbortSignal.timeout(8000), // 8-second safety timeout
     });
 
@@ -112,7 +203,7 @@ export async function sendEmail(payload: SendEmailPayload): Promise<EmailDispatc
     }
 
     console.info(
-      `[EmailService:Success] Dispatched email from ${fromAddress} to ${validRecipients.join(", ")} (ID: ${data?.id})`
+      `[EmailService:Success] Dispatched email from ${prepared.from} to ${prepared.to.join(", ")} (ID: ${data?.id})`
     );
     return { success: true, messageId: data?.id };
   } catch (err: unknown) {
@@ -137,11 +228,13 @@ export async function sendCustomerOrderInvoice(order: Order): Promise<EmailDispa
 
   const sender = getOrderSender();
   const html = generateCustomerTaxInvoiceEmailHtml(order);
+  const text = generateCustomerTaxInvoiceText(order);
   const primaryResult = await sendEmail({
     from: sender,
     to: customerEmail,
     subject: `Order Confirmed: #${order.order_number} · Your Avsaraa Tax Invoice`,
     html,
+    text,
     replyTo: ORDER_EMAIL,
   });
 
@@ -162,6 +255,7 @@ export async function sendCustomerOrderInvoice(order: Order): Promise<EmailDispa
         to: sandboxOwner,
         subject: `[Customer Invoice Preview: ${customerEmail}] Order Confirmed: #${order.order_number} · Avsaraa Tax Invoice`,
         html,
+        text,
         replyTo: ORDER_EMAIL,
       });
     }
