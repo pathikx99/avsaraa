@@ -1700,7 +1700,7 @@ export default function AdminDashboardPage() {
             backgroundColor: "#FFFFFF",
             borderRadius: "20px",
             border: "1px solid #E8DED3",
-            padding: "36px 32px",
+            padding: "clamp(22px, 5vw, 36px) clamp(18px, 4vw, 32px)",
             boxShadow: "0 16px 40px rgba(38,27,19,0.08)",
             textAlign: "center",
           }}
@@ -1909,16 +1909,13 @@ export default function AdminDashboardPage() {
   // MAIN DASHBOARD: AUTHENTICATED SUPER ADMIN COMMAND CENTER
   // ---------------------------------------------------------------------------
   return (
-    <div style={{ minHeight: "100vh", backgroundColor: "#F7F2EE", color: "#261B13", fontFamily: "var(--font-sans)" }}>
+    <div className="admin-shell">
       {/* Toast Notification */}
       {toastMessage && (
         <div
+          className="admin-toast"
           style={{
-            position: "fixed",
-            bottom: "28px",
-            right: "28px",
-            zIndex: 1000,
-            padding: "12px 22px",
+            padding: "12px 20px",
             borderRadius: "12px",
             backgroundColor:
               toastMessage.type === "error"
@@ -1942,37 +1939,15 @@ export default function AdminDashboardPage() {
       )}
 
       {/* Top Header / Executive Command Bar */}
-      <header
-        style={{
-          backgroundColor: "rgba(255, 255, 255, 0.94)",
-          backdropFilter: "blur(16px)",
-          WebkitBackdropFilter: "blur(16px)",
-          borderBottom: "1px solid rgba(232, 222, 211, 0.8)",
-          padding: "12px 28px",
-          position: "sticky",
-          top: 0,
-          zIndex: 50,
-          boxShadow: "0 2px 14px rgba(38,27,19,0.03)",
-        }}
-      >
-        <div
-          style={{
-            maxWidth: "1440px",
-            margin: "0 auto",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "14px",
-          }}
-        >
+      <header className="admin-header">
+        <div className="admin-header-inner">
           {/* Left: Brand Wordmark & Security Pill */}
-          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+          <div className="admin-header-brand">
             <Link href="/" style={{ display: "inline-block", transition: "opacity 0.15s" }}>
               <AvsaraaLogo size="sm" width={118} />
             </Link>
-            <div style={{ height: "24px", width: "1px", backgroundColor: "#E8DED3" }} />
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <div className="admin-header-divider" style={{ height: "24px", width: "1px", backgroundColor: "#E8DED3" }} />
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
               <span
                 style={{
                   display: "inline-flex",
@@ -2022,7 +1997,7 @@ export default function AdminDashboardPage() {
           </div>
 
           {/* Right: Quick Actions & Profile */}
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <div className="admin-header-actions">
             {/* Live Data Refresh Button */}
             <button
               onClick={handleRefreshData}
@@ -2129,13 +2104,11 @@ export default function AdminDashboardPage() {
       </header>
 
       {/* Main Container */}
-      <main style={{ maxWidth: "1440px", margin: "0 auto", padding: "28px 24px" }}>
+      <main className="admin-main">
         {/* Executive KPI Metric Cards */}
         <div
+          className="admin-kpi-grid"
           style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
-            gap: "14px",
             marginBottom: "24px",
           }}
         >
@@ -2214,8 +2187,8 @@ export default function AdminDashboardPage() {
               </div>
               <span style={{ fontSize: "11px", color: orderStats.exchangeRequestedCount > 0 ? "#B37A2C" : "#1E5E3A", fontWeight: 600 }}>
                 {orderStats.exchangeRequestedCount > 0
-                  ? `${orderStats.exchangeRequestedCount} Exchange Action Req.`
-                  : `${orderStats.inTransitCount} In Transit · ${orderStats.deliveredCount} Delivered`}
+                  ? `${orderStats.exchangeRequestedCount} Exchange Requested`
+                  : `${orderStats.inTransitCount} On the Way · ${orderStats.deliveredCount} Delivered`}
               </span>
             </div>
             <div
@@ -2263,8 +2236,8 @@ export default function AdminDashboardPage() {
               </div>
               <span style={{ fontSize: "11px", color: inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0 ? "#B91C1C" : "#866951", fontWeight: 600 }}>
                 {inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0
-                  ? `${inventoryStats.outOfStockCount} OOS · ${inventoryStats.lowStockCount} Low Stock`
-                  : `${inventoryStats.totalStockSum} Units in Stock`}
+                  ? `${inventoryStats.outOfStockCount} Out of Stock · ${inventoryStats.lowStockCount} Low Stock`
+                  : `${inventoryStats.totalStockSum} Items in Stock`}
               </span>
             </div>
             <div
@@ -2406,7 +2379,7 @@ export default function AdminDashboardPage() {
             }}
           >
             {[
-              { id: "analytics", label: "Sales & KPIs", icon: <DiamondCrownIcon size={16} /> },
+              { id: "analytics", label: "Sales Overview", icon: <DiamondCrownIcon size={16} /> },
               { id: "orders", label: "Orders", count: adminOrders.length, icon: <DeliveryVanIcon size={16} /> },
               { id: "products", label: "Products", count: products.length, icon: <ShoppingBagIcon size={16} /> },
               { id: "customers", label: "Customers", count: customerProfiles.length, icon: <UserIcon size={16} /> },
@@ -2488,9 +2461,9 @@ export default function AdminDashboardPage() {
                     border: "1px solid #C5A059",
                     cursor: isReorderingShowcase ? "not-allowed" : "pointer",
                   }}
-                  title="Save current product order"
+                  title="Save how products are ordered on the site"
                 >
-                  <span>{isReorderingShowcase ? "⏳ Saving..." : "✦ Save Product Order"}</span>
+                  <span>{isReorderingShowcase ? "⏳ Saving..." : "✓ Save Display Order"}</span>
                 </button>
 
                 <a
@@ -2529,9 +2502,9 @@ export default function AdminDashboardPage() {
                     border: "1px solid #CFBEAD",
                     cursor: "pointer",
                   }}
-                  title="Copy Meta / Google Merchant feed URLs and export Amazon, Myntra, Ajio CSV sheets"
+                  title="Copy links for Facebook/Google Shopping or download sheets for Amazon, Myntra, Ajio"
                 >
-                  <span>🔗 Catalog Feeds</span>
+                  <span>🔗 Shopping Feeds</span>
                 </button>
 
                 <button
@@ -2555,7 +2528,7 @@ export default function AdminDashboardPage() {
                     cursor: "pointer",
                   }}
                 >
-                  <span>📦 Bulk CSV Import</span>
+                  <span>📄 Import CSV</span>
                 </button>
 
                 <button
@@ -2667,12 +2640,8 @@ export default function AdminDashboardPage() {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
               {/* Search input */}
               <div
+                className="admin-search-box"
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "10px",
-                  flex: 1,
-                  minWidth: "260px",
                   backgroundColor: "#FCFAF7",
                   padding: "8px 12px",
                   borderRadius: "8px",
@@ -2687,7 +2656,7 @@ export default function AdminDashboardPage() {
                       ? "Search products by name, fabric, description..."
                       : activeTab === "customers"
                       ? "Search customers by name, phone, email, city..."
-                      : "Search inquiries by sender, subject, message..."
+                      : "Search messages by name, subject, or text..."
                   }
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -2713,8 +2682,8 @@ export default function AdminDashboardPage() {
                   {activeTab === "products"
                     ? `Showing ${filteredProducts.length} of ${products.length} products`
                     : activeTab === "customers"
-                    ? `Showing ${filteredCustomers.length} of ${customerProfiles.length} patrons`
-                    : `Showing ${filteredInquiries.length} of ${inquiries.length} inquiries`}
+                    ? `Showing ${filteredCustomers.length} of ${customerProfiles.length} customers`
+                    : `Showing ${filteredInquiries.length} of ${inquiries.length} messages`}
                 </span>
 
                 {/* Filter Dropdown */}
@@ -2892,6 +2861,8 @@ export default function AdminDashboardPage() {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "8px",
                 fontSize: "12px",
                 color: "#6E5B4E",
               }}
@@ -2914,7 +2885,7 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            <div className="admin-table-wrap">
+            <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Products catalog table">
               <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
                 <thead>
                   <tr style={{ backgroundColor: "#FAF7F2", borderBottom: "1px solid #E8DED3", color: "#866951" }}>
@@ -3352,13 +3323,7 @@ export default function AdminDashboardPage() {
         {activeTab === "customers" && (
           <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
             {/* CRM KPI Metrics Summary Bar */}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-                gap: "14px",
-              }}
-            >
+            <div className="admin-kpi-grid-compact">
               <div
                 style={{
                   backgroundColor: "#FFFFFF",
@@ -3369,7 +3334,7 @@ export default function AdminDashboardPage() {
                 }}
               >
                 <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                  Total CRM Accounts
+                  Total Customers
                 </div>
                 <div style={{ fontSize: "24px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
                   {crmMetrics.totalCustomers}
@@ -3389,13 +3354,13 @@ export default function AdminDashboardPage() {
                 }}
               >
                 <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                  Total Lifetime Value (LTV)
+                  Total Spent by Customers
                 </div>
                 <div style={{ fontSize: "24px", fontWeight: 700, color: "#1E5E3A", marginTop: "4px" }}>
                   ₹{crmMetrics.totalSpend.toLocaleString("en-IN")}
                 </div>
                 <div style={{ fontSize: "11.5px", color: "#866951", marginTop: "2px" }}>
-                  Gross Revenue Generated
+                  All customer orders combined
                 </div>
               </div>
 
@@ -3486,7 +3451,7 @@ export default function AdminDashboardPage() {
                 overflow: "hidden",
               }}
             >
-              <div className="admin-table-wrap">
+              <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Customers table">
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
                   <thead>
                     <tr style={{ backgroundColor: "#FAF7F2", borderBottom: "1px solid #E8DED3", color: "#866951" }}>
@@ -3677,7 +3642,7 @@ export default function AdminDashboardPage() {
                               <div style={{ display: "inline-flex", gap: "6px" }}>
                                 <button
                                   onClick={() => openViewCustomerModal(customer)}
-                                  title="View 360° CRM Profile"
+                                  title="View customer profile & orders"
                                   style={{
                                     padding: "7px 10px",
                                     borderRadius: "8px",
@@ -3693,7 +3658,7 @@ export default function AdminDashboardPage() {
                                   }}
                                 >
                                   <EyeIcon size={14} />
-                                  <span>CRM</span>
+                                  <span>View</span>
                                 </button>
                                 <button
                                   onClick={() => openEditCustomerModal(customer)}
@@ -3759,6 +3724,8 @@ export default function AdminDashboardPage() {
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "6px 12px",
                 }}
               >
                 <h3 style={{ fontSize: "16px", fontWeight: 600, color: "#261B13" }}>
@@ -3769,7 +3736,7 @@ export default function AdminDashboardPage() {
                 </span>
               </div>
 
-              <div className="admin-table-wrap">
+              <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Customer messages table">
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
                   <thead>
                     <tr style={{ backgroundColor: "#FCFAF7", borderBottom: "1px solid #E8DED3", color: "#866951" }}>
@@ -3906,6 +3873,8 @@ export default function AdminDashboardPage() {
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "6px 12px",
                 }}
               >
                 <h3 style={{ fontSize: "16px", fontWeight: 600, color: "#261B13" }}>
@@ -3916,7 +3885,7 @@ export default function AdminDashboardPage() {
                 </span>
               </div>
 
-              <div className="admin-table-wrap">
+              <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Newsletter subscribers table">
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
                   <thead>
                     <tr style={{ backgroundColor: "#FCFAF7", borderBottom: "1px solid #E8DED3", color: "#866951" }}>
@@ -4405,18 +4374,19 @@ export default function AdminDashboardPage() {
         {/* VIEW 4: SUPER ADMIN MASTER PROFILE & SECURITY                     */}
         {/* ================================================================= */}
         {activeTab === "super_admin" && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "24px" }}>
+          <div className="admin-two-col-cards">
             {/* Master Super Admin Card */}
             <div
               style={{
                 backgroundColor: "#FFFFFF",
                 border: "1px solid #D8C7F5",
                 borderRadius: "16px",
-                padding: "28px",
+                padding: "clamp(18px, 3vw, 28px)",
                 boxShadow: "0 6px 24px rgba(111,66,193,0.06)",
+                minWidth: 0,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px", marginBottom: "20px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
                   <div
                     style={{
@@ -4492,31 +4462,31 @@ export default function AdminDashboardPage() {
                   fontSize: "13px",
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Email Address:</span>
-                  <span style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.email}</span>
+                  <span className="admin-kv-val" style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.email}</span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Phone Number:</span>
-                  <span style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.phone_number || "+91 98765 43210"}</span>
+                  <span className="admin-kv-val" style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.phone_number || "+91 98765 43210"}</span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Department:</span>
-                  <span style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.department}</span>
+                  <span className="admin-kv-val" style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.department}</span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Status:</span>
-                  <span style={{ fontWeight: 600, color: "#0F7A50" }}>● {superAdmin.status}</span>
+                  <span className="admin-kv-val" style={{ fontWeight: 600, color: "#0F7A50" }}>● {superAdmin.status}</span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Verified Session:</span>
-                  <span style={{ color: "#543E2E", fontWeight: 500 }}>
+                  <span className="admin-kv-val" style={{ color: "#543E2E", fontWeight: 500 }}>
                     {sessionUser?.email || "Master Super Admin Key"}
                   </span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Last Active Session:</span>
-                  <span style={{ color: "#543E2E" }}>{new Date().toLocaleString()}</span>
+                  <span className="admin-kv-val" style={{ color: "#543E2E" }}>{new Date().toLocaleString()}</span>
                 </div>
               </div>
 
@@ -4533,12 +4503,13 @@ export default function AdminDashboardPage() {
                 backgroundColor: "#FFFFFF",
                 border: "1px solid #E8DED3",
                 borderRadius: "16px",
-                padding: "28px",
+                padding: "clamp(18px, 3vw, 28px)",
                 boxShadow: "0 4px 20px rgba(38,27,19,0.04)",
+                minWidth: 0,
               }}
             >
               <h3 style={{ fontSize: "18px", fontWeight: 600, color: "#261B13", marginBottom: "8px" }}>
-                Admin Permissions
+                What You Can Manage
               </h3>
               <p style={{ fontSize: "12.5px", color: "#866951", lineHeight: "1.5", marginBottom: "18px" }}>
                 Avsaraa uses a single admin login that controls all store settings.
@@ -4584,32 +4555,13 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {showEditSuperAdminModal && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowEditSuperAdminModal(false);
           }}
         >
-          <div
-            style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "520px",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "20px" }}>
+          <div className="admin-modal-card admin-modal-md">
+            <div className="admin-modal-header" style={{ alignItems: "center", marginBottom: "20px" }}>
               <h3 style={{ fontSize: "18px", fontWeight: 600, color: "#261B13" }}>
                 Edit Admin Profile
               </h3>
@@ -4704,7 +4656,7 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "24px" }}>
+              <div className="admin-modal-actions" style={{ marginTop: "24px" }}>
                 <button
                   type="button"
                   onClick={() => setShowEditSuperAdminModal(false)}
@@ -4745,17 +4697,7 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {(showAddProductModal || editingProduct) && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowAddProductModal(false);
@@ -4763,19 +4705,8 @@ export default function AdminDashboardPage() {
             }
           }}
         >
-          <div
-            style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "560px",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "20px" }}>
+          <div className="admin-modal-card admin-modal-xl">
+            <div className="admin-modal-header" style={{ alignItems: "center", marginBottom: "20px" }}>
               <h3 style={{ fontSize: "20px", fontWeight: 600, color: "#261B13" }}>
                 {editingProduct ? "Edit Product" : "Add Product"}
               </h3>
@@ -4814,10 +4745,10 @@ export default function AdminDashboardPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
+                <div className="admin-form-grid-2">
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                      Collection Categories * <span style={{ fontWeight: 400, fontSize: "11px" }}>(Multi-select · 1st sets SKU code)</span>
+                      Categories * <span style={{ fontWeight: 400, fontSize: "11px" }}>(Pick 1 or more · 1st is main)</span>
                     </label>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", padding: "8px", borderRadius: "8px", border: "1px solid #CFBEAD", backgroundColor: "#FCFAF7" }}>
                       {PRODUCT_CATEGORIES.map((cat) => {
@@ -4865,7 +4796,7 @@ export default function AdminDashboardPage() {
 
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                      Promotional Tag / Deal Badge
+                      Offer Badge
                     </label>
                     <select
                       value={productForm.promo_tag}
@@ -4893,7 +4824,7 @@ export default function AdminDashboardPage() {
 
                 <div>
                   <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                    Shop by Occasion Tags
+                    Occasion Tags
                   </label>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                     {OCCASIONS_LIST.map((occ) => {
@@ -4937,9 +4868,9 @@ export default function AdminDashboardPage() {
 
                 <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
                   <span style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "10px", letterSpacing: "0.06em" }}>
-                    Pricing, Promo Discount & Inventory
+                    Price, Discount &amp; Stock
                   </span>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: "10px" }}>
+                  <div className="admin-form-grid-4">
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
                         Sale Price (₹) *
@@ -4976,7 +4907,7 @@ export default function AdminDashboardPage() {
 
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Original MRP (₹)
+                        Regular Price (MRP ₹)
                       </label>
                       <input
                         type="number"
@@ -5031,7 +4962,7 @@ export default function AdminDashboardPage() {
 
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Stock Units
+                        Stock Quantity
                       </label>
                       <input
                         type="number"
@@ -5063,10 +4994,11 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <div className="admin-form-grid-wide-2">
+                <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "6px" }}>
                     <label style={{ fontSize: "12px", fontWeight: 600, color: "#866951" }}>
-                      Main Photo Link *
+                      Main Product Photo *
                     </label>
                     <label
                       style={{
@@ -5091,7 +5023,7 @@ export default function AdminDashboardPage() {
                         onChange={handleUploadProductPhoto}
                         style={{ display: "none" }}
                       />
-                      <span>{isUploadingProductPhoto ? "Compressing & Uploading..." : "📷 Upload & Compress Photo"}</span>
+                      <span>{isUploadingProductPhoto ? "Uploading..." : "📷 Upload Photo"}</span>
                     </label>
                   </div>
 
@@ -5150,14 +5082,14 @@ export default function AdminDashboardPage() {
                 </div>
 
                 {/* Additional Gallery Photos Section */}
-                <div style={{ padding: "14px", backgroundColor: "#F7F3EE", borderRadius: "8px", border: "1px dashed #CFBEAD" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                <div style={{ padding: "14px", backgroundColor: "#F7F3EE", borderRadius: "10px", border: "1px dashed #CFBEAD" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
                     <div>
                       <label style={{ fontSize: "12px", fontWeight: 600, color: "#866951", display: "block" }}>
-                        Additional Gallery Drapes & Angles ({productForm.gallery_images?.length || 0})
+                        Extra Product Photos ({productForm.gallery_images?.length || 0})
                       </label>
                       <span style={{ fontSize: "10.5px", color: "#866951" }}>
-                        Auto-organized to Cloudflare: <code>products/&#123;cat&#125;/&#123;slug&#125;-gallery-*.webp</code>
+                        Optional side, back, or close-up photos
                       </span>
                     </div>
                     <label
@@ -5184,7 +5116,7 @@ export default function AdminDashboardPage() {
                         onChange={handleUploadGalleryPhotos}
                         style={{ display: "none" }}
                       />
-                      <span>{isUploadingGallery ? "Uploading..." : "📷 + Add Angles (Multi)"}</span>
+                      <span>{isUploadingGallery ? "Uploading..." : "📷 + Add Photos"}</span>
                     </label>
                   </div>
 
@@ -5264,9 +5196,10 @@ export default function AdminDashboardPage() {
                     </div>
                   ) : (
                     <div style={{ fontSize: "11px", color: "#866951", fontStyle: "italic", textAlign: "center", padding: "8px 0" }}>
-                      No extra gallery angles added yet. Click &quot;+ Add Angles&quot; to upload multiple side/back/detail views.
+                      No extra photos added yet. Click &quot;+ Add Photos&quot; to upload more views.
                     </div>
                   )}
+                </div>
                 </div>
 
                 <VariantBuilderSection
@@ -5285,9 +5218,9 @@ export default function AdminDashboardPage() {
 
                 <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
                   <span style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "10px", letterSpacing: "0.06em" }}>
-                    ✦ Fabric, Origin &amp; Tax Details
+                    Fabric, Origin &amp; Tax
                   </span>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "10px" }}>
+                  <div className="admin-form-grid-2" style={{ marginBottom: "10px" }}>
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
                         Fabric Material
@@ -5333,7 +5266,7 @@ export default function AdminDashboardPage() {
                   <div style={{ marginBottom: "10px" }}>
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                        Craft Cluster / Origin
+                        Made In / Origin
                       </label>
                       <input
                         type="text"
@@ -5353,10 +5286,10 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px" }}>
+                  <div className="admin-form-grid-3">
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Base Style SKU Code
+                        Product Code (SKU)
                       </label>
                       <input
                         type="text"
@@ -5377,7 +5310,7 @@ export default function AdminDashboardPage() {
                     </div>
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        GST HSN Code
+                        Tax Code (HSN)
                       </label>
                       <input
                         type="text"
@@ -5406,9 +5339,9 @@ export default function AdminDashboardPage() {
                     </div>
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        GST Rate (%)
+                        Tax Rate (GST %)
                       </label>
-                      <div style={{ display: "flex", gap: "5px", alignItems: "center", height: "36px" }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", alignItems: "center", minHeight: "36px" }}>
                         {GST_RATE_OPTIONS.map((rate) => {
                           const isSelected = Number(productForm.gst_rate) === rate;
                           return (
@@ -5417,9 +5350,9 @@ export default function AdminDashboardPage() {
                               type="button"
                               onClick={() => setProductForm({ ...productForm, gst_rate: String(rate) })}
                               style={{
-                                flex: 1,
-                                height: "100%",
-                                padding: "0 4px",
+                                flex: "1 1 42px",
+                                minHeight: "34px",
+                                padding: "4px 6px",
                                 whiteSpace: "nowrap",
                                 borderRadius: "6px",
                                 border: isSelected ? "1px solid #261B13" : "1px solid #CFBEAD",
@@ -5488,7 +5421,7 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "24px" }}>
+              <div className="admin-modal-actions" style={{ marginTop: "24px" }}>
                 <button
                   type="button"
                   onClick={() => {
@@ -5532,43 +5465,22 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {showCatalogFeedsModal && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowCatalogFeedsModal(false);
           }}
         >
-          <div
-            style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "660px",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "18px" }}>
+          <div className="admin-modal-card admin-modal-lg">
+            <div className="admin-modal-header" style={{ marginBottom: "18px" }}>
               <div>
                 <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase" }}>
-                  Multi-Channel Syndication
+                  Shopping Channels
                 </span>
                 <h3 style={{ fontSize: "20px", fontWeight: 700, color: "#261B13", marginTop: "2px" }}>
-                  Product Catalog Feeds &amp; Marketplace Exports
+                  Store Links &amp; Marketplace Files
                 </h3>
                 <p style={{ fontSize: "12.5px", color: "#6E5B4E", marginTop: "4px" }}>
-                  Paste the scheduled feed URLs into Meta Commerce Manager or Google Merchant Center, or download formatted CSV sheets for Indian marketplaces.
+                  Copy these links for Facebook, Instagram, or Google Shopping, or download product spreadsheets for Amazon, Myntra, and Ajio.
                 </p>
               </div>
               <button
@@ -5582,18 +5494,18 @@ export default function AdminDashboardPage() {
 
             <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               <div style={{ padding: "14px 16px", backgroundColor: "#FAF7F2", borderRadius: "12px", border: "1px solid #E6DACF" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px", marginBottom: "6px" }}>
                   <strong style={{ fontSize: "13px", color: "#261B13" }}>
                     Meta (Facebook / Instagram) &amp; Google Merchant Center — XML Feed URL
                   </strong>
                   <span style={{ fontSize: "10px", fontWeight: 700, color: "#1E5E3A", backgroundColor: "#E8F5E9", padding: "2px 8px", borderRadius: "999px" }}>
-                    AUTO-SYNC URL
+                    LIVE LINK
                   </span>
                 </div>
                 <p style={{ fontSize: "11.5px", color: "#6E5B4E", marginBottom: "8px" }}>
-                  Paste this URL directly in Meta Commerce Manager (Data Feed → Use a URL) or Google Merchant Center (Scheduled Fetch).
+                  Paste this link in Meta Commerce Manager (Data Feed → Use a URL) or Google Merchant Center.
                 </p>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <div className="admin-feed-row">
                   <input
                     type="text"
                     readOnly
@@ -5634,15 +5546,15 @@ export default function AdminDashboardPage() {
               </div>
 
               <div style={{ padding: "14px 16px", backgroundColor: "#FAF7F2", borderRadius: "12px", border: "1px solid #E6DACF" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px", marginBottom: "6px" }}>
                   <strong style={{ fontSize: "13px", color: "#261B13" }}>
                     Meta &amp; Google Merchant Center — CSV Feed URL
                   </strong>
                   <span style={{ fontSize: "10px", fontWeight: 700, color: "#1E5E3A", backgroundColor: "#E8F5E9", padding: "2px 8px", borderRadius: "999px" }}>
-                    AUTO-SYNC URL
+                    LIVE LINK
                   </span>
                 </div>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <div className="admin-feed-row">
                   <input
                     type="text"
                     readOnly
@@ -5700,12 +5612,12 @@ export default function AdminDashboardPage() {
               </div>
 
               <div style={{ padding: "14px 16px", backgroundColor: "#FFFFFF", borderRadius: "12px", border: "1px solid #E6DACF" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px", marginBottom: "6px" }}>
                   <strong style={{ fontSize: "13px", color: "#261B13" }}>
                     Amazon, Myntra &amp; Ajio — Bulk Marketplace Sheets
                   </strong>
                   <span style={{ fontSize: "10px", fontWeight: 700, color: "#866951", backgroundColor: "#F7F2EE", padding: "2px 8px", borderRadius: "999px" }}>
-                    PORTAL UPLOAD ONLY
+                    FILE UPLOAD
                   </span>
                 </div>
                 <p style={{ fontSize: "11.5px", color: "#6E5B4E", marginBottom: "12px" }}>
@@ -5772,43 +5684,22 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {showBulkImportModal && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget && !bulkImporting) setShowBulkImportModal(false);
           }}
         >
-          <div
-            style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "680px",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "18px" }}>
+          <div className="admin-modal-card admin-modal-lg">
+            <div className="admin-modal-header" style={{ marginBottom: "18px" }}>
               <div>
                 <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase" }}>
                   Bulk Upload
                 </span>
                 <h3 style={{ fontSize: "20px", fontWeight: 700, color: "#261B13", marginTop: "2px" }}>
-                  Import Products (CSV)
+                  Upload Products Spreadsheet (CSV)
                 </h3>
                 <p style={{ fontSize: "12.5px", color: "#6E5B4E", marginTop: "4px" }}>
-                  Upload a CSV file from Excel or Google Sheets to add multiple products at once.
+                  Upload a CSV file from Excel or Google Sheets to add many products at once.
                 </p>
               </div>
               <button
@@ -5821,8 +5712,8 @@ export default function AdminDashboardPage() {
               </button>
             </div>
 
-            <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "20px", padding: "12px 14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px dashed #CFBEAD" }}>
-              <div style={{ flex: 1, fontSize: "12px", color: "#5A4535" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", marginBottom: "20px", padding: "12px 14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px dashed #CFBEAD" }}>
+              <div style={{ flex: "1 1 200px", fontSize: "12px", color: "#5A4535" }}>
                 <strong>Need the format?</strong> Download our verified pre-filled spreadsheet template with sample sarees and dresses.
               </div>
               <a
@@ -5880,7 +5771,7 @@ export default function AdminDashboardPage() {
                   {bulkCsvFile ? bulkCsvFile.name : "Click to select or drop CSV spreadsheet"}
                 </span>
                 <span style={{ fontSize: "11px", color: "#866951" }}>
-                  {bulkCsvFile ? `${(bulkCsvFile.size / 1024).toFixed(1)} KB` : "Supports UTF-8 CSV with commas & quotes"}
+                  {bulkCsvFile ? `${(bulkCsvFile.size / 1024).toFixed(1)} KB` : "Standard .csv file from Excel or Google Sheets"}
                 </span>
               </label>
             </div>
@@ -5917,7 +5808,7 @@ export default function AdminDashboardPage() {
                 <div
                   style={{
                     maxHeight: "180px",
-                    overflowY: "auto",
+                    overflow: "auto",
                     borderRadius: "8px",
                     border: "1px solid #EAE0D5",
                     fontSize: "11.5px",
@@ -5949,7 +5840,7 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+            <div className="admin-modal-actions">
               <button
                 type="button"
                 onClick={() => setShowBulkImportModal(false)}
@@ -5998,32 +5889,13 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {viewingProduct && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setViewingProduct(null);
           }}
         >
-          <div
-            style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "520px",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "16px" }}>
+          <div className="admin-modal-card admin-modal-lg">
+            <div className="admin-modal-header" style={{ marginBottom: "16px" }}>
               <div>
                 <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase" }}>
                   {viewingProduct.category}
@@ -6040,7 +5912,7 @@ export default function AdminDashboardPage() {
             <div
               style={{
                 width: "100%",
-                height: "260px",
+                height: "clamp(190px, 42vw, 260px)",
                 position: "relative",
                 borderRadius: "12px",
                 overflow: "hidden",
@@ -6070,12 +5942,12 @@ export default function AdminDashboardPage() {
                   fontWeight: 600,
                 }}
               >
-                In Catalog
+                Active in Store
               </span>
             </div>
 
             <p style={{ fontSize: "13px", color: "#543E2E", lineHeight: "1.6" }}>
-              {viewingProduct.description || "No specific weave notes provided for this drape."}
+              {viewingProduct.description || "No product description added yet."}
             </p>
 
             {/* Sizes in View Modal */}
@@ -6121,7 +5993,7 @@ export default function AdminDashboardPage() {
             {viewingProduct.color_variants && viewingProduct.color_variants.length > 0 && (
               <div style={{ marginTop: "14px", marginBottom: "14px" }}>
                 <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", display: "block", marginBottom: "6px" }}>
-                  Colour Variants & Inventory ({viewingProduct.color_variants.length})
+                  Colours &amp; Stock ({viewingProduct.color_variants.length})
                 </span>
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   {viewingProduct.color_variants.map((v, idx) => (
@@ -6134,7 +6006,7 @@ export default function AdminDashboardPage() {
                         border: "1px solid #E8DED3",
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: v.sizes && v.sizes.length > 0 ? "6px" : "0" }}>
+                      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: v.sizes && v.sizes.length > 0 ? "6px" : "0" }}>
                         <span
                           style={{
                             width: "18px",
@@ -6175,7 +6047,7 @@ export default function AdminDashboardPage() {
                         )}
                       </div>
                       {v.sizes && v.sizes.length > 0 && (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginLeft: "28px" }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginLeft: "clamp(0px, 4vw, 28px)" }}>
                           {v.sizes.map((s, sIdx) => (
                             <span
                               key={sIdx}
@@ -6224,29 +6096,14 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {deletingProduct && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setDeletingProduct(null);
           }}
         >
           <div
+            className="admin-modal-card admin-modal-sm"
             style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "440px",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
               textAlign: "center",
             }}
           >
@@ -6273,7 +6130,7 @@ export default function AdminDashboardPage() {
               Are you sure you want to delete <strong>{deletingProduct.name}</strong>? This action cannot be undone.
             </p>
 
-            <div style={{ display: "flex", justifyContent: "center", gap: "10px" }}>
+            <div style={{ display: "flex", justifyContent: "center", flexWrap: "wrap", gap: "10px" }}>
               <button
                 type="button"
                 onClick={() => setDeletingProduct(null)}
@@ -6314,17 +6171,7 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {(showAddCustomerModal || editingCustomer) && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowAddCustomerModal(false);
@@ -6332,17 +6179,8 @@ export default function AdminDashboardPage() {
             }
           }}
         >
-          <div
-            style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "520px",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "20px" }}>
+          <div className="admin-modal-card admin-modal-md">
+            <div className="admin-modal-header" style={{ alignItems: "center", marginBottom: "20px" }}>
               <h3 style={{ fontSize: "18px", fontWeight: 600, color: "#261B13" }}>
                 {editingCustomer ? "Edit Customer Profile" : "Add Customer Profile"}
               </h3>
@@ -6423,7 +6261,7 @@ export default function AdminDashboardPage() {
                   />
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px" }}>
+                <div className="admin-form-grid-3">
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
                       Account Status
@@ -6517,7 +6355,7 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "24px" }}>
+              <div className="admin-modal-actions" style={{ marginTop: "24px" }}>
                 <button
                   type="button"
                   onClick={() => {
@@ -6561,26 +6399,19 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {viewingCustomer && (
         <div
+          className="admin-modal-backdrop"
           style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
             backgroundColor: "rgba(38,27,19,0.72)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setViewingCustomer(null);
           }}
         >
           <div
+            className="admin-modal-card-padded admin-modal-xl"
             style={{
               backgroundColor: "#FAF7F2",
               border: "1px solid #CFBEAD",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "880px",
-              maxHeight: "90vh",
               display: "flex",
               flexDirection: "column",
               boxShadow: "0 25px 60px rgba(38,27,19,0.35)",
@@ -6590,13 +6421,13 @@ export default function AdminDashboardPage() {
             {/* Drawer Header */}
             <div
               style={{
-                padding: "20px 24px",
+                padding: "clamp(14px, 3vw, 20px) clamp(14px, 3vw, 24px)",
                 borderBottom: "1px solid #E8DFD5",
                 backgroundColor: "#F4EEE7",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                gap: "16px",
+                gap: "12px 16px",
                 flexWrap: "wrap",
               }}
             >
@@ -6692,7 +6523,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Action buttons in header */}
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                 {viewingCustomer.is_guest && (
                   <button
                     onClick={handleConvertGuestToPatron}
@@ -6708,7 +6539,7 @@ export default function AdminDashboardPage() {
                       cursor: "pointer",
                     }}
                   >
-                    {isConvertingGuest ? "Converting..." : "✨ Convert to Customer Account"}
+                    {isConvertingGuest ? "Converting..." : "✓ Upgrade to Full Account"}
                   </button>
                 )}
                 <button
@@ -6754,15 +6585,15 @@ export default function AdminDashboardPage() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-                gap: "12px",
-                padding: "16px 24px",
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(125px, 100%), 1fr))",
+                gap: "10px",
+                padding: "clamp(12px, 2.5vw, 16px) clamp(14px, 3vw, 24px)",
                 backgroundColor: "#FCFAF7",
                 borderBottom: "1px solid #E8DFD5",
               }}
             >
               <div style={{ padding: "10px 14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DFD5" }}>
-                <div style={{ fontSize: "11px", color: "#866951", textTransform: "uppercase", letterSpacing: "0.5px" }}>Lifetime Spend</div>
+                <div style={{ fontSize: "11px", color: "#866951", textTransform: "uppercase", letterSpacing: "0.5px" }}>Total Spent</div>
                 <div style={{ fontSize: "18px", fontWeight: 700, color: "#261B13", marginTop: "2px" }}>
                   ₹{(viewingCustomer.total_spend || 0).toLocaleString("en-IN")}
                 </div>
@@ -6776,7 +6607,7 @@ export default function AdminDashboardPage() {
               </div>
 
               <div style={{ padding: "10px 14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DFD5" }}>
-                <div style={{ fontSize: "11px", color: "#866951", textTransform: "uppercase", letterSpacing: "0.5px" }}>Avg Order Value</div>
+                <div style={{ fontSize: "11px", color: "#866951", textTransform: "uppercase", letterSpacing: "0.5px" }}>Average Order</div>
                 <div style={{ fontSize: "18px", fontWeight: 700, color: "#261B13", marginTop: "2px" }}>
                   ₹{viewingCustomer.order_count ? Math.round((viewingCustomer.total_spend || 0) / viewingCustomer.order_count).toLocaleString("en-IN") : "0"}
                 </div>
@@ -6799,10 +6630,10 @@ export default function AdminDashboardPage() {
 
             {/* Subtabs Bar */}
             <div
+              className="admin-tabs-scroll"
               style={{
-                display: "flex",
                 gap: "8px",
-                padding: "12px 24px 0",
+                padding: "10px clamp(14px, 3vw, 24px) 0",
                 borderBottom: "1px solid #E8DFD5",
                 backgroundColor: "#FAF7F2",
               }}
@@ -6810,8 +6641,8 @@ export default function AdminDashboardPage() {
               {[
                 { key: "orders", label: `Orders (${viewingCustomer.orders?.length || 0})`, icon: "🛍️" },
                 { key: "addresses", label: `Addresses (${viewingCustomer.addresses?.length || 0})`, icon: "📍" },
-                { key: "inquiries", label: `Inquiries (${viewingCustomer.inquiries?.length || 0})`, icon: "💬" },
-                { key: "notes", label: "Concierge Notes", icon: "📝" },
+                { key: "inquiries", label: `Messages (${viewingCustomer.inquiries?.length || 0})`, icon: "💬" },
+                { key: "notes", label: "Staff Notes", icon: "📝" },
               ].map((tab) => (
                 <button
                   key={tab.key}
@@ -6837,7 +6668,7 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* Scrollable Subtab Content Area */}
-            <div style={{ padding: "20px 24px", overflowY: "auto", flex: 1, maxHeight: "calc(90vh - 280px)" }}>
+            <div style={{ padding: "clamp(14px, 3vw, 20px) clamp(14px, 3vw, 24px)", overflowY: "auto", flex: 1, minHeight: "200px" }}>
               {/* SUBTAB 1: ORDERS */}
               {customerDetailSubTab === "orders" && (
                 <div>
@@ -6923,6 +6754,8 @@ export default function AdminDashboardPage() {
                                     display: "flex",
                                     justifyContent: "space-between",
                                     alignItems: "center",
+                                    flexWrap: "wrap",
+                                    gap: "6px",
                                     fontSize: "13px",
                                     padding: "4px 0",
                                     color: "#543E2E",
@@ -6946,7 +6779,7 @@ export default function AdminDashboardPage() {
                               ))}
                             </div>
                           ) : (
-                            <div style={{ fontSize: "12px", color: "#866951" }}>Items details recorded in fulfillment ledger.</div>
+                            <div style={{ fontSize: "12px", color: "#866951" }}>Item details saved with order.</div>
                           )}
 
                           {/* Shipping address summary */}
@@ -6971,7 +6804,7 @@ export default function AdminDashboardPage() {
                       <p style={{ fontSize: "12px", color: "#A89481", marginTop: "4px" }}>Addresses saved during checkout or profile updates will be listed here.</p>
                     </div>
                   ) : (
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: "14px" }}>
                       {viewingCustomer.addresses.map((addr) => (
                         <div
                           key={addr.id}
@@ -7036,7 +6869,7 @@ export default function AdminDashboardPage() {
                             padding: "16px",
                           }}
                         >
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px 10px", marginBottom: "6px" }}>
                             <span style={{ fontWeight: 700, fontSize: "14px", color: "#261B13" }}>
                               {inq.subject}
                             </span>
@@ -7180,29 +7013,14 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {deletingCustomer && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setDeletingCustomer(null);
           }}
         >
           <div
+            className="admin-modal-card admin-modal-sm"
             style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "440px",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
               textAlign: "center",
             }}
           >
@@ -7229,7 +7047,7 @@ export default function AdminDashboardPage() {
               Are you sure you want to delete the profile for <strong>{deletingCustomer.full_name}</strong>?
             </p>
 
-            <div style={{ display: "flex", justifyContent: "center", gap: "10px" }}>
+            <div style={{ display: "flex", justifyContent: "center", flexWrap: "wrap", gap: "10px" }}>
               <button
                 type="button"
                 onClick={() => setDeletingCustomer(null)}
@@ -7270,32 +7088,13 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {viewingInquiry && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setViewingInquiry(null);
           }}
         >
-          <div
-            style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "540px",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "16px" }}>
+          <div className="admin-modal-card admin-modal-lg">
+            <div className="admin-modal-header" style={{ marginBottom: "16px" }}>
               <div>
                 <span
                   style={{
@@ -7356,8 +7155,8 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div style={{ display: "flex", gap: "6px" }}>
+            <div className="admin-modal-actions-between">
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                 <button
                   type="button"
                   onClick={() => handleUpdateInquiryStatus(viewingInquiry.id, "Resolved")}
@@ -7431,29 +7230,14 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {deletingInquiry && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 999,
-            backgroundColor: "rgba(38,27,19,0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
+          className="admin-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setDeletingInquiry(null);
           }}
         >
           <div
+            className="admin-modal-card admin-modal-sm"
             style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
-              width: "100%",
-              maxWidth: "440px",
-              padding: "28px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
               textAlign: "center",
             }}
           >
@@ -7480,7 +7264,7 @@ export default function AdminDashboardPage() {
               Delete message from <strong>{deletingInquiry.full_name}</strong> (&ldquo;{deletingInquiry.subject}&rdquo;)?
             </p>
 
-            <div style={{ display: "flex", justifyContent: "center", gap: "10px" }}>
+            <div style={{ display: "flex", justifyContent: "center", flexWrap: "wrap", gap: "10px" }}>
               <button
                 type="button"
                 onClick={() => setDeletingInquiry(null)}
@@ -7520,28 +7304,21 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {previewMediaModal && (
         <div
+          className="admin-modal-backdrop"
           style={{
-            position: "fixed",
-            inset: 0,
             zIndex: 9999,
             backgroundColor: "rgba(18, 12, 8, 0.85)",
             backdropFilter: "blur(10px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "24px",
           }}
           onClick={(e) => {
             if (e.target === e.currentTarget) setPreviewMediaModal(null);
           }}
         >
           <div
+            className="admin-modal-card-padded admin-modal-lg"
             style={{
               backgroundColor: "#1C140E",
-              borderRadius: "16px",
               border: "1px solid #C5A059",
-              width: "100%",
-              maxWidth: "600px",
               overflow: "hidden",
               boxShadow: "0 24px 60px rgba(0, 0, 0, 0.5)",
             }}
@@ -7565,7 +7342,7 @@ export default function AdminDashboardPage() {
                     fontFamily: "var(--font-playfair), serif",
                   }}
                 >
-                  {previewMediaModal.title || "Customer Heirloom Photo"}
+                  {previewMediaModal.title || "Customer Photo"}
                 </span>
               </div>
               <button
@@ -7595,8 +7372,7 @@ export default function AdminDashboardPage() {
                 style={{
                   position: "relative",
                   width: "100%",
-                  height: "500px",
-                  maxHeight: "70vh",
+                  height: "clamp(240px, 58dvh, 500px)",
                 }}
               >
                 <Image

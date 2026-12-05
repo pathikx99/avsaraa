@@ -360,13 +360,7 @@ export default function CouponsAdminTab({
       </div>
 
       {/* 2. KPI Cards */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-          gap: 16,
-        }}
-      >
+      <div className="admin-kpi-grid-compact">
         <div
           style={{
             backgroundColor: "#FFFFFF",
@@ -459,17 +453,13 @@ export default function CouponsAdminTab({
         }}
       >
         <div
+          className="admin-search-box"
           style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
             backgroundColor: "#FAF9F5",
             padding: "8px 14px",
             borderRadius: 8,
             border: "1px solid #E8E3DA",
-            minWidth: 260,
-            flex: 1,
-            maxWidth: 420,
+            maxWidth: 520,
           }}
         >
           <SearchIcon size={16} color="#8E8782" />
@@ -497,7 +487,7 @@ export default function CouponsAdminTab({
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           {(["ALL", "ACTIVE", "INACTIVE"] as const).map((filter) => {
             const isActive = activeFilter === filter;
             return (
@@ -567,7 +557,7 @@ export default function CouponsAdminTab({
             </p>
           </div>
         ) : (
-          <div style={{ overflowX: "auto" }}>
+          <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Promo codes table">
             <table
               style={{
                 width: "100%",
@@ -619,7 +609,7 @@ export default function CouponsAdminTab({
                     >
                       {/* Code */}
                       <td style={{ padding: "16px 20px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                           <span
                             style={{
                               fontFamily: "monospace",
@@ -806,40 +796,29 @@ export default function CouponsAdminTab({
       {/* 5. Create Coupon Modal */}
       {isCreateModalOpen && (
         <div
+          className="admin-modal-backdrop"
           style={{
-            position: "fixed",
-            inset: 0,
             backgroundColor: "rgba(0, 0, 0, 0.5)",
             backdropFilter: "blur(3px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
             zIndex: 1000,
-            padding: 20,
           }}
           onClick={(e) => {
             if (e.target === e.currentTarget) setIsCreateModalOpen(false);
           }}
         >
           <div
+            className="admin-modal-card-padded admin-modal-lg"
             style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: 16,
-              maxWidth: 520,
-              width: "100%",
-              maxHeight: "90vh",
-              overflowY: "auto",
               boxShadow: "0 20px 40px rgba(38, 27, 19, 0.2)",
               border: "1px solid #EFEBE4",
             }}
           >
             {/* Modal Header */}
             <div
+              className="admin-modal-header"
               style={{
-                display: "flex",
                 alignItems: "center",
-                justifyContent: "space-between",
-                padding: "20px 24px",
+                padding: "clamp(14px, 3vw, 20px) clamp(16px, 3.5vw, 24px)",
                 borderBottom: "1px solid #EFEBE4",
               }}
             >
@@ -878,7 +857,7 @@ export default function CouponsAdminTab({
             </div>
 
             {/* Form */}
-            <form onSubmit={handleSaveCoupon} style={{ padding: "24px" }}>
+            <form onSubmit={handleSaveCoupon} style={{ padding: "clamp(16px, 3.5vw, 24px)" }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
                 {/* Promo Code */}
                 <div>
@@ -916,7 +895,7 @@ export default function CouponsAdminTab({
                 </div>
 
                 {/* Discount Type & Value */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div className="admin-form-grid-2">
                   <div>
                     <label
                       style={{
@@ -947,8 +926,8 @@ export default function CouponsAdminTab({
                       }}
                     >
                       <option value="percentage">Percentage (%)</option>
-                      <option value="fixed">Fixed Rupee (₹)</option>
-                      <option value="free_shipping">Free Delivery (100% Off Shipping)</option>
+                      <option value="fixed">Flat Rupee (₹)</option>
+                      <option value="free_shipping">Free Shipping</option>
                     </select>
                   </div>
 
@@ -1014,7 +993,7 @@ export default function CouponsAdminTab({
                 </div>
 
                 {/* Min Order & Max Discount */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <div className="admin-form-grid-2">
                   <div>
                     <label
                       style={{
@@ -1058,7 +1037,7 @@ export default function CouponsAdminTab({
                         marginBottom: 6,
                       }}
                     >
-                      Max Discount Limit (₹)
+                      Max Discount Cap (₹)
                     </label>
                     <input
                       type="number"
@@ -1079,7 +1058,7 @@ export default function CouponsAdminTab({
                 </div>
 
                 {/* Usage Limits & Expiry Date */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+                <div className="admin-form-grid-3">
                   <div>
                     <label
                       style={{
@@ -1174,7 +1153,7 @@ export default function CouponsAdminTab({
                 </div>
 
                 {editingCoupon && (
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderRadius: 8, backgroundColor: "#FAF9F5", border: "1px solid #EFEBE4" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, padding: "10px 14px", borderRadius: 8, backgroundColor: "#FAF9F5", border: "1px solid #EFEBE4" }}>
                     <div>
                       <div style={{ fontSize: "0.82rem", fontWeight: 600, color: "#261B13" }}>Promo Status</div>
                       <div style={{ fontSize: "0.74rem", color: "#7D7571" }}>Enable or pause this code at checkout</div>
@@ -1199,14 +1178,7 @@ export default function CouponsAdminTab({
                 )}
 
                 {/* Actions */}
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "flex-end",
-                    gap: 12,
-                    marginTop: 10,
-                  }}
-                >
+                <div className="admin-modal-actions" style={{ marginTop: 10 }}>
                   <button
                     type="button"
                     onClick={() => {
@@ -1247,12 +1219,12 @@ export default function CouponsAdminTab({
                     {isSubmitting ? (
                       <>
                         <SpinnerIcon size={14} color="#FAF7F2" />
-                        {editingCoupon ? "Saving..." : "Publishing..."}
+                        {editingCoupon ? "Saving..." : "Creating..."}
                       </>
                     ) : (
                       <>
                         <CheckIcon size={14} color="#E2BE72" />
-                        {editingCoupon ? "Save Changes" : "Publish Coupon"}
+                        {editingCoupon ? "Save Changes" : "Save Promo Code"}
                       </>
                     )}
                   </button>

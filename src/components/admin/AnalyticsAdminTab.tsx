@@ -153,10 +153,10 @@ export default function AnalyticsAdminTab({
               color: "#261B13",
             }}
           >
-            Sales, Revenue &amp; Business KPIs
+            Sales Overview
           </h2>
           <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "#6E5B4E" }}>
-            Window:{" "}
+            Showing:{" "}
             <strong>
               {new Date(report.rangeStartIso).toLocaleDateString("en-IN", {
                 day: "numeric",
@@ -170,7 +170,7 @@ export default function AnalyticsAdminTab({
                 year: "numeric",
               })}
             </strong>{" "}
-            · Excludes cancelled orders from gross sales
+            · Excludes cancelled orders
           </p>
         </div>
 
@@ -239,13 +239,7 @@ export default function AnalyticsAdminTab({
       </div>
 
       {/* Primary KPI Grid (6 Key Business Metrics) */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
-          gap: "14px",
-        }}
-      >
+      <div className="admin-kpi-grid">
         {/* 1. Gross Sales */}
         <div
           style={{
@@ -256,7 +250,7 @@ export default function AnalyticsAdminTab({
           }}
         >
           <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951" }}>
-            Gross Sales
+            Total Sales
           </div>
           <div style={{ fontSize: "26px", fontWeight: 700, color: "#261B13", marginTop: "6px" }}>
             {formatINR(report.kpis.grossSales.current)}
@@ -276,7 +270,7 @@ export default function AnalyticsAdminTab({
           }}
         >
           <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951" }}>
-            Collected Revenue (Paid)
+            Money Received (Paid)
           </div>
           <div style={{ fontSize: "26px", fontWeight: 700, color: "#0F7A50", marginTop: "6px" }}>
             {formatINR(report.kpis.collectedRevenue.current)}
@@ -301,7 +295,7 @@ export default function AnalyticsAdminTab({
           }}
         >
           <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951" }}>
-            Net Revenue (Ex-GST)
+            Sales After Tax (Ex-GST)
           </div>
           <div style={{ fontSize: "26px", fontWeight: 700, color: "#261B13", marginTop: "6px" }}>
             {formatINR(report.kpis.netRevenueExTax)}
@@ -346,7 +340,7 @@ export default function AnalyticsAdminTab({
           }}
         >
           <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951" }}>
-            Average Order Value (AOV)
+            Average Order Size
           </div>
           <div style={{ fontSize: "26px", fontWeight: 700, color: "#261B13", marginTop: "6px" }}>
             {formatINR(report.kpis.averageOrderValue.current)}
@@ -369,7 +363,7 @@ export default function AnalyticsAdminTab({
           }}
         >
           <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951" }}>
-            Customers &amp; Retention
+            Buyers &amp; Repeat Customers
           </div>
           <div style={{ fontSize: "26px", fontWeight: 700, color: "#261B13", marginTop: "6px" }}>
             {report.kpis.activeBuyersCount} Buyers
@@ -377,7 +371,7 @@ export default function AnalyticsAdminTab({
           <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "2px" }}>
             <DeltaBadge metric={report.kpis.newCustomers} comparisonLabel="new signups vs prior" />
             <span style={{ fontSize: "11px", color: "#6E5B4E" }}>
-              Repeat Buyer Rate: <strong>{report.kpis.repeatBuyerRatePct}%</strong> ({report.kpis.repeatBuyersCount} repeat)
+              Returning Buyers: <strong>{report.kpis.repeatBuyerRatePct}%</strong> ({report.kpis.repeatBuyersCount} repeat)
             </span>
           </div>
         </div>
@@ -395,20 +389,20 @@ export default function AnalyticsAdminTab({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px", flexWrap: "wrap", gap: "10px" }}>
           <div>
             <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "#261B13" }}>
-              Revenue Trend · {activeTfMeta.label}
+              Sales Over Time · {activeTfMeta.label}
             </h3>
             <span style={{ fontSize: "12px", color: "#6E5B4E" }}>
-              Hover any bar for exact period breakdown
+              Hover or tap any bar to see details
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "14px", fontSize: "11.5px", color: "#5A4535" }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
               <span style={{ width: "10px", height: "10px", borderRadius: "2px", backgroundColor: "#C5A059" }} />
-              Gross Sales
+              Total Sales
             </span>
             <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
               <span style={{ width: "10px", height: "10px", borderRadius: "2px", backgroundColor: "#261B13" }} />
-              Collected (Paid)
+              Paid
             </span>
           </div>
         </div>
@@ -435,7 +429,7 @@ export default function AnalyticsAdminTab({
             <>
               <strong>{hoveredBucket.label}</strong>
               <span>
-                Gross: <strong>{formatINR(hoveredBucket.revenue)}</strong> · Collected:{" "}
+                Total: <strong>{formatINR(hoveredBucket.revenue)}</strong> · Paid:{" "}
                 <strong style={{ color: "#0F7A50" }}>{formatINR(hoveredBucket.collectedRevenue)}</strong> ·{" "}
                 <strong>{hoveredBucket.orders}</strong> orders · <strong>{hoveredBucket.units}</strong> units
               </span>
@@ -449,17 +443,19 @@ export default function AnalyticsAdminTab({
         </div>
 
         {/* Bars */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: `repeat(${report.timeSeries.length}, minmax(0, 1fr))`,
-            gap: report.timeSeries.length > 15 ? "4px" : "10px",
-            alignItems: "end",
-            height: "190px",
-            paddingTop: "12px",
-            borderBottom: "1px solid #E8DED3",
-          }}
-        >
+        <div className="admin-chart-scroll">
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: `repeat(${report.timeSeries.length}, minmax(0, 1fr))`,
+              minWidth: report.timeSeries.length > 12 ? `${report.timeSeries.length * 26}px` : "100%",
+              gap: report.timeSeries.length > 15 ? "4px" : "10px",
+              alignItems: "end",
+              height: "190px",
+              paddingTop: "12px",
+              borderBottom: "1px solid #E8DED3",
+            }}
+          >
           {report.timeSeries.map((bucket, idx) => {
             const totalHeightPct = bucket.revenue > 0 ? Math.max(6, Math.round((bucket.revenue / maxBucketRevenue) * 100)) : 2;
             const collectedHeightPct =
@@ -527,6 +523,7 @@ export default function AnalyticsAdminTab({
               </div>
             );
           })}
+          </div>
         </div>
       </div>
 
@@ -534,7 +531,7 @@ export default function AnalyticsAdminTab({
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))",
           gap: "16px",
         }}
       >
@@ -557,9 +554,9 @@ export default function AnalyticsAdminTab({
             </div>
           </div>
 
-          <div style={{ borderTop: "1px dashed #E8DED3", paddingTop: "12px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "12px" }}>
+          <div className="admin-analytics-2col" style={{ borderTop: "1px dashed #E8DED3", paddingTop: "12px", fontSize: "12px" }}>
             <div>
-              <div style={{ color: "#866951", fontSize: "11px" }}>Promo Order Share</div>
+              <div style={{ color: "#866951", fontSize: "11px" }}>Orders Using Promo Codes</div>
               <div style={{ fontWeight: 700, fontSize: "15px", color: "#261B13" }}>
                 {report.kpis.promoUsageRatePct}% ({report.kpis.promoOrdersCount})
               </div>
@@ -576,19 +573,19 @@ export default function AnalyticsAdminTab({
         {/* Inventory & Catalog Health */}
         <div style={{ backgroundColor: "#FFFFFF", border: "1px solid #E8DED3", borderRadius: "14px", padding: "18px 20px" }}>
           <h3 style={{ margin: "0 0 12px", fontSize: "14px", fontWeight: 700, color: "#261B13" }}>
-            Inventory &amp; Catalog Valuation
+            Stock &amp; Product Value
           </h3>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", fontSize: "12.5px" }}>
+          <div className="admin-analytics-2col" style={{ fontSize: "12.5px" }}>
             <div style={{ padding: "10px", borderRadius: "8px", backgroundColor: "#FAF7F2" }}>
-              <div style={{ fontSize: "11px", color: "#866951" }}>Catalog Retail Value</div>
+              <div style={{ fontSize: "11px", color: "#866951" }}>Total Stock Value</div>
               <div style={{ fontWeight: 700, fontSize: "16px", color: "#261B13", marginTop: "2px" }}>
                 {formatINR(report.inventoryHealth.inventoryRetailValue)}
               </div>
             </div>
             <div style={{ padding: "10px", borderRadius: "8px", backgroundColor: "#FAF7F2" }}>
-              <div style={{ fontSize: "11px", color: "#866951" }}>Units in Stock</div>
+              <div style={{ fontSize: "11px", color: "#866951" }}>Total Items in Stock</div>
               <div style={{ fontWeight: 700, fontSize: "16px", color: "#261B13", marginTop: "2px" }}>
-                {report.inventoryHealth.totalUnitsInStock} ({report.inventoryHealth.totalSkus} SKUs)
+                {report.inventoryHealth.totalUnitsInStock} ({report.inventoryHealth.totalSkus} Variants)
               </div>
             </div>
             <div style={{ padding: "10px", borderRadius: "8px", backgroundColor: "#FFFBEB" }}>
@@ -611,7 +608,7 @@ export default function AnalyticsAdminTab({
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))",
           gap: "16px",
         }}
       >

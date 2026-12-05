@@ -278,7 +278,7 @@ export default function VariantBuilderSection({
       <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
           <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-            1. Sizes &amp; Stock Matrix ({availableSizes.length} sizes)
+            1. Sizes &amp; Stock ({availableSizes.length} sizes)
           </label>
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
             {SIZE_PRESETS.map((preset) => (
@@ -409,8 +409,8 @@ export default function VariantBuilderSection({
             }}
             placeholder="Add custom size (e.g. 38, Custom) & press Enter"
             style={{
-              flex: 1,
-              minWidth: "180px",
+              flex: "1 1 180px",
+              minWidth: "0",
               padding: "7px 10px",
               borderRadius: "6px",
               border: "1px solid #CFBEAD",
@@ -436,7 +436,7 @@ export default function VariantBuilderSection({
             + Add Size
           </button>
 
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", marginLeft: "auto" }}>
+          <div style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: "6px", marginLeft: "auto" }}>
             <span style={{ fontSize: "11px", color: "#866951", fontWeight: 600 }}>Bulk Stock:</span>
             <input
               type="number"
@@ -478,10 +478,10 @@ export default function VariantBuilderSection({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px", gap: "10px", flexWrap: "wrap" }}>
           <div>
             <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em", display: "block" }}>
-              2. Colourways, Per-Colour Photos &amp; Variant SKUs ({colorVariants.length})
+              2. Colours, Photos &amp; Stock by Size ({colorVariants.length})
             </label>
             <span style={{ fontSize: "11px", color: "#6E5B4E", lineHeight: "1.4", display: "block", marginTop: "2px" }}>
-              Click a shade chip to add it with all sizes &amp; auto-generated <code>AVS-CAT-COL-SIZE-{String(styleSequence).padStart(4, "0")}</code> SKUs, then upload multiple photos per colour.
+              Pick a colour below (or add your own) to upload colour photos and set stock for each size. Product codes are created automatically.
             </span>
           </div>
           <button
@@ -554,7 +554,7 @@ export default function VariantBuilderSection({
 
         {colorVariants.length === 0 ? (
           <div style={{ fontSize: "11.5px", color: "#866951", fontStyle: "italic", textAlign: "center", padding: "12px", backgroundColor: "#F7F2EE", borderRadius: "6px" }}>
-            Click any shade chip above (or <strong>&quot;+ Custom Colour&quot;</strong>) to add colours, upload colour-specific photos, and auto-generate variant SKUs.
+            Pick a colour above (or click <strong>&quot;+ Custom Colour&quot;</strong>) to add photos and set stock for each size.
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -582,7 +582,7 @@ export default function VariantBuilderSection({
                     boxShadow: "0 2px 6px rgba(0,0,0,0.03)",
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                       <span
                         style={{
@@ -625,7 +625,7 @@ export default function VariantBuilderSection({
                   </div>
 
                   {/* Name, 3-Letter Code, Swatch Hex */}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 90px auto", gap: "10px", marginBottom: "10px" }}>
+                  <div className="admin-variant-color-grid">
                     <div>
                       <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
                         Colour Name *
@@ -661,7 +661,7 @@ export default function VariantBuilderSection({
 
                     <div>
                       <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        SKU Code (3L)
+                        Short Code (3 Letters)
                       </label>
                       <input
                         type="text"
@@ -696,7 +696,7 @@ export default function VariantBuilderSection({
 
                     <div>
                       <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Swatch Hex
+                        Colour Picker
                       </label>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <input
@@ -750,7 +750,7 @@ export default function VariantBuilderSection({
                       <label style={{ fontSize: "11px", fontWeight: 600, color: "#866951" }}>
                         Photos for {variant.name || `Colour #${vIdx + 1}`} ({galleryList.length})
                       </label>
-                      <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                      <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
                         {variant.image_url && variant.image_url !== mainImageUrl && (
                           <button
                             type="button"
@@ -797,7 +797,7 @@ export default function VariantBuilderSection({
                             }}
                             style={{ display: "none" }}
                           />
-                          <span>{uploadingColorVariantIdx === vIdx ? "Uploading..." : "📷 Upload Photos (Multi)"}</span>
+                          <span>{uploadingColorVariantIdx === vIdx ? "Uploading..." : "📷 Upload Photos"}</span>
                         </label>
                       </div>
                     </div>
@@ -920,7 +920,7 @@ export default function VariantBuilderSection({
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                          Sizes &amp; SKUs ({variant.sizes?.length || 0})
+                          Stock by Size ({variant.sizes?.length || 0})
                         </span>
                         <span
                           style={{
@@ -962,11 +962,11 @@ export default function VariantBuilderSection({
                           fontWeight: 600,
                         }}
                       >
-                        ↻ Sync Sizes &amp; Regenerate SKUs
+                        ↻ Update Sizes &amp; Codes
                       </button>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: "8px" }}>
+                    <div className="admin-variant-sku-grid">
                       {(variant.sizes || []).map((szObj, szIdx) => {
                         const autoSku =
                           szObj.sku ||

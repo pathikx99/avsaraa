@@ -142,13 +142,7 @@ export default function OrdersAdminTab({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
       {/* 1. Top KPI Summary Cards */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-          gap: "16px",
-        }}
-      >
+      <div className="admin-kpi-grid-compact">
         <div
           style={{
             backgroundColor: "#FFFFFF",
@@ -244,11 +238,11 @@ export default function OrdersAdminTab({
           gap: "14px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", flex: 1, minWidth: "260px" }}>
+        <div className="admin-search-box">
           <SearchIcon size={16} color="#866951" />
           <input
             type="text"
-            placeholder="Search orders by #, customer name, phone, AWB..."
+            placeholder="Search by order #, customer name, phone, or tracking #..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             style={{
@@ -336,7 +330,7 @@ export default function OrdersAdminTab({
             </p>
           </div>
         ) : (
-          <div style={{ overflowX: "auto" }}>
+          <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Orders table">
             <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
               <thead>
                 <tr style={{ backgroundColor: "#FAF7F2", borderBottom: "1px solid #E8DED3", color: "#866951" }}>
@@ -476,10 +470,10 @@ export default function OrdersAdminTab({
                         </span>
                         {ord.tracking_number ? (
                           <span style={{ fontSize: "11px", color: "#0070f3", fontFamily: "monospace" }}>
-                            AWB: {ord.tracking_number}
+                            Tracking: {ord.tracking_number}
                           </span>
                         ) : (
-                          <span style={{ fontSize: "11px", color: "#8E7D70" }}>No AWB assigned</span>
+                          <span style={{ fontSize: "11px", color: "#8E7D70" }}>No tracking # yet</span>
                         )}
                       </td>
 
@@ -522,7 +516,7 @@ export default function OrdersAdminTab({
                               setTrackingNumberInput(ord.tracking_number || "");
                               setOrderNotesInput(ord.notes || "");
                             }}
-                            title="Edit Courier Partner & AWB Tracking"
+                            title="Edit Courier & Tracking Number"
                             style={{
                               padding: "6px 10px",
                               borderRadius: "8px",
@@ -538,7 +532,7 @@ export default function OrdersAdminTab({
                             }}
                           >
                             <DeliveryVanIcon size={14} color="#866951" />
-                            <span>Courier & AWB</span>
+                            <span>Tracking</span>
                           </button>
 
                           <button
@@ -572,33 +566,22 @@ export default function OrdersAdminTab({
       {/* 4. MODAL: Courier Partner & AWB Tracking */}
       {editingCourierOrder && (
         <div
+          className="admin-modal-backdrop"
           style={{
-            position: "fixed",
-            inset: 0,
             zIndex: 9999,
-            backgroundColor: "rgba(38, 27, 19, 0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
           }}
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditingCourierOrder(null);
           }}
         >
           <div
+            className="admin-modal-card admin-modal-md"
             style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "16px",
               border: "1px solid #E8DED3",
-              width: "100%",
-              maxWidth: "500px",
-              padding: "28px",
               boxShadow: "0 20px 40px rgba(38, 27, 19, 0.2)",
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
+            <div className="admin-modal-header" style={{ alignItems: "center", marginBottom: "16px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <DeliveryVanIcon size={20} color="#866951" />
                 <h3 style={{ margin: 0, fontSize: "18px", fontWeight: 700, color: "#261B13" }}>
@@ -643,13 +626,13 @@ export default function OrdersAdminTab({
                   <option value="DTDC Priority Prime">DTDC Priority Prime</option>
                   <option value="Shadowfax Prime Courier">Shadowfax Prime Courier</option>
                   <option value="FedEx Insured Express">FedEx Insured Express</option>
-                  <option value="Atelier White-Glove Hand Delivery">Atelier White-Glove Hand Delivery</option>
+                  <option value="Atelier White-Glove Hand Delivery">Hand Delivery (Staff)</option>
                 </select>
               </div>
 
               <div>
                 <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                  Tracking Number (AWB)
+                  Tracking Number
                 </label>
                 <input
                   type="text"
@@ -690,12 +673,12 @@ export default function OrdersAdminTab({
                 />
               </div>
 
-              <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginTop: "10px" }}>
                 <button
                   type="button"
                   onClick={() => setEditingCourierOrder(null)}
                   className="avsaraa-btn-outline"
-                  style={{ flex: 1, height: "42px", fontSize: "13px" }}
+                  style={{ flex: "1 1 110px", height: "42px", fontSize: "13px" }}
                 >
                   Cancel
                 </button>
@@ -704,7 +687,7 @@ export default function OrdersAdminTab({
                   disabled={savingCourier}
                   className="avsaraa-btn-primary"
                   style={{
-                    flex: 2,
+                    flex: "2 1 180px",
                     height: "42px",
                     fontSize: "13px",
                     display: "flex",
@@ -725,35 +708,23 @@ export default function OrdersAdminTab({
       {/* 5. MODAL: Full Order Details Drawer */}
       {selectedOrderDetails && (
         <div
+          className="admin-modal-backdrop"
           style={{
-            position: "fixed",
-            inset: 0,
             zIndex: 9999,
-            backgroundColor: "rgba(38, 27, 19, 0.65)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
           }}
           onClick={(e) => {
             if (e.target === e.currentTarget) setSelectedOrderDetails(null);
           }}
         >
           <div
+            className="admin-modal-card admin-modal-lg"
             style={{
-              backgroundColor: "#FFFFFF",
               borderRadius: "18px",
               border: "1px solid #E8DED3",
-              width: "100%",
-              maxWidth: "640px",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              padding: "28px",
               boxShadow: "0 24px 48px rgba(38, 27, 19, 0.25)",
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "18px" }}>
+            <div className="admin-modal-header" style={{ marginBottom: "18px" }}>
               <div>
                 <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.08em", color: "#866951", textTransform: "uppercase" }}>
                   ORDER SUMMARY
@@ -792,7 +763,7 @@ export default function OrdersAdminTab({
                   {selectedOrderDetails.order_status}
                 </span>
               </div>
-              <div style={{ width: "1px", height: "28px", backgroundColor: "#E8DED3" }} />
+              <div className="admin-order-meta-sep" style={{ width: "1px", height: "28px", backgroundColor: "#E8DED3" }} />
               <div>
                 <span style={{ fontSize: "11px", color: "#8E7D70", textTransform: "uppercase", display: "block" }}>
                   Payment Method
@@ -801,7 +772,7 @@ export default function OrdersAdminTab({
                   {selectedOrderDetails.payment_method} ({selectedOrderDetails.payment_status})
                 </span>
               </div>
-              <div style={{ width: "1px", height: "28px", backgroundColor: "#E8DED3" }} />
+              <div className="admin-order-meta-sep" style={{ width: "1px", height: "28px", backgroundColor: "#E8DED3" }} />
               <div>
                 <span style={{ fontSize: "11px", color: "#8E7D70", textTransform: "uppercase", display: "block" }}>
                   Total Paid
@@ -823,6 +794,7 @@ export default function OrdersAdminTab({
                   style={{
                     display: "flex",
                     alignItems: "center",
+                    flexWrap: "wrap",
                     gap: "12px",
                     padding: "10px 12px",
                     backgroundColor: "#FAF7F2",
