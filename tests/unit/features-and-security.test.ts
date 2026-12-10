@@ -235,5 +235,46 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.match(adminProdSrc, /Object\.keys\(updatePayload\)\.length <= 1/);
       assert.doesNotMatch(loginSrc, /decodeURIComponent\(urlError\)/);
     });
+
+    test("claimWebhookEventDb fails closed on unexpected non-23505 database errors", async () => {
+      clearProcessedWebhooks();
+      const failingDb = {
+        from() {
+          return {
+            async insert() {
+              return { error: { code: "XX000", message: "connection failure" } };
+            },
+          };
+        },
+      };
+      const res = await claimWebhookEventDb(failingDb, { webhookId: "evt_fail_1", source: "razorpay" });
+      assert.equal(res.alreadyProcessed, false);
+      assert.equal(res.claimed, false);
+    });
+
+    test("Hardened schema.sql protects review moderation, restricts contact/subscription inserts, and defines performance indexes", () => {
+      const sql = fs.readFileSync(path.resolve("supabase/schema.sql"), "utf-8");
+      assert.match(sql, /status TEXT NOT NULL DEFAULT 'pending'/);
+      assert.match(sql, /NEW\.status := 'pending'/);
+      assert.doesNotMatch(sql, /CREATE POLICY "Anyone can submit a review"/);
+      assert.match(sql, /CREATE INDEX IF NOT EXISTS idx_orders_user_created/);
+      assert.match(sql, /CREATE INDEX IF NOT EXISTS idx_product_reviews_prod_status_created/);
+    });
+
+    test("WhatsApp restock alert fails closed in production, abandoned carts queries cart_updated_at, and proxy allows slugs", async () => {
+      const waSrc = fs.readFileSync(path.resolve("src/lib/whatsappService.ts"), "utf-8");
+      const cronSrc = fs.readFileSync(path.resolve("src/app/api/cron/abandoned-carts/route.ts"), "utf-8");
+      const proxySrc = fs.readFileSync(path.resolve("src/proxy.ts"), "utf-8");
+      const otpVerifySrc = fs.readFileSync(path.resolve("src/app/api/auth/otp/verify/route.ts"), "utf-8");
+      const waitlistModalSrc = fs.readFileSync(path.resolve("src/components/admin/AdminWaitlistModal.tsx"), "utf-8");
+
+      assert.match(waSrc, /WhatsApp messaging gateway is not configured in production/);
+      assert.match(waSrc, /AbortSignal\.timeout\(8000\)/);
+      assert.match(cronSrc, /cart_updated_at/);
+      assert.match(proxySrc, /if \(isUuid \|\| isSku\)/);
+      assert.match(otpVerifySrc, /Verification purpose does not match contact type/);
+      assert.match(waitlistModalSrc, /row\.display_email/);
+      assert.match(waitlistModalSrc, /toLowerCase\(\)\s*===\s*"notified"/);
+    });
   });
 });

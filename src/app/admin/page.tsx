@@ -372,55 +372,46 @@ export default function AdminDashboardPage() {
     try {
       const headers = await getAuthHeaders();
 
-      // 1. Fetch Users
-      const usersRes = await fetch("/api/admin/users", { headers });
-      if (usersRes.ok) {
-        const usersJson = await usersRes.json();
-        if (usersJson.success) {
-          if (usersJson.adminUsers && usersJson.adminUsers.length > 0) {
-            setSuperAdmin(usersJson.adminUsers[0]);
-          }
-          if (usersJson.customerProfiles) {
-            setCustomerProfiles(usersJson.customerProfiles);
-          }
+      const [usersRes, productsRes, inqRes, reviewsRes, ordersRes] = await Promise.all([
+        fetch("/api/admin/users", { headers }),
+        fetch("/api/admin/products", { headers }),
+        fetch("/api/admin/inquiries", { headers }),
+        fetch("/api/admin/reviews", { headers }),
+        fetch("/api/admin/orders", { headers }),
+      ]);
+
+      const [usersJson, productsJson, inqJson, reviewsJson, ordersJson] = await Promise.all([
+        usersRes.ok ? usersRes.json().catch(() => null) : Promise.resolve(null),
+        productsRes.ok ? productsRes.json().catch(() => null) : Promise.resolve(null),
+        inqRes.ok ? inqRes.json().catch(() => null) : Promise.resolve(null),
+        reviewsRes.ok ? reviewsRes.json().catch(() => null) : Promise.resolve(null),
+        ordersRes.ok ? ordersRes.json().catch(() => null) : Promise.resolve(null),
+      ]);
+
+      if (usersJson?.success) {
+        if (usersJson.adminUsers && usersJson.adminUsers.length > 0) {
+          setSuperAdmin(usersJson.adminUsers[0]);
+        }
+        if (usersJson.customerProfiles) {
+          setCustomerProfiles(usersJson.customerProfiles);
         }
       }
 
-      // 2. Fetch Products
-      const productsRes = await fetch("/api/admin/products", { headers });
-      if (productsRes.ok) {
-        const productsJson = await productsRes.json();
-        if (productsJson.success && productsJson.products) {
-          setProducts(productsJson.products);
-        }
+      if (productsJson?.success && productsJson.products) {
+        setProducts(productsJson.products);
       }
 
-      // 3. Fetch Inquiries & Newsletter
-      const inqRes = await fetch("/api/admin/inquiries", { headers });
-      if (inqRes.ok) {
-        const inqJson = await inqRes.json();
-        if (inqJson.success) {
-          setInquiries(inqJson.inquiries || []);
-          setSubscribers(inqJson.subscribers || []);
-        }
+      if (inqJson?.success) {
+        setInquiries(inqJson.inquiries || []);
+        setSubscribers(inqJson.subscribers || []);
       }
 
-      // 4. Fetch Customer Reviews (photos)
-      const reviewsRes = await fetch("/api/admin/reviews", { headers });
-      if (reviewsRes.ok) {
-        const reviewsJson = await reviewsRes.json();
-        if (reviewsJson.success && reviewsJson.reviews) {
-          setReviews(reviewsJson.reviews);
-        }
+      if (reviewsJson?.success && reviewsJson.reviews) {
+        setReviews(reviewsJson.reviews);
       }
 
-      // 5. Fetch Orders & Fulfillment
-      const ordersRes = await fetch("/api/admin/orders", { headers });
-      if (ordersRes.ok) {
-        const ordersJson = await ordersRes.json();
-        if (ordersJson.success && ordersJson.orders) {
-          setAdminOrders(ordersJson.orders);
-        }
+      if (ordersJson?.success && ordersJson.orders) {
+        setAdminOrders(ordersJson.orders);
       }
     } catch (err) {
       console.warn("API load error:", err);
@@ -3018,30 +3009,6 @@ export default function AdminDashboardPage() {
                         <span>{reviews.reduce((acc, r) => acc + (r.photos?.length || 0), 0)} Customer Photos</span>
                       </div>
                     )}
-
-                    {activeTab === "super_admin" && (
-                      <button
-                        type="button"
-                        onClick={openEditSuperAdminModal}
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          padding: "9px 16px",
-                          backgroundColor: "#6F42C1",
-                          color: "#FFFFFF",
-                          borderRadius: "10px",
-                          fontSize: "13px",
-                          fontWeight: 600,
-                          border: "none",
-                          cursor: "pointer",
-                          boxShadow: "0 4px 14px rgba(111,66,193,0.25)",
-                        }}
-                      >
-                        <EditIcon size={15} color="#FFFFFF" />
-                        <span>Edit Admin Details</span>
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -4273,7 +4240,12 @@ export default function AdminDashboardPage() {
                       boxShadow: "0 4px 12px rgba(38,27,19,0.2)",
                     }}
                   >
-                    KL
+                    {(superAdmin.full_name || "Avsaraa Admin")
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase() || "")
+                      .join("") || "AA"}
                   </div>
                   <div>
                     <h2 style={{ fontSize: "20px", fontWeight: 700, color: "#261B13" }}>
@@ -4356,7 +4328,9 @@ export default function AdminDashboardPage() {
                 </div>
                 <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Last Active Session:</span>
-                  <span className="admin-kv-val" style={{ color: "#543E2E" }}>{new Date().toLocaleString()}</span>
+                  <span className="admin-kv-val" style={{ color: "#543E2E" }}>
+                    {new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                  </span>
                 </div>
               </div>
 

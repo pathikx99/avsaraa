@@ -38,47 +38,53 @@ async function runAbandonedCartRecovery() {
   const twoHoursAgoIso = new Date(now - 2 * 60 * 60 * 1000).toISOString();
   const twentyFourHoursAgoIso = new Date(now - 24 * 60 * 60 * 1000).toISOString();
 
-  // Fetch profiles with non-empty server cart_items
+  // Fetch profiles with non-empty server cart_items using cart_updated_at (bounded)
   const { data: profiles, error } = await supabase
     .from("profiles")
-    .select("id, full_name, email, phone_number, cart_items, updated_at")
+    .select("id, full_name, email, phone_number, cart_items, cart_updated_at")
     .not("cart_items", "is", null)
-    .lte("updated_at", twoHoursAgoIso)
-    .gte("updated_at", twentyFourHoursAgoIso);
+    .lte("cart_updated_at", twoHoursAgoIso)
+    .gte("cart_updated_at", twentyFourHoursAgoIso)
+    .limit(100);
 
   if (error || !profiles || profiles.length === 0) {
     return { checked: 0, remindersSent: 0, emailSent: 0, whatsappSent: 0 };
   }
 
+  const candidateProfiles = profiles.filter(
+    (p) => Array.isArray(p.cart_items) && p.cart_items.length > 0
+  );
+  if (candidateProfiles.length === 0) {
+    return { checked: profiles.length, remindersSent: 0, emailSent: 0, whatsappSent: 0 };
+  }
+
+  const candidateIds = candidateProfiles.map((p) => p.id);
+  const [{ data: recentOrders }, { data: existingReminders }] = await Promise.all([
+    supabase
+      .from("orders")
+      .select("user_id")
+      .in("user_id", candidateIds)
+      .gte("created_at", twentyFourHoursAgoIso),
+    supabase
+      .from("abandoned_cart_reminders")
+      .select("user_id")
+      .in("user_id", candidateIds)
+      .gte("sent_at", twentyFourHoursAgoIso),
+  ]);
+
+  const recentOrderUserIds = new Set((recentOrders || []).map((o) => o.user_id).filter(Boolean));
+  const remindedUserIds = new Set((existingReminders || []).map((r) => r.user_id).filter(Boolean));
+
   let remindersSent = 0;
   let emailSent = 0;
   let whatsappSent = 0;
 
-  for (const prof of profiles) {
+  for (const prof of candidateProfiles) {
     const items = Array.isArray(prof.cart_items) ? prof.cart_items : [];
     if (items.length === 0) continue;
 
-    // Skip if customer placed an order within last 24h
-    const { data: recentOrder } = await supabase
-      .from("orders")
-      .select("id")
-      .eq("user_id", prof.id)
-      .gte("created_at", twentyFourHoursAgoIso)
-      .limit(1)
-      .maybeSingle();
-
-    if (recentOrder) continue;
-
-    // Skip if reminder already sent within last 24h
-    const { data: existingReminder } = await supabase
-      .from("abandoned_cart_reminders")
-      .select("id")
-      .eq("user_id", prof.id)
-      .gte("sent_at", twentyFourHoursAgoIso)
-      .limit(1)
-      .maybeSingle();
-
-    if (existingReminder) continue;
+    // Skip if customer placed an order or received a reminder within last 24h
+    if (recentOrderUserIds.has(prof.id) || remindedUserIds.has(prof.id)) continue;
 
     const total = items.reduce((sum: number, entry: unknown) => {
       const e = entry as { product?: { price?: number }; quantity?: number };
@@ -140,8 +146,7 @@ async function runAbandonedCartRecovery() {
           cart_total: total,
           channel: dispatchedChannel,
           status: "sent",
-        })
-        .then(() => {});
+        });
     }
   }
 

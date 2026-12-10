@@ -190,6 +190,21 @@ export async function POST(request: Request) {
           .eq("id", profileUserId);
       }
     } else {
+      // If another account holds this phone unverified (phone-squatting DoS), release it
+      // now that the true owner proved ownership via live WhatsApp OTP.
+      if (matchedProfile?.id && matchedProfile.phone_number === normalizedPhone && !matchedProfile.phone_verified) {
+        await adminClient
+          .from("profiles")
+          .update({
+            phone_number: null,
+            phone_verified: false,
+            phone_verified_at: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", matchedProfile.id)
+          .eq("phone_verified", false);
+      }
+
       // Create new user in auth.users and public.profiles
       userEmail = syntheticEmail;
 

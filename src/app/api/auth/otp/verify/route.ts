@@ -50,9 +50,13 @@ export async function POST(request: Request) {
     const isEmail = cleanContact.includes("@");
     if (!isEmail) {
       const phoneNorm = normalizePhoneNumber(cleanContact);
-      if (phoneNorm.isValid) {
-        cleanContact = phoneNorm.normalized;
+      if (!phoneNorm.isValid) {
+        return NextResponse.json(
+          { success: false, error: phoneNorm.error || "Please enter a valid mobile number." },
+          { status: 400 }
+        );
       }
+      cleanContact = phoneNorm.normalized;
     } else {
       cleanContact = cleanContact.toLowerCase();
     }
@@ -102,6 +106,13 @@ export async function POST(request: Request) {
       if (!ALLOWED_PURPOSES.includes(cleanPurpose)) {
         return NextResponse.json(
           { success: false, error: "Invalid verification purpose." },
+          { status: 400 }
+        );
+      }
+      const expectsEmail = cleanPurpose === "email" || cleanPurpose === "order_email";
+      if (expectsEmail !== isEmail) {
+        return NextResponse.json(
+          { success: false, error: "Verification purpose does not match contact type." },
           { status: 400 }
         );
       }

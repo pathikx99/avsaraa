@@ -150,16 +150,30 @@ export default function OrdersAccountTab({
         return;
       }
 
-      const success = items.every((item) => {
+      const validItems = items.filter((item) => Boolean(item.product_id && item.product_id.trim()));
+      if (validItems.length === 0) {
+        showToast("Sorry, the items from this order are no longer in our catalog.");
+        return;
+      }
+
+      const success = validItems.every((item) => {
+        const sizeLabel = item.size && item.size !== "Standard Size" ? item.size : "";
+        const colorLabel = item.color && item.color !== "Default" ? item.color : "";
+        const variantSuffix = [sizeLabel, colorLabel].filter(Boolean).join(" · ");
+        const fullName =
+          variantSuffix && !item.product_name.includes(`· ${sizeLabel}`)
+            ? `${item.product_name} · ${variantSuffix}`
+            : item.product_name;
+
         return addToCart(
           {
             id: item.product_id || "",
-            name: item.product_name,
+            name: fullName,
             price: item.unit_price,
             image_url: item.image_url,
             category: "Occasion Wear",
             description: "",
-            color_variants: [],
+            color_variants: colorLabel ? [{ name: colorLabel, hex: "#261B13", image_url: item.image_url }] : [],
             available_sizes: [item.size || "Standard Size"],
             stock_count: 10,
           } as Product,
@@ -168,7 +182,12 @@ export default function OrdersAccountTab({
       });
 
       if (success) {
-        showToast(`Added ${items.length} item(s) from order ${order.order_number} to your bag.`);
+        const skippedCount = items.length - validItems.length;
+        showToast(
+          skippedCount > 0
+            ? `Added ${validItems.length} item(s) to your bag (${skippedCount} discontinued item skipped).`
+            : `Added ${validItems.length} item(s) from order ${order.order_number} to your bag.`
+        );
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to reorder.";

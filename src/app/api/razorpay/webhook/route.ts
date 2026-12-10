@@ -108,6 +108,12 @@ export async function POST(request: Request) {
         eventId,
       });
     }
+    if (!claim.claimed) {
+      return NextResponse.json(
+        { success: false, error: "Temporary error verifying webhook idempotency." },
+        { status: 503 }
+      );
+    }
 
     // 3. Process Payment Event
     if (event.event === "payment.captured" || event.event === "order.paid") {

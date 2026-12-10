@@ -31,7 +31,7 @@ export async function GET(request: Request) {
       query = query.eq("product_id", productId);
     }
 
-    const { data, error } = await query;
+    const { data, error } = await query.limit(1000);
 
     if (error) {
       console.warn("Reviews query database notice:", error.message);

@@ -441,11 +441,21 @@ export async function consumeContactProofTokens(
           return { success: false, duplicate: true };
         }
       } else {
+        const now = Date.now();
         const existingExp = devConsumedProofTokens.get(tokenHash);
-        if (existingExp && existingExp >= Date.now()) {
+        if (existingExp && existingExp >= now) {
           return { success: false, duplicate: true };
         }
-        devConsumedProofTokens.set(tokenHash, Date.now() + remainingSeconds * 1000);
+        if (devConsumedProofTokens.size >= 5000) {
+          for (const [k, exp] of devConsumedProofTokens.entries()) {
+            if (exp < now) devConsumedProofTokens.delete(k);
+          }
+          if (devConsumedProofTokens.size >= 5000) {
+            const oldest = devConsumedProofTokens.keys().next().value;
+            if (oldest) devConsumedProofTokens.delete(oldest);
+          }
+        }
+        devConsumedProofTokens.set(tokenHash, now + remainingSeconds * 1000);
       }
     }
 

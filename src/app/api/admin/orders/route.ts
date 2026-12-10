@@ -101,9 +101,11 @@ export async function PATCH(request: Request) {
       }
       updatePayload.order_status = order_status;
 
-      // If status changed to Delivered, mark COD payment as Paid and stamp delivered_at for 7-day exchange window
+      // If status changed to Delivered, mark COD payment as Paid and stamp delivered_at (both column & snapshot) for 7-day exchange window
       if (order_status === "Delivered") {
+        const deliveredStamp = new Date().toISOString();
         updatePayload.payment_status = "Paid";
+        updatePayload.delivered_at = deliveredStamp;
         const { data: existingOrderSnap } = await supabaseAdmin
           .from("orders")
           .select("shipping_address_snapshot")
@@ -112,7 +114,7 @@ export async function PATCH(request: Request) {
         if (existingOrderSnap?.shipping_address_snapshot && typeof existingOrderSnap.shipping_address_snapshot === "object") {
           updatePayload.shipping_address_snapshot = {
             ...(existingOrderSnap.shipping_address_snapshot as Record<string, unknown>),
-            delivered_at: new Date().toISOString(),
+            delivered_at: deliveredStamp,
           };
         }
       }

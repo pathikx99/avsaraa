@@ -38,6 +38,21 @@ interface ShiprocketAuthCache {
 let authCache: ShiprocketAuthCache | null = null;
 const trackingCache = new Map<string, { data: LiveTrackingResult; cachedAt: number }>();
 const TRACKING_CACHE_TTL_MS = 15 * 60 * 1000; // 15 Minutes Cache
+const MAX_TRACKING_CACHE_ENTRIES = 1000;
+
+function setTrackingCache(key: string, data: LiveTrackingResult) {
+  const now = Date.now();
+  if (trackingCache.size >= MAX_TRACKING_CACHE_ENTRIES) {
+    for (const [k, entry] of trackingCache.entries()) {
+      if (now - entry.cachedAt >= TRACKING_CACHE_TTL_MS) trackingCache.delete(k);
+    }
+    if (trackingCache.size >= MAX_TRACKING_CACHE_ENTRIES) {
+      const oldest = trackingCache.keys().next().value;
+      if (oldest) trackingCache.delete(oldest);
+    }
+  }
+  trackingCache.set(key, { data, cachedAt: now });
+}
 
 /**
  * Retrieves a valid Shiprocket API Bearer Token
@@ -266,11 +281,13 @@ export async function trackShiprocketShipment(params: {
                 day: "numeric",
                 month: "short",
                 year: "numeric",
+                timeZone: "Asia/Kolkata",
               }),
               time: rawDate.toLocaleTimeString("en-IN", {
                 hour: "2-digit",
                 minute: "2-digit",
                 hour12: true,
+                timeZone: "Asia/Kolkata",
               }),
               activity: act.activity || "Package status updated",
               location: act.location || "Logistics Hub",
@@ -302,7 +319,7 @@ export async function trackShiprocketShipment(params: {
             source: "shiprocket_api",
           };
 
-          trackingCache.set(cacheKey, { data: liveResult, cachedAt: Date.now() });
+          setTrackingCache(cacheKey, liveResult);
           return liveResult;
         }
       }
@@ -339,11 +356,12 @@ export async function trackShiprocketShipment(params: {
       day: "numeric",
       month: "short",
       year: "numeric",
+      timeZone: "Asia/Kolkata",
     }),
     activities: simulatedActivities,
     source: "simulated_carrier",
   };
 
-  trackingCache.set(cacheKey, { data: fallbackResult, cachedAt: Date.now() });
+  setTrackingCache(cacheKey, fallbackResult);
   return fallbackResult;
 }

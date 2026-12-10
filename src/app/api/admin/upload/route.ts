@@ -5,6 +5,7 @@ import { uploadMedia, getActiveStorageProvider } from "@/lib/storageClient";
 import { buildOrganizedStoragePath } from "@/lib/imageOrganizer";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { reportCriticalError } from "@/lib/monitoring";
+import sharp from "sharp";
 
 export async function POST(request: Request) {
   try {
@@ -53,8 +54,14 @@ export async function POST(request: Request) {
       );
     }
 
-    // Limit raw upload to 15MB
+    // Limit raw upload to 15MB (and reject empty files)
     const MAX_SIZE = 15 * 1024 * 1024;
+    if (file.size <= 0) {
+      return NextResponse.json(
+        { success: false, error: "Uploaded image file is empty." },
+        { status: 400 }
+      );
+    }
     if (file.size > MAX_SIZE) {
       return NextResponse.json(
         { success: false, error: "Image file exceeds 15MB limit." },
@@ -63,6 +70,23 @@ export async function POST(request: Request) {
     }
 
     const rawBuffer = Buffer.from(await file.arrayBuffer());
+
+    // Verify decoded image magic bytes & pixel bounds rather than trusting Content-Type header alone
+    const ALLOWED_ADMIN_FORMATS = new Set(["jpeg", "png", "webp", "heif", "avif"]);
+    try {
+      const meta = await sharp(rawBuffer, { limitInputPixels: 40_000_000 }).metadata();
+      if (!meta.format || !ALLOWED_ADMIN_FORMATS.has(meta.format)) {
+        return NextResponse.json(
+          { success: false, error: "Unsupported or invalid image payload." },
+          { status: 400 }
+        );
+      }
+    } catch {
+      return NextResponse.json(
+        { success: false, error: "Invalid or corrupted image file." },
+        { status: 400 }
+      );
+    }
 
     // 2. High-performance compression: Convert to WebP, max 1200x1600, strip metadata
     const optimized = await optimizeProductImage(rawBuffer, 1200, 1600, 82);

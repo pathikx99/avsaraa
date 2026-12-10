@@ -16,8 +16,10 @@ export interface WaitlistRow {
   product_id: string;
   product_name: string;
   customer_name?: string;
-  email?: string;
-  phone?: string;
+  email?: string | null;
+  display_email?: string | null;
+  phone?: string | null;
+  phone_number?: string | null;
   status: string;
   created_at: string;
 }
@@ -197,7 +199,14 @@ export default function AdminWaitlistModal({
                       {rows.slice(0, 30).map((row) => (
                         <tr key={row.id} style={{ borderBottom: "1px solid #F0E8DF" }}>
                           <td style={{ padding: "8px 10px", fontWeight: 600, color: "#261B13" }}>{row.product_name}</td>
-                          <td style={{ padding: "8px 10px", color: "#543E2E" }}>{row.email || row.phone || row.customer_name || "Guest"}</td>
+                          <td style={{ padding: "8px 10px", color: "#543E2E" }}>
+                            {row.display_email ||
+                              (row.email && !row.email.endsWith("@whatsapp.avsaraa.in") ? row.email : null) ||
+                              row.phone_number ||
+                              row.phone ||
+                              row.customer_name ||
+                              "Guest"}
+                          </td>
                           <td style={{ padding: "8px 10px" }}>
                             <span
                               style={{
@@ -205,8 +214,10 @@ export default function AdminWaitlistModal({
                                 borderRadius: "10px",
                                 fontSize: "10.5px",
                                 fontWeight: 700,
-                                backgroundColor: row.status === "notified" ? "#EBF8F2" : "#FFFBEB",
-                                color: row.status === "notified" ? "#0F7A50" : "#B78103",
+                                backgroundColor:
+                                  String(row.status || "").toLowerCase() === "notified" ? "#EBF8F2" : "#FFFBEB",
+                                color:
+                                  String(row.status || "").toLowerCase() === "notified" ? "#0F7A50" : "#B78103",
                               }}
                             >
                               {row.status}

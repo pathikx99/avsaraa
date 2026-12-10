@@ -232,33 +232,32 @@ export async function validateCouponEngine({
     try {
       const cleanContact = contact.trim().toLowerCase();
       const isEmail = cleanContact.includes("@");
-      const { data: contactOrders } = await supabase
-        .from("orders")
-        .select("id, shipping_address_snapshot")
-        .ilike("coupon_code", escapedCouponCode)
-        .neq("order_status", "Cancelled")
-        .order("created_at", { ascending: false })
-        .limit(500);
+      const last10Digits = cleanContact.replace(/\D/g, "").slice(-10);
 
-      if (contactOrders) {
-        const matches = contactOrders.filter((o) => {
-          const snap = o.shipping_address_snapshot as { email?: string; phone_number?: string } | null;
-          if (isEmail && snap?.email) {
-            return snap.email.toLowerCase().trim() === cleanContact;
-          }
-          if (!isEmail && snap?.phone_number) {
-            const digits = snap.phone_number.replace(/\D/g, "").slice(-10);
-            return digits === cleanContact.replace(/\D/g, "").slice(-10);
-          }
-          return false;
-        });
+      let guestCount = 0;
+      if (isEmail) {
+        const { count } = await supabase
+          .from("orders")
+          .select("id", { count: "exact", head: true })
+          .ilike("coupon_code", escapedCouponCode)
+          .neq("order_status", "Cancelled")
+          .eq("shipping_address_snapshot->>email", cleanContact);
+        guestCount = count || 0;
+      } else if (last10Digits.length === 10) {
+        const { count } = await supabase
+          .from("orders")
+          .select("id", { count: "exact", head: true })
+          .ilike("coupon_code", escapedCouponCode)
+          .neq("order_status", "Cancelled")
+          .ilike("shipping_address_snapshot->>phone_number", `%${last10Digits}`);
+        guestCount = count || 0;
+      }
 
-        if (matches.length >= userLimit) {
-          return {
-            valid: false,
-            message: `You have already redeemed promo code "${couponData.code}" the maximum allowed (${userLimit} time${userLimit > 1 ? "s" : ""}).`,
-          };
-        }
+      if (guestCount >= userLimit) {
+        return {
+          valid: false,
+          message: `You have already redeemed promo code "${couponData.code}" the maximum allowed (${userLimit} time${userLimit > 1 ? "s" : ""}).`,
+        };
       }
     } catch (cErr) {
       console.warn("Guest per-contact limit order check notice:", cErr);

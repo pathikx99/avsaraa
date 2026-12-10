@@ -12,19 +12,22 @@ export async function GET() {
     }
 
     const supabase = getAdminSupabaseClient();
-    const { data: subs, error } = await supabase
-      .from("subscriptions")
-      .select("*")
-      .eq("subscription_type", "back_in_stock")
-      .order("created_at", { ascending: false });
+    const [{ data: subs, error }, { data: products }] = await Promise.all([
+      supabase
+        .from("subscriptions")
+        .select("*")
+        .eq("subscription_type", "back_in_stock")
+        .order("created_at", { ascending: false })
+        .limit(1000),
+      supabase
+        .from("products")
+        .select("id, name, price, stock_count, image_url, color_variants, publish_status")
+        .limit(1000),
+    ]);
 
     if (error) {
       return NextResponse.json({ success: true, waitlist: [], summaryByProduct: [] });
     }
-
-    const { data: products } = await supabase
-      .from("products")
-      .select("id, name, price, stock_count, image_url, color_variants, publish_status");
 
     const productMap = new Map((products || []).map((p) => [p.id, p]));
     const enriched = (subs || []).map((row) => {

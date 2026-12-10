@@ -444,9 +444,10 @@ CREATE TABLE IF NOT EXISTS public.contact_inquiries (
 ALTER TABLE public.contact_inquiries ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Anyone can submit a contact inquiry" ON public.contact_inquiries;
-CREATE POLICY "Anyone can submit a contact inquiry"
+DROP POLICY IF EXISTS "Service role or admin can insert contact inquiries" ON public.contact_inquiries;
+CREATE POLICY "Service role or admin can insert contact inquiries"
     ON public.contact_inquiries FOR INSERT
-    WITH CHECK (true);
+    WITH CHECK (auth.role() = 'service_role' OR public.is_admin());
 
 DROP POLICY IF EXISTS "Users can view their own contact inquiries" ON public.contact_inquiries;
 CREATE POLICY "Users can view their own contact inquiries"
@@ -494,7 +495,15 @@ ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Anyone can subscribe" ON public.subscriptions;
 CREATE POLICY "Anyone can subscribe"
     ON public.subscriptions FOR INSERT
-    WITH CHECK (true);
+    WITH CHECK (
+        auth.role() = 'service_role'
+        OR public.is_admin()
+        OR (
+            subscription_type = 'newsletter'
+            AND status = 'Subscribed'
+            AND COALESCE(notified, false) = false
+        )
+    );
 
 DROP POLICY IF EXISTS "Users can view own subscriptions or admin views all" ON public.subscriptions;
 CREATE POLICY "Users can view own subscriptions or admin views all"
@@ -552,7 +561,7 @@ CREATE TABLE IF NOT EXISTS public.product_reviews (
     photos TEXT[] DEFAULT '{}',
     verified_purchase BOOLEAN DEFAULT false,
     helpful_count INTEGER DEFAULT 0,
-    status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('published', 'pending', 'hidden', 'flagged')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('published', 'pending', 'hidden', 'flagged')),
     created_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW()) NOT NULL
 );
@@ -565,9 +574,10 @@ CREATE POLICY "Anyone can view published reviews"
     USING (status = 'published' OR public.is_admin());
 
 DROP POLICY IF EXISTS "Anyone can submit a review" ON public.product_reviews;
-CREATE POLICY "Anyone can submit a review"
+DROP POLICY IF EXISTS "Service role or admin can insert reviews" ON public.product_reviews;
+CREATE POLICY "Service role or admin can insert reviews"
     ON public.product_reviews FOR INSERT
-    WITH CHECK (true);
+    WITH CHECK (auth.role() = 'service_role' OR public.is_admin());
 
 DROP POLICY IF EXISTS "Super admin can update reviews" ON public.product_reviews;
 CREATE POLICY "Super admin can update reviews"
@@ -582,9 +592,10 @@ CREATE POLICY "Super admin can delete reviews"
 CREATE OR REPLACE FUNCTION public.protect_review_fields()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF NOT public.is_admin() THEN
+    IF auth.role() <> 'service_role' AND NOT public.is_admin() THEN
         NEW.verified_purchase := false;
         NEW.helpful_count := 0;
+        NEW.status := 'pending';
     END IF;
     RETURN NEW;
 END;
@@ -1230,3 +1241,28 @@ GRANT EXECUTE ON FUNCTION public.redeem_gift_card_atomic(TEXT, NUMERIC) TO servi
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO postgres, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO postgres, service_role;
+
+-- ------------------------------------------------------------------------------
+-- 20. PERFORMANCE & FOREIGN-KEY INDEXES
+-- ------------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_profiles_email_lower ON public.profiles (LOWER(email));
+CREATE INDEX IF NOT EXISTS idx_profiles_cart_updated_at ON public.profiles (cart_updated_at);
+CREATE INDEX IF NOT EXISTS idx_products_publish_created ON public.products (publish_status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_products_spec_sku ON public.products ((specifications->>'sku'));
+CREATE INDEX IF NOT EXISTS idx_product_reviews_prod_status_created ON public.product_reviews (product_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_type_product_notified ON public.subscriptions (subscription_type, product_id, notified);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON public.subscriptions (user_id);
+CREATE INDEX IF NOT EXISTS idx_contact_inquiries_user_id ON public.contact_inquiries (user_id);
+CREATE INDEX IF NOT EXISTS idx_contact_inquiries_status_created ON public.contact_inquiries (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_user_created ON public.orders (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_status_updated ON public.orders (order_status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_coupon_code ON public.orders (coupon_code);
+CREATE INDEX IF NOT EXISTS idx_orders_shipping_address_id ON public.orders (shipping_address_id);
+CREATE INDEX IF NOT EXISTS idx_orders_exchange_source ON public.orders (exchange_source_order_id);
+CREATE INDEX IF NOT EXISTS idx_orders_exchange_replacement ON public.orders (exchange_replacement_order_id);
+CREATE INDEX IF NOT EXISTS idx_orders_snapshot_email ON public.orders ((shipping_address_snapshot->>'email'));
+CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON public.order_items (product_id);
+CREATE INDEX IF NOT EXISTS idx_payments_transaction_id ON public.payments (transaction_id);
+CREATE INDEX IF NOT EXISTS idx_gift_cards_recipient_email_lower ON public.gift_cards (LOWER(recipient_email));
+CREATE INDEX IF NOT EXISTS idx_gift_cards_issued_for_order ON public.gift_cards (issued_for_order_id);
+CREATE INDEX IF NOT EXISTS idx_processed_webhooks_processed_at ON public.processed_webhooks (processed_at DESC);

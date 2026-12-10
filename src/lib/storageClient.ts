@@ -123,6 +123,7 @@ async function uploadToR2(
     method: "PUT",
     headers,
     body: new Uint8Array(buffer),
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!res.ok) {

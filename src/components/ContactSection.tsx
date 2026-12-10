@@ -54,28 +54,10 @@ export default function ContactSection({ showHeader = true }: ContactSectionProp
 
       if (!res.ok) {
         const resData = await res.json().catch(() => null);
-        // Fallback to client-side insert only if API endpoint returned 5xx/unreachable, not validation 4xx
-        if (res.status >= 500) {
-          const { error } = await supabase.from("contact_inquiries").insert([
-            {
-              full_name: fullName.trim(),
-              name: fullName.trim(),
-              email: email.trim().toLowerCase(),
-              phone_number: phone.trim() || null,
-              subject: "Customer Inquiry",
-              message: message.trim(),
-              user_id: user?.id || null,
-              status: "New",
-            },
-          ]);
-          if (error) {
-            showToast("Unable to submit your message right now. Please email contact.avsaraa@gmail.com.");
-            return;
-          }
-        } else {
-          showToast(resData?.error || "Please check your details and try again.");
-          return;
-        }
+        showToast(
+          resData?.error || "Unable to submit your message right now. Please email support@avsaraa.in."
+        );
+        return;
       }
 
       setSubmitted(true);

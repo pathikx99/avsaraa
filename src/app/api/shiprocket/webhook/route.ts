@@ -102,6 +102,12 @@ export async function POST(request: Request) {
         eventId,
       });
     }
+    if (!claim.claimed) {
+      return NextResponse.json(
+        { success: false, error: "Temporary error verifying webhook idempotency." },
+        { status: 503 }
+      );
+    }
 
     // Map Shiprocket status to Avsaraa order_status using safe exact/negative-aware mapper
     const orderId = event.order_id || event.custom_order_id;

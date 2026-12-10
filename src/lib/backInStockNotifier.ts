@@ -174,7 +174,8 @@ export async function dispatchBackInStockAlerts(
     .select("id, product_id, email, phone_number, variant_name, size, notified")
     .eq("subscription_type", "back_in_stock")
     .eq("product_id", product.id)
-    .eq("notified", false);
+    .eq("notified", false)
+    .limit(500);
 
   if (error || !Array.isArray(pendingSubs) || pendingSubs.length === 0) {
     return summary;

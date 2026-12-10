@@ -22,7 +22,7 @@ export async function optimizeProductImage(
   maxHeight = 1600,
   quality = 82
 ): Promise<OptimizedImageResult> {
-  const image = sharp(inputBuffer);
+  const image = sharp(inputBuffer, { limitInputPixels: 40_000_000 });
   const metadata = await image.metadata();
 
   const buffer = await image

@@ -6,7 +6,7 @@ import { getClientIp } from "@/lib/requestIp";
 import crypto from "crypto";
 import sharp from "sharp";
 
-const ALLOWED_IMAGE_FORMATS = new Set(["jpeg", "png", "webp", "gif", "heif", "avif"]);
+const ALLOWED_IMAGE_FORMATS = new Set(["jpeg", "png", "webp"]);
 
 export async function POST(request: Request) {
   try {
@@ -60,8 +60,14 @@ export async function POST(request: Request) {
       );
     }
 
-    // Max 10MB raw file input allowed (we compress it down to ~100-140KB)
+    // Max 10MB raw file input allowed (reject empty files)
     const MAX_RAW_SIZE = 10 * 1024 * 1024;
+    if (file.size <= 0) {
+      return NextResponse.json(
+        { success: false, error: "Uploaded photo is empty." },
+        { status: 400 }
+      );
+    }
     if (file.size > MAX_RAW_SIZE) {
       return NextResponse.json(
         {
@@ -77,7 +83,7 @@ export async function POST(request: Request) {
     // Verify actual decoded image format rather than trusting Content-Type alone
     let metadata;
     try {
-      metadata = await sharp(rawBuffer).metadata();
+      metadata = await sharp(rawBuffer, { limitInputPixels: 40_000_000 }).metadata();
     } catch {
       return NextResponse.json(
         { success: false, error: "Invalid or corrupted image file." },

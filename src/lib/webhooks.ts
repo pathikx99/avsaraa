@@ -127,10 +127,15 @@ export async function claimWebhookEventDb(
       return { alreadyProcessed: true, claimed: false };
     }
 
+    if (error) {
+      console.error("[WebhookDedup] Unexpected DB error claiming webhook event:", error);
+      return { alreadyProcessed: false, claimed: false };
+    }
+
     markWebhookProcessed(webhookId);
     return { alreadyProcessed: false, claimed: true };
-  } catch {
-    markWebhookProcessed(webhookId);
-    return { alreadyProcessed: false, claimed: true };
+  } catch (err) {
+    console.error("[WebhookDedup] Exception claiming webhook event:", err);
+    return { alreadyProcessed: false, claimed: false };
   }
 }

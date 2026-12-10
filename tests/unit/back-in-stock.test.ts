@@ -101,6 +101,7 @@ describe("Back-in-Stock Email & WhatsApp Alert Tests", () => {
     const updatedIds: Array<{ id: string; payload: Record<string, unknown> }> = [];
     const selectChain: Record<string, unknown> = {
       eq: () => selectChain,
+      limit: () => selectChain,
       then: (resolve: (val: unknown) => void) => resolve({ data: pendingRows, error: null }),
     };
     const mockAdminClient = {

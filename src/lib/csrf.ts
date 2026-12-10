@@ -61,7 +61,7 @@ export function validateCsrfOrigin(
     }
   }
 
-  const rawHost = hostHeader || (!isProduction ? forwardedHostHeader : null) || forwardedHostHeader;
+  const rawHost = hostHeader || (!isProduction ? forwardedHostHeader : null);
   if (rawHost && origin) {
     try {
       const originUrl = new URL(origin);

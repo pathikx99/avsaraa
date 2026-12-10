@@ -13,16 +13,19 @@ export async function GET() {
 
     const supabaseAdmin = getAdminSupabaseClient();
 
-    const { data: inquiries, error: inqErr } = await supabaseAdmin
-      .from("contact_inquiries")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    const { data: subscribers, error: subErr } = await supabaseAdmin
-      .from("subscriptions")
-      .select("*")
-      .eq("subscription_type", "newsletter")
-      .order("created_at", { ascending: false });
+    const [{ data: inquiries, error: inqErr }, { data: subscribers, error: subErr }] = await Promise.all([
+      supabaseAdmin
+        .from("contact_inquiries")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(1000),
+      supabaseAdmin
+        .from("subscriptions")
+        .select("*")
+        .eq("subscription_type", "newsletter")
+        .order("created_at", { ascending: false })
+        .limit(1000),
+    ]);
 
     return NextResponse.json({
       success: true,

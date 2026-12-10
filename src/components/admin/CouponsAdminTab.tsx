@@ -96,11 +96,15 @@ export default function CouponsAdminTab({
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
 
     async function loadInitial() {
       try {
         const headers = await getAuthHeadersRef.current();
-        const res = await fetch("/api/admin/coupons", { headers });
+        const [res, gcRes] = await Promise.all([
+          fetch("/api/admin/coupons", { headers, signal: controller.signal }),
+          fetch("/api/admin/gift-cards", { headers, signal: controller.signal }).catch(() => null),
+        ]);
         const data = await res.json();
         if (!active) return;
 
@@ -110,20 +114,21 @@ export default function CouponsAdminTab({
           showToastRef.current(data.error || "Failed to load coupons.", "error");
         }
 
-        try {
+        if (gcRes) {
           setGiftCardsLoading(true);
-          const gcRes = await fetch("/api/admin/gift-cards", { headers });
-          const gcJson = await gcRes.json();
-          if (active && gcRes.ok && gcJson.success && Array.isArray(gcJson.giftCards)) {
-            setGiftCards(gcJson.giftCards);
+          try {
+            const gcJson = await gcRes.json();
+            if (active && gcRes.ok && gcJson.success && Array.isArray(gcJson.giftCards)) {
+              setGiftCards(gcJson.giftCards);
+            }
+          } catch {
+            // non-blocking
+          } finally {
+            if (active) setGiftCardsLoading(false);
           }
-        } catch {
-          // non-blocking
-        } finally {
-          if (active) setGiftCardsLoading(false);
         }
       } catch (err) {
-        if (!active) return;
+        if (!active || (err instanceof Error && err.name === "AbortError")) return;
         console.error("Error fetching coupons:", err);
         showToastRef.current("Network error while loading promo coupons.", "error");
       } finally {
@@ -135,6 +140,7 @@ export default function CouponsAdminTab({
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, []);
 

@@ -668,6 +668,9 @@ export async function DELETE(request: Request) {
         return NextResponse.json({ success: false, error: "Failed to delete customer profile." }, { status: 500 });
       }
 
+      // Remove backing auth.users record cleanly to avoid orphaned login identities
+      await supabaseAdmin.auth.admin.deleteUser(id).catch(() => {});
+
       return NextResponse.json({ success: true, message: "Customer user profile deleted successfully." });
     }
   } catch (err: unknown) {

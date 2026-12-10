@@ -15,12 +15,26 @@ export interface DbRateLimitResult {
 const MAX_FALLBACK_ENTRIES = 10_000;
 const devRateLimitFallback = new Map<string, { count: number; resetAt: number }>();
 
+const FAIL_CLOSED_PROD_PREFIXES = ["otp-verify:", "otp-send:", "whatsapp-login", "admin-auth"];
+
+function isSensitiveRateLimitKey(identifier: string): boolean {
+  return FAIL_CLOSED_PROD_PREFIXES.some((prefix) => identifier.startsWith(prefix));
+}
+
+function sweepExpiredFallbackEntries(now: number) {
+  if (devRateLimitFallback.size < MAX_FALLBACK_ENTRIES) return;
+  for (const [key, entry] of devRateLimitFallback.entries()) {
+    if (now > entry.resetAt) devRateLimitFallback.delete(key);
+  }
+}
+
 function checkInMemoryRateLimit(
   identifier: string,
   maxAttempts: number,
   windowSeconds: number
 ): DbRateLimitResult {
   const now = Date.now();
+  sweepExpiredFallbackEntries(now);
   const existing = devRateLimitFallback.get(identifier);
 
   if (!existing || now > existing.resetAt) {
@@ -67,6 +81,10 @@ export async function checkDbRateLimit(
     const redis = customRedis !== undefined ? customRedis : getRedisClient();
 
     if (!redis) {
+      if (process.env.NODE_ENV === "production" && customRedis === undefined && isSensitiveRateLimitKey(identifier)) {
+        console.error("[RateLimit:CriticalProdFailure] Redis client unavailable for sensitive endpoint:", identifier);
+        return { allowed: false, remaining: 0, resetSeconds: 60 };
+      }
       return checkInMemoryRateLimit(identifier, maxAttempts, windowSeconds);
     }
 
@@ -99,7 +117,14 @@ export async function checkDbRateLimit(
       resetSeconds,
     };
   } catch (err) {
-    console.warn("[RateLimit] Redis rate limit fallback engaged:", err);
+    if (process.env.NODE_ENV === "production" && customRedis === undefined) {
+      console.error("[RateLimit:ProdError] Redis rate limit error:", identifier, err);
+      if (isSensitiveRateLimitKey(identifier)) {
+        return { allowed: false, remaining: 0, resetSeconds: 60 };
+      }
+    } else {
+      console.warn("[RateLimit] Redis rate limit fallback engaged:", err);
+    }
     return checkInMemoryRateLimit(identifier, maxAttempts, windowSeconds);
   }
 }

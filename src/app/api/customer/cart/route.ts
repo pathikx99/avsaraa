@@ -26,8 +26,43 @@ export async function GET() {
         .eq("id", user.id)
         .maybeSingle();
 
-      if (!error && profileData?.cart_items) {
-        return NextResponse.json({ success: true, items: profileData.cart_items });
+      if (!error && Array.isArray(profileData?.cart_items)) {
+        const storedItems = profileData.cart_items as Array<{
+          product?: Record<string, unknown>;
+          quantity?: number;
+          size?: string;
+        }>;
+        const prodIds = Array.from(
+          new Set(
+            storedItems
+              .map((it) => (typeof it.product?.id === "string" ? it.product.id.trim() : ""))
+              .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+          )
+        );
+        if (prodIds.length > 0) {
+          const { data: liveProds } = await adminClient
+            .from("products")
+            .select("id, name, price, image_url, category, stock_count, available_sizes, color_variants, publish_status")
+            .in("id", prodIds);
+          const liveMap = new Map((liveProds || []).map((p) => [p.id, p]));
+          const hydrated = storedItems.map((it) => {
+            const pid = typeof it.product?.id === "string" ? it.product.id.trim() : "";
+            const live = liveMap.get(pid);
+            if (!live) return it;
+            return {
+              ...it,
+              product: {
+                ...it.product,
+                price: Number(live.price ?? it.product?.price ?? 0),
+                stock_count: live.stock_count,
+                available_sizes: live.available_sizes,
+                color_variants: live.color_variants,
+              },
+            };
+          });
+          return NextResponse.json({ success: true, items: hydrated });
+        }
+        return NextResponse.json({ success: true, items: storedItems });
       }
     } catch {
       // Fallback
@@ -91,6 +126,12 @@ export async function PUT(request: Request) {
             price: Number(prod.price),
             image_url: typeof prod.image_url === "string" ? prod.image_url.trim().slice(0, 500) : "",
             category: typeof prod.category === "string" ? prod.category.trim().slice(0, 80) : undefined,
+            ...(typeof prod.stock_count === "number" && Number.isFinite(prod.stock_count)
+              ? { stock_count: Math.max(0, Math.floor(prod.stock_count)) }
+              : {}),
+            ...(Array.isArray(prod.available_sizes)
+              ? { available_sizes: prod.available_sizes.slice(0, 20) }
+              : {}),
           },
           quantity: Number(entry.quantity),
           ...(sizeVal ? { size: sizeVal } : {}),

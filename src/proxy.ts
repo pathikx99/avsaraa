@@ -77,7 +77,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(destination, request.url));
   }
 
-  // 5. Product Detail Pre-Check: return real HTTP 404 for non-existent product IDs before App Shell streams
+  // 5. Product Detail Pre-Check: return real HTTP 404 for non-existent UUID/SKU before App Shell streams,
+  //    while letting SEO slug URLs pass through to the server component resolver.
   if (pathname.startsWith("/products/")) {
     const rawId = pathname.slice("/products/".length).split("/")[0]?.trim();
     if (rawId) {
@@ -85,19 +86,18 @@ export async function proxy(request: NextRequest) {
       const isUuid = UUID_REGEX.test(rawId);
       const isSku = PRODUCT_SKU_REGEX.test(rawId);
 
-      if (!isUuid && !isSku) {
-        return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
-      }
-      try {
-        const { data: product, error } = isUuid
-          ? await supabase.from("products").select("id").eq("id", rawId).maybeSingle()
-          : await supabase.from("products").select("id").eq("specifications->>sku", rawId.toUpperCase()).maybeSingle();
+      if (isUuid || isSku) {
+        try {
+          const { data: product, error } = isUuid
+            ? await supabase.from("products").select("id").eq("id", rawId).maybeSingle()
+            : await supabase.from("products").select("id").eq("specifications->>sku", rawId.toUpperCase()).maybeSingle();
 
-        if (!error && !product) {
-          return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
+          if (!error && !product) {
+            return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
+          }
+        } catch {
+          // If query fails due to network/cold-start, let the product route handle it
         }
-      } catch {
-        // If query fails due to network/cold-start, let the product route handle it
       }
     }
   }

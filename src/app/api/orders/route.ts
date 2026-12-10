@@ -745,7 +745,8 @@ export async function GET() {
           order_items (*)
         `)
         .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .limit(200);
 
       if (error) {
         return NextResponse.json({ success: true, orders: [] });

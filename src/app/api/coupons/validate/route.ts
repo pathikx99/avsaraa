@@ -58,11 +58,21 @@ export async function POST(request: Request) {
       // Unauthenticated
     }
 
+    const contactInput =
+      typeof body.contact === "string"
+        ? body.contact
+        : typeof body.email === "string"
+        ? body.email
+        : typeof body.phone === "string"
+        ? body.phone
+        : null;
+
     // 2. Validate using the unified Promo Code Engine
     const result = await validateCouponEngine({
       code: rawCode,
       subtotal: orderSubtotal,
       userId: currentUserId,
+      contact: contactInput,
     });
 
     if (!result.valid) {

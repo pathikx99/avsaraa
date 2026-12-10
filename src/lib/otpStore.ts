@@ -67,9 +67,19 @@ export async function storeOtpCode(params: StoreOtpParams): Promise<void> {
   }
 
   // Non-production offline fallback only (getRedisClient throws in production if unconfigured)
+  const now = Date.now();
+  if (devOtpFallbackStore.size >= 5000) {
+    for (const [k, rec] of devOtpFallbackStore.entries()) {
+      if (rec.expiresAt && now > rec.expiresAt) devOtpFallbackStore.delete(k);
+    }
+    if (devOtpFallbackStore.size >= 5000) {
+      const oldest = devOtpFallbackStore.keys().next().value;
+      if (oldest) devOtpFallbackStore.delete(oldest);
+    }
+  }
   devOtpFallbackStore.set(key, {
     ...payload,
-    expiresAt: Date.now() + ttlSeconds * 1000,
+    expiresAt: now + ttlSeconds * 1000,
   });
 }
 

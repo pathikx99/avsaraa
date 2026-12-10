@@ -74,6 +74,13 @@ export async function sendWhatsAppRestockAlert(
   const messageText = `Good news from AVSARAA! ${payload.productName}${detailSuffix} is back in stock${priceSuffix}.${linkSuffix}`;
 
   if (!metaToken && !twilioSid) {
+    if (process.env.NODE_ENV === "production") {
+      return {
+        success: false,
+        simulated: false,
+        error: "WhatsApp messaging gateway is not configured in production.",
+      };
+    }
     console.info(
       `[WhatsAppService:Simulated] Would send Back-in-Stock WhatsApp to ${cleanE164}: "${messageText}"`
     );
@@ -123,8 +130,9 @@ export async function sendWhatsAppRestockAlert(
           "Content-Type": "application/json",
         },
         body: JSON.stringify(bodyPayload),
+        signal: AbortSignal.timeout(8000),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) {
         return { success: false, error: data.error?.message || `Meta API HTTP ${res.status}` };
       }
@@ -153,8 +161,9 @@ export async function sendWhatsAppRestockAlert(
           "Content-Type": "application/x-www-form-urlencoded",
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(8000),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error_code) {
         return { success: false, error: data.message || `Twilio HTTP ${res.status}` };
       }
@@ -275,8 +284,9 @@ export async function sendWhatsAppOtp(
             "Content-Type": "application/json",
           },
           body: JSON.stringify(body),
+          signal: AbortSignal.timeout(8000),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         return { res, data };
       };
 
@@ -343,9 +353,10 @@ export async function sendWhatsAppOtp(
           "Content-Type": "application/x-www-form-urlencoded",
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(8000),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error_code) {
         const errorMsg = data.message || `Twilio HTTP ${res.status}`;
         console.error("[WhatsAppService:TwilioError]", errorMsg);
