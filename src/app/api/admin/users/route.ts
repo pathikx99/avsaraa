@@ -373,18 +373,46 @@ export async function POST(request: Request) {
         }
       }
 
+      const cleanEmail = email ? email.trim().toLowerCase() : null;
+      let targetUserId = id || null;
+
+      if (!targetUserId) {
+        const provisionalEmail = cleanEmail || `crm-${crypto.randomUUID()}@users.avsaraa.in`;
+        const { data: authCreated, error: authCreateErr } = await supabaseAdmin.auth.admin.createUser({
+          email: provisionalEmail,
+          email_confirm: Boolean(cleanEmail),
+          user_metadata: { full_name: full_name.trim() },
+        });
+        if (authCreateErr || !authCreated?.user?.id) {
+          const isDup = /already.*registered|exists/i.test(authCreateErr?.message || "");
+          return NextResponse.json(
+            {
+              success: false,
+              error: isDup
+                ? "An account with this email already exists."
+                : authCreateErr?.message || "Failed to provision customer authentication record.",
+            },
+            { status: isDup ? 409 : 500 }
+          );
+        }
+        targetUserId = authCreated.user.id;
+      }
+
       const { data, error } = await supabaseAdmin
         .from("profiles")
-        .insert({
-          id: id || crypto.randomUUID(),
-          full_name: full_name.trim(),
-          email: email ? email.trim().toLowerCase() : null,
-          phone_number: cleanPhone,
-          status: customerStatus,
-          membership_tier: tier,
-          reward_points: pts,
-          updated_at: new Date().toISOString(),
-        })
+        .upsert(
+          {
+            id: targetUserId,
+            full_name: full_name.trim(),
+            email: cleanEmail,
+            phone_number: cleanPhone,
+            status: customerStatus,
+            membership_tier: tier,
+            reward_points: pts,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "id" }
+        )
         .select()
         .single();
 
@@ -521,24 +549,38 @@ export async function PUT(request: Request) {
       }
 
       if (id.startsWith("guest_") || id.startsWith("lead_")) {
-        // Convert Guest or Lead into a permanent CRM customer profile in the database
-        const newId = crypto.randomUUID();
+        // Convert Guest or Lead into a permanent CRM customer profile (create auth.users first to satisfy FK)
+        const convEmail = updates.email ? String(updates.email).trim().toLowerCase() : null;
+        const convName = updates.full_name ? String(updates.full_name).trim().slice(0, 100) : "Avsaraa Patron";
+        const provisionalEmail = convEmail || `crm-${crypto.randomUUID()}@users.avsaraa.in`;
+        const { data: authCreated, error: authCreateErr } = await supabaseAdmin.auth.admin.createUser({
+          email: provisionalEmail,
+          email_confirm: Boolean(convEmail),
+          user_metadata: { full_name: convName },
+        });
+
+        if (authCreateErr || !authCreated?.user?.id) {
+          return NextResponse.json(
+            { success: false, error: authCreateErr?.message || "Failed to convert guest to permanent patron account." },
+            { status: /already.*registered|exists/i.test(authCreateErr?.message || "") ? 409 : 500 }
+          );
+        }
+
         const profilePayload: Record<string, unknown> = {
-          id: newId,
-          full_name: updates.full_name ? String(updates.full_name).trim().slice(0, 100) : "Avsaraa Patron",
-          email: updates.email ? String(updates.email).trim().toLowerCase() : null,
+          id: authCreated.user.id,
+          full_name: convName,
+          email: convEmail,
           phone_number: updates.phone_number ? String(updates.phone_number).trim().slice(0, 20) : null,
           status: updates.status && VALID_STATUSES.includes(updates.status) ? updates.status : "Active",
           membership_tier: updates.membership_tier && VALID_MEMBERSHIP_TIERS.includes(updates.membership_tier) ? updates.membership_tier : "Standard",
           reward_points: updates.reward_points ? Math.max(0, Number(updates.reward_points)) : 100,
           concierge_notes: updates.concierge_notes ? String(updates.concierge_notes).slice(0, 1000) : null,
-          created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
 
         const { data: createdProfile, error: createErr } = await supabaseAdmin
           .from("profiles")
-          .insert(profilePayload)
+          .upsert(profilePayload, { onConflict: "id" })
           .select()
           .single();
 

@@ -1,10 +1,20 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { validateCsrfOrigin } from "@/lib/csrf";
 import { sendEmail } from "@/lib/emailService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { escapeHtml } from "@/lib/emailTemplates";
 import { recordAdminAuditLog } from "@/lib/auditLogger";
+
+function timingSafeBearerMatch(authHeader: string, secret: string | undefined): boolean {
+  if (!authHeader || !secret) return false;
+  const expected = `Bearer ${secret}`;
+  const hashA = crypto.createHash("sha256").update(authHeader, "utf8").digest();
+  const hashB = crypto.createHash("sha256").update(expected, "utf8").digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
 
 /**
  * Automated / Admin-Triggered Post-Delivery 7-Day Exchange & Photo Review Nudge.
@@ -16,10 +26,17 @@ export async function POST(request: Request) {
   try {
     const authHeader = request.headers.get("authorization") || "";
     const cronSecret = process.env.CRON_SECRET?.trim();
-    const isCronAuthorized = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+    const isCronAuthorized = timingSafeBearerMatch(authHeader, cronSecret);
 
     let actorEmail = "system-cron";
     if (!isCronAuthorized) {
+      const csrfCheck = validateCsrfOrigin(request);
+      if (!csrfCheck.allowed) {
+        return NextResponse.json(
+          { success: false, error: `CSRF validation failed: ${csrfCheck.reason}` },
+          { status: 403 }
+        );
+      }
       const adminAuth = await authenticateAdminRequest();
       if (!adminAuth.authorized) {
         return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });

@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCouponEngine } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 export async function POST(request: Request) {
   try {
@@ -16,8 +17,7 @@ export async function POST(request: Request) {
     }
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
 
     // 1. Rate Limiting Protection (15 attempts per minute) - distributed
     const rateCheck = await checkDbRateLimit(`coupon:${ip}`, 15, 60);

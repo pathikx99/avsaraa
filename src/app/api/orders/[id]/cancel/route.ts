@@ -6,6 +6,9 @@ import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { dispatchBackInStockAlerts } from "@/lib/backInStockNotifier";
 import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
+import { restoreInventory } from "@/lib/inventory";
+import { creditRewardPoints, restoreGiftCardBalance } from "@/lib/rewardsAndGiftCards";
+import { decrementCouponUsage } from "@/lib/couponManager";
 
 export async function POST(
   request: Request,
@@ -26,13 +29,17 @@ export async function POST(
       return NextResponse.json({ success: false, message: "Order ID required." }, { status: 400 });
     }
 
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
+
     const serverClient = await createSupabaseServerClient();
     const { data: { user } } = await serverClient.auth.getUser();
-    if (!user) {
+    if (!user && !isAdmin) {
       return NextResponse.json({ success: false, message: "Sign in to cancel an order." }, { status: 401 });
     }
 
-    const rateCheck = await checkDbRateLimit(`order-cancel:${user.id}`, 5, 300);
+    const rateKey = user?.id || adminAuth.user?.email || "admin";
+    const rateCheck = await checkDbRateLimit(`order-cancel:${rateKey}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: `Too many requests. Retry in ${rateCheck.resetSeconds}s.` },
@@ -50,17 +57,13 @@ export async function POST(
     else orderLookup = orderLookup.eq("order_number", id);
 
     const { data: order, error: fetchErr } = await orderLookup.maybeSingle();
-    if (fetchErr || !order) {
+    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id)) {
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
-    const adminAuth = await authenticateAdminRequest();
-    const isAdmin = Boolean(adminAuth.authorized);
-    if (order.user_id !== user.id && !isAdmin) {
-      return NextResponse.json({ success: false, message: "Unauthorized to cancel this order." }, { status: 403 });
-    }
-
-    const nonCancellable = ["Delivered", "Cancelled", "Exchange Requested", "Exchanged"];
+    const nonCancellable = isAdmin
+      ? ["Delivered", "Cancelled", "Exchange Requested", "Exchanged"]
+      : ["Dispatched", "Out for Delivery", "Delivered", "Cancelled", "Exchange Requested", "Exchanged"];
     if (nonCancellable.includes(order.order_status)) {
       return NextResponse.json(
         { success: false, message: `Cannot cancel an order with status ${order.order_status}.` },
@@ -87,7 +90,7 @@ export async function POST(
       ? ((order as { edit_history?: unknown[] }).edit_history as unknown[])
       : [];
     const editEntry = {
-      edited_by: user.id,
+      edited_by: user?.id || adminAuth.user?.email || "super-admin",
       edit_type: "cancel",
       before_snapshot: { order_status: order.order_status, payment_status: order.payment_status },
       after_snapshot: { order_status: "Cancelled", payment_status: nextPaymentStatus },
@@ -122,21 +125,16 @@ export async function POST(
 
     const stockWasDeducted = shouldRestoreInventoryOnCancel(order);
 
-    // Restore inventory stock only for orders where stock was actually deducted
+    // Restore inventory stock, variant quantities, coupon usage, reward points & gift card balance
     if (stockWasDeducted) {
       try {
         const { data: items } = await adminClient
           .from("order_items")
-          .select("product_id, quantity")
+          .select("product_id, quantity, color, size")
           .eq("order_id", order.id);
-        if (items) {
-          const restoredIds = new Set<string>();
-          for (const item of items) {
-            if (item.product_id) {
-              await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-              restoredIds.add(item.product_id);
-            }
-          }
+        if (items && items.length > 0) {
+          await restoreInventory(adminClient, items);
+          const restoredIds = new Set(items.map((i) => i.product_id).filter(Boolean) as string[]);
           for (const prodId of restoredIds) {
             const { data: restoredProduct } = await adminClient
               .from("products")
@@ -150,6 +148,24 @@ export async function POST(
         }
       } catch {}
     }
+
+    // Restore redeemed coupon, reward points, and gift card credit once
+    try {
+      const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
+      if (order.coupon_code) {
+        await decrementCouponUsage(adminClient, order.coupon_code);
+      }
+      const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
+      const ptsUsed = Math.floor(Number((order as { reward_points_used?: number }).reward_points_used ?? snap.reward_points_used ?? 0));
+      if (ptsUsed > 0 && order.user_id && order.user_id !== GUEST_SYSTEM_USER_ID) {
+        await creditRewardPoints(adminClient, order.user_id, ptsUsed);
+      }
+      const gcCode = String((order as { gift_card_code?: string }).gift_card_code ?? snap.gift_card_code ?? "").trim();
+      const gcAmount = Number((order as { gift_card_amount?: number }).gift_card_amount ?? snap.gift_card_amount ?? 0);
+      if (gcCode && gcAmount > 0) {
+        await restoreGiftCardBalance(adminClient, gcCode, gcAmount);
+      }
+    } catch {}
 
     const sanitizedOrder = (() => {
       if (

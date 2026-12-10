@@ -4,8 +4,9 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { markWebhookProcessed, claimWebhookEventDb } from "@/lib/webhooks";
 import { reportCriticalError } from "@/lib/monitoring";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
-import { deductInventory } from "@/lib/inventory";
-import { incrementCouponUsage } from "@/lib/couponManager";
+import { deductInventory, restoreInventory } from "@/lib/inventory";
+import { incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
+import { awardOrderRewardPointsOnce, creditRewardPoints, restoreGiftCardBalance } from "@/lib/rewardsAndGiftCards";
 import { consumeContactProofTokens } from "@/lib/contactVerification";
 import type { Order, OrderItem } from "@/types/order";
 
@@ -283,6 +284,15 @@ export async function POST(request: Request) {
             }
           }
 
+          // Idempotently award loyalty reward points if webhook captured before /verify
+          await awardOrderRewardPointsOnce(adminClient, {
+            id: updatedOrder.id,
+            user_id: (updatedOrder as { user_id?: string | null }).user_id,
+            total_amount: (updatedOrder as { total_amount?: number | string }).total_amount,
+            payment_status: "Paid",
+            shipping_address_snapshot: snapshot as Record<string, unknown> | null,
+          });
+
           // Asynchronous email dispatch (Customer GST Tax Invoice + Admin Alert)
           dispatchOrderSuccessEmails(updatedOrder as Order).catch((e) =>
             console.warn("Notice: webhook background email dispatch error:", e)
@@ -305,24 +315,61 @@ export async function POST(request: Request) {
             .eq("id", actualOrderId)
             .eq("order_status", "Pending")
             .neq("payment_status", "Paid")
-            .select("id, shipping_address_snapshot, order_items (product_id, quantity)")
+            .select("id, user_id, coupon_code, reward_points_used, gift_card_code, gift_card_amount, shipping_address_snapshot, order_items (product_id, quantity, color, size)")
             .maybeSingle();
 
-          const snap = failedOrder?.shipping_address_snapshot as Record<string, unknown> | null;
-          if (failedOrder && snap?.stock_reserved) {
-            const items = (failedOrder.order_items || []) as Array<{ product_id?: string | null; quantity: number }>;
-            for (const item of items) {
-              if (item.product_id) {
-                await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-              }
+          const snap = (failedOrder?.shipping_address_snapshot || {}) as Record<string, unknown>;
+          if (failedOrder) {
+            if (snap.stock_reserved) {
+              const items = (failedOrder.order_items || []) as Array<{
+                product_id?: string | null;
+                quantity: number;
+                color?: string;
+                size?: string;
+              }>;
+              await restoreInventory(
+                adminClient,
+                items.map((it) => ({
+                  product_id: it.product_id || undefined,
+                  quantity: it.quantity,
+                  color: it.color,
+                  size: it.size,
+                }))
+              );
             }
-            await adminClient
-              .from("orders")
-              .update({
-                shipping_address_snapshot: { ...snap, stock_reserved: false },
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", actualOrderId);
+            if (failedOrder.coupon_code) {
+              await decrementCouponUsage(adminClient, failedOrder.coupon_code);
+            }
+            const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
+            const ptsUsed = Math.floor(
+              Number((failedOrder as { reward_points_used?: number }).reward_points_used ?? snap.reward_points_used ?? 0)
+            );
+            if (ptsUsed > 0 && failedOrder.user_id && failedOrder.user_id !== GUEST_SYSTEM_USER_ID) {
+              await creditRewardPoints(adminClient, failedOrder.user_id, ptsUsed);
+            }
+            const gcCode = String(
+              (failedOrder as { gift_card_code?: string }).gift_card_code ?? snap.gift_card_code ?? ""
+            ).trim();
+            const gcAmount = Number(
+              (failedOrder as { gift_card_amount?: number }).gift_card_amount ?? snap.gift_card_amount ?? 0
+            );
+            if (gcCode && gcAmount > 0) {
+              await restoreGiftCardBalance(adminClient, gcCode, gcAmount);
+            }
+
+            if (snap.stock_reserved || ptsUsed > 0 || gcAmount > 0) {
+              await adminClient
+                .from("orders")
+                .update({
+                  shipping_address_snapshot: {
+                    ...snap,
+                    stock_reserved: false,
+                    rewards_restored_on_failure: true,
+                  },
+                  updated_at: new Date().toISOString(),
+                })
+                .eq("id", actualOrderId);
+            }
           }
         } catch {
           // Ignore

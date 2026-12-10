@@ -8,6 +8,8 @@ import {
 } from "@/lib/webhooks";
 import { reportCriticalError } from "@/lib/monitoring";
 import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
+import { restoreInventory } from "@/lib/inventory";
+import { awardOrderRewardPointsOnce } from "@/lib/rewardsAndGiftCards";
 
 function timingSafeMatch(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf-8");
@@ -110,7 +112,7 @@ export async function POST(request: Request) {
       const lookupColumn = isUuid ? "id" : "order_number";
       const { data: existingOrder } = await adminClient
         .from("orders")
-        .select("id, order_status, payment_status, payment_method")
+        .select("id, user_id, total_amount, order_status, payment_status, payment_method, delivered_at, shipping_address_snapshot")
         .eq(lookupColumn, orderId)
         .maybeSingle();
 
@@ -133,15 +135,31 @@ export async function POST(request: Request) {
         const isMonotonicForward = mappedStatus === "Cancelled" || nextRank >= currentRank;
 
         if (isMonotonicForward) {
+          const nowIso = new Date().toISOString();
+          const existingSnap =
+            existingOrder.shipping_address_snapshot && typeof existingOrder.shipping_address_snapshot === "object"
+              ? { ...(existingOrder.shipping_address_snapshot as Record<string, unknown>) }
+              : {};
           const updatePayload: Record<string, unknown> = {
             order_status: mappedStatus,
             courier_partner: event.courier_name || "Shiprocket Express",
             tracking_number: event.awb || event.tracking_number,
-            updated_at: new Date().toISOString(),
+            updated_at: nowIso,
           };
 
-          if (mappedStatus === "Delivered" && existingOrder.payment_method === "COD") {
-            updatePayload.payment_status = "Paid";
+          if (mappedStatus === "Delivered") {
+            const deliveredStamp =
+              (typeof existingSnap.delivered_at === "string" && existingSnap.delivered_at) ||
+              existingOrder.delivered_at ||
+              nowIso;
+            updatePayload.delivered_at = deliveredStamp;
+            updatePayload.shipping_address_snapshot = {
+              ...existingSnap,
+              delivered_at: deliveredStamp,
+            };
+            if (existingOrder.payment_method === "COD") {
+              updatePayload.payment_status = "Paid";
+            }
           }
 
           let updateQuery = adminClient
@@ -156,27 +174,43 @@ export async function POST(request: Request) {
 
           const { data: updatedOrder } = await updateQuery.select("id").maybeSingle();
 
-          // Sync COD settlement row on Delivered webhook (COD orders only)
-          if (updatedOrder && mappedStatus === "Delivered" && existingOrder.payment_method === "COD") {
-            await adminClient
-              .from("payments")
-              .update({ status: "Paid" })
-              .eq("order_id", existingOrder.id)
-              .neq("status", "Paid");
+          // Sync COD settlement row & idempotent loyalty points on Delivered webhook
+          if (updatedOrder && mappedStatus === "Delivered") {
+            if (existingOrder.payment_method === "COD") {
+              await adminClient
+                .from("payments")
+                .update({ status: "Paid" })
+                .eq("order_id", existingOrder.id)
+                .neq("status", "Paid");
+            }
+            if (existingOrder.payment_method === "COD" || existingOrder.payment_status === "Paid") {
+              await awardOrderRewardPointsOnce(adminClient, {
+                id: existingOrder.id,
+                user_id: existingOrder.user_id,
+                total_amount: existingOrder.total_amount,
+                payment_status: "Paid",
+                shipping_address_snapshot:
+                  (updatePayload.shipping_address_snapshot as Record<string, unknown> | undefined) ?? existingSnap,
+              });
+            }
           }
 
-          // Atomically restore inventory only if this webhook transitioned a stock-deducted order -> Cancelled
+          // Atomically restore inventory (aggregate + variants) only if this webhook transitioned a stock-deducted order -> Cancelled
           if (updatedOrder && mappedStatus === "Cancelled" && shouldRestoreInventoryOnCancel(existingOrder)) {
             const { data: items } = await adminClient
               .from("order_items")
-              .select("product_id, quantity")
+              .select("product_id, quantity, color, size")
               .eq("order_id", existingOrder.id);
-            if (items) {
-              for (const item of items) {
-                if (item.product_id) {
-                  await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-                }
-              }
+            if (items && items.length > 0) {
+              await restoreInventory(
+                adminClient,
+                items.map((it) => ({
+                  product_id: it.product_id || undefined,
+                  quantity: it.quantity,
+                  color: it.color,
+                  size: it.size,
+                }))
+              );
             }
           }
         }

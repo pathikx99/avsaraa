@@ -261,16 +261,17 @@ export default function AdminDashboardPage() {
         setShowCommandPalette(false);
         setShowWaitlistModal(false);
         setShowCatalogToolsMenu(false);
+        setViewingCustomer(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const showToast = (text: string, type: "success" | "error" | "info" = "success") => {
+  const showToast = useCallback((text: string, type: "success" | "error" | "info" = "success") => {
     setToastMessage({ text, type });
     setTimeout(() => setToastMessage(null), 4000);
-  };
+  }, []);
 
   const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = {
@@ -2908,7 +2909,7 @@ export default function AdminDashboardPage() {
                           }}
                         >
                           <PlusIcon size={15} color="#C5A059" />
-                          <span>+ Add Product</span>
+                          <span>Add Product</span>
                         </button>
                       </>
                     )}
@@ -2993,7 +2994,7 @@ export default function AdminDashboardPage() {
                           }}
                         >
                           <PlusIcon size={15} color="#C5A059" />
-                          <span>+ Add Customer</span>
+                          <span>Add Customer</span>
                         </button>
                       </>
                     )}
@@ -3490,7 +3491,7 @@ export default function AdminDashboardPage() {
           <OrdersAdminTab
             orders={adminOrders}
             onRefresh={fetchData}
-            showToast={(text, type) => showToast(text, type)}
+            showToast={showToast}
             getAuthHeaders={getAuthHeaders}
           />
         )}
@@ -3500,7 +3501,7 @@ export default function AdminDashboardPage() {
         {/* ================================================================= */}
         {activeTab === "coupons" && (
           <CouponsAdminTab
-            showToast={(text, type) => showToast(text, type)}
+            showToast={showToast}
             getAuthHeaders={getAuthHeaders}
           />
         )}
@@ -5384,7 +5385,7 @@ export default function AdminDashboardPage() {
                 <span style={{ fontSize: "12px", color: "#866951", fontWeight: 500 }}>
                   {productForm.color_variants.length > 0
                     ? `${productForm.color_variants.length} colour ${productForm.color_variants.length === 1 ? "variant" : "variants"} · ${productForm.stock_count || 0} total units`
-                    : `${productForm.available_sizes.length} sizes · ${productForm.stock_count || 0} units`}
+                    : `${productForm.available_sizes.length} ${productForm.available_sizes.length === 1 ? "size" : "sizes"} · ${productForm.stock_count || 0} units`}
                 </span>
                 <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
                   <button
@@ -6399,6 +6400,9 @@ export default function AdminDashboardPage() {
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Customer Profile Details"
             className="admin-modal-card-padded admin-modal-xl"
             style={{
               backgroundColor: "#FAF7F2",
@@ -6992,7 +6996,7 @@ export default function AdminDashboardPage() {
                   cursor: "pointer",
                 }}
               >
-                Close Drawer
+                Close
               </button>
             </div>
           </div>

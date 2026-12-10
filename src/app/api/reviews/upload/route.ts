@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 import crypto from "crypto";
 import sharp from "sharp";
 
@@ -17,8 +18,7 @@ export async function POST(request: Request) {
         { status: 403 }
       );
     }
-    const forwarded = request.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
+    const ip = getClientIp(request.headers);
     const rateCheck = await checkDbRateLimit(`review-upload:${ip}`, 5, 900);
     if (!rateCheck.allowed) {
       return NextResponse.json(

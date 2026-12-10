@@ -8,7 +8,7 @@ import {
   isValidGujaratPincode,
   calculateOrderTotals,
 } from "@/lib/financials";
-import { validateCouponEngine, incrementCouponUsage } from "@/lib/couponManager";
+import { validateCouponEngine, incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import {
@@ -18,7 +18,7 @@ import {
 } from "@/lib/contactVerification";
 import { generateSequentialOrderNumber, formatOrderNumber, extractTrailingSequence } from "@/lib/idGenerator";
 import { getClientIp } from "@/lib/requestIp";
-import { deductInventory } from "@/lib/inventory";
+import { deductInventory, restoreInventory } from "@/lib/inventory";
 import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
 import {
   validateRewardPointsRedemption,
@@ -542,7 +542,11 @@ export async function POST(request: Request) {
     let rewardDeducted = false;
     let giftCardDeducted = false;
 
+    let couponReserved = false;
     const rollbackAllReservations = async () => {
+      if (couponReserved && validatedCoupon) {
+        await decrementCouponUsage(adminClient, validatedCoupon);
+      }
       if (giftCardDeducted && validatedGiftCardCode && giftCardApplied > 0) {
         await restoreGiftCardBalance(adminClient, validatedGiftCardCode, giftCardApplied);
       }
@@ -550,11 +554,7 @@ export async function POST(request: Request) {
         await creditRewardPoints(adminClient, currentUserId, rewardCheck.pointsToRedeem);
       }
       if (stockReserved && dbBackedItems.length > 0) {
-        for (const item of dbBackedItems) {
-          if (item.product_id) {
-            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-          }
-        }
+        await restoreInventory(adminClient, dbBackedItems);
       }
       await adminClient.from("orders").delete().eq("id", createdOrder!.id);
     };
@@ -563,10 +563,9 @@ export async function POST(request: Request) {
       const invResult = await deductInventory(adminClient, dbBackedItems);
       if (!invResult.success) {
         const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
-        for (const item of dbBackedItems) {
-          if (item.product_id && !failedIds.has(item.product_id)) {
-            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-          }
+        const itemsToRestore = dbBackedItems.filter((item) => item.product_id && !failedIds.has(item.product_id));
+        if (itemsToRestore.length > 0) {
+          await restoreInventory(adminClient, itemsToRestore);
         }
         await adminClient.from("orders").delete().eq("id", createdOrder.id);
         return NextResponse.json(
@@ -581,7 +580,7 @@ export async function POST(request: Request) {
     }
 
     if (validatedCoupon) {
-      const couponReserved = await incrementCouponUsage(adminClient, validatedCoupon);
+      couponReserved = await incrementCouponUsage(adminClient, validatedCoupon);
       if (!couponReserved) {
         await rollbackAllReservations();
         return NextResponse.json(

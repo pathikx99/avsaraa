@@ -55,6 +55,7 @@ export default function AdminCommandPalette({
       { id: "reviews", label: "Customer Reviews" },
       { id: "inquiries", label: "Inquiries & Messages" },
       { id: "audit_logs", label: "Audit Logs & Webhooks" },
+      { id: "super_admin", label: "Admin Settings & Profile" },
     ] as const
   ).filter((t) => !q || t.label.toLowerCase().includes(q));
 

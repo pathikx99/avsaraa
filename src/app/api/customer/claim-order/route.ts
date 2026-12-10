@@ -117,14 +117,14 @@ export async function POST(request: Request) {
     const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
     const isGuestOrder = !order.user_id || order.user_id === GUEST_SYSTEM_USER_ID;
 
-    // Prevent taking over an order that is already assigned to another user
+    // Prevent taking over an order that is already assigned to another user (uniform 404 prevents order ID oracle)
     if (order.user_id && !isGuestOrder && order.user_id !== user.id) {
       return NextResponse.json(
         {
           success: false,
-          error: "This order is already linked to another registered account.",
+          error: "Order not found or does not match your account.",
         },
-        { status: 403 }
+        { status: 404 }
       );
     }
 

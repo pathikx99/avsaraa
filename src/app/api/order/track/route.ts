@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { trackShiprocketShipment } from "@/lib/shiprocket";
 import { maskEmail, maskPhoneNumber } from "@/lib/phoneUtils";
+import { getClientIp } from "@/lib/requestIp";
 
 async function processTrackingRequest(rawOrderId: string, rawContact: string) {
   const adminClient = getAdminSupabaseClient();
@@ -180,8 +181,7 @@ async function processTrackingRequest(rawOrderId: string, rawContact: string) {
 export async function POST(request: Request) {
   try {
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
 
     // Rate Limiting Protection (15 requests per minute) - distributed
     const rateCheck = await checkDbRateLimit(`track:${ip}`, 15, 60);
@@ -221,8 +221,7 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   try {
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
 
     // Rate Limiting Protection (15 requests per minute) - distributed
     const rateCheck = await checkDbRateLimit(`track:${ip}`, 15, 60);

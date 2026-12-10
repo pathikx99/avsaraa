@@ -1,19 +1,35 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { validateCsrfOrigin } from "@/lib/csrf";
 import { sendEmail } from "@/lib/emailService";
 import { escapeHtml } from "@/lib/emailTemplates";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { isSyntheticWhatsAppEmail } from "@/lib/backInStockNotifier";
 
-async function authorizeCronOrAdmin(request: Request): Promise<boolean> {
+function timingSafeBearerMatch(authHeader: string | null, secret: string | undefined): boolean {
+  if (!authHeader || !secret) return false;
+  const expected = `Bearer ${secret}`;
+  const hashA = crypto.createHash("sha256").update(authHeader, "utf8").digest();
+  const hashB = crypto.createHash("sha256").update(expected, "utf8").digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+async function authorizeCronOrAdmin(request: Request, enforceCsrfOnAdminPost = false): Promise<{ authorized: boolean; status: number }> {
   const cronSecret = process.env.CRON_SECRET?.trim();
   const authHeader = request.headers.get("authorization");
-  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
-    return true;
+  if (timingSafeBearerMatch(authHeader, cronSecret)) {
+    return { authorized: true, status: 200 };
+  }
+  if (enforceCsrfOnAdminPost) {
+    const csrfCheck = validateCsrfOrigin(request);
+    if (!csrfCheck.allowed) {
+      return { authorized: false, status: 403 };
+    }
   }
   const adminAuth = await authenticateAdminRequest();
-  return adminAuth.authorized;
+  return { authorized: adminAuth.authorized, status: adminAuth.authorized ? 200 : 401 };
 }
 
 async function runAbandonedCartRecovery() {
@@ -138,18 +154,18 @@ async function runAbandonedCartRecovery() {
 }
 
 export async function GET(request: Request) {
-  const authorized = await authorizeCronOrAdmin(request);
-  if (!authorized) {
-    return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  const auth = await authorizeCronOrAdmin(request, false);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: "Unauthorized" }, { status: auth.status });
   }
   const summary = await runAbandonedCartRecovery();
   return NextResponse.json({ success: true, ...summary });
 }
 
 export async function POST(request: Request) {
-  const authorized = await authorizeCronOrAdmin(request);
-  if (!authorized) {
-    return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  const auth = await authorizeCronOrAdmin(request, true);
+  if (!auth.authorized) {
+    return NextResponse.json({ success: false, error: auth.status === 403 ? "CSRF validation failed" : "Unauthorized" }, { status: auth.status });
   }
   const summary = await runAbandonedCartRecovery();
   return NextResponse.json({ success: true, ...summary });

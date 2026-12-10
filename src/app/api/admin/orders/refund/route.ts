@@ -72,6 +72,34 @@ export async function POST(request: Request) {
 
     const nowIso = new Date().toISOString();
 
+    // Atomically lock payment_status "Paid" -> "Refunded" FIRST to prevent concurrent double refunds / duplicate store credit
+    const { data: lockedOrder, error: lockErr } = await supabase
+      .from("orders")
+      .update({
+        payment_status: "Refunded",
+        updated_at: nowIso,
+      })
+      .eq("id", order.id)
+      .eq("order_status", "Cancelled")
+      .eq("payment_status", "Paid")
+      .select("id")
+      .maybeSingle();
+
+    if (lockErr || !lockedOrder) {
+      return NextResponse.json(
+        { success: false, error: "Order refund was already processed or payment status changed concurrently." },
+        { status: 409 }
+      );
+    }
+
+    const rollbackLock = async () => {
+      await supabase
+        .from("orders")
+        .update({ payment_status: "Paid", updated_at: new Date().toISOString() })
+        .eq("id", order.id)
+        .eq("payment_status", "Refunded");
+    };
+
     if (mode === "store_credit") {
       const creditCode = `AVS-CR-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
       const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
@@ -91,6 +119,7 @@ export async function POST(request: Request) {
         .single();
 
       if (cardErr) {
+        await rollbackLock();
         return NextResponse.json(
           { success: false, error: "Could not issue store credit (ensure gift_cards migration is applied)." },
           { status: 500 }
@@ -100,7 +129,6 @@ export async function POST(request: Request) {
       const { data: updatedOrder } = await supabase
         .from("orders")
         .update({
-          payment_status: "Refunded",
           notes: `${order.notes ? `${order.notes}\n` : ""}[Store Credit Issued] Code: ${creditCode} (₹${refundAmount}) · ${reason}`,
           updated_at: nowIso,
         })
@@ -129,6 +157,7 @@ export async function POST(request: Request) {
     const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID;
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
     if (!keyId || !keySecret) {
+      await rollbackLock();
       return NextResponse.json(
         { success: false, error: "Razorpay API credentials are not configured." },
         { status: 500 }
@@ -142,6 +171,7 @@ export async function POST(request: Request) {
     );
 
     if (!paidPayment?.transaction_id) {
+      await rollbackLock();
       return NextResponse.json(
         { success: false, error: "No captured Razorpay payment ID (pay_...) found on this order." },
         { status: 400 }
@@ -166,6 +196,7 @@ export async function POST(request: Request) {
 
     const rzpJson = await rzpRes.json().catch(() => ({}));
     if (!rzpRes.ok) {
+      await rollbackLock();
       return NextResponse.json(
         { success: false, error: rzpJson?.error?.description || `Razorpay refund failed (${rzpRes.status}).` },
         { status: 502 }
@@ -175,7 +206,6 @@ export async function POST(request: Request) {
     const { data: updatedOrder } = await supabase
       .from("orders")
       .update({
-        payment_status: "Refunded",
         notes: `${order.notes ? `${order.notes}\n` : ""}[Razorpay Refund] ₹${refundAmount} (${rzpJson?.id || "processed"}) · ${reason}`,
         updated_at: nowIso,
       })

@@ -198,5 +198,42 @@ describe("Features & Security Unit Regression Suite", () => {
       const dbQueryIdx = trackSrc.indexOf('.from("orders")');
       assert.ok(preGuardIdx !== -1 && dbQueryIdx !== -1 && preGuardIdx < dbQueryIdx);
     });
+
+    test("Admin packing slip escapes customer shipping inputs against Stored XSS", () => {
+      const ordersTabSrc = fs.readFileSync(path.resolve("src/components/admin/OrdersAdminTab.tsx"), "utf-8");
+      assert.match(ordersTabSrc, /escapeHtml\(snap\?\.recipient_name\)/);
+      assert.match(ordersTabSrc, /escapeHtml\(it\.product_name\)/);
+    });
+
+    test("Gift card and coupon lookups neutralize SQL ILIKE wildcards and fix sub-rupee rounding", () => {
+      const rewardsSrc = fs.readFileSync(path.resolve("src/lib/rewardsAndGiftCards.ts"), "utf-8");
+      const couponSrc = fs.readFileSync(path.resolve("src/lib/couponManager.ts"), "utf-8");
+      assert.match(rewardsSrc, /escapeIlikePattern/);
+      assert.match(rewardsSrc, /VALID_GIFT_CARD_CODE_REGEX/);
+      assert.doesNotMatch(rewardsSrc, /Math\.floor\(Math\.max\(0,\s*remainingPayable\)\)/);
+      assert.match(couponSrc, /\/\^\[A-Z0-9_-\]\+\$\//);
+      assert.match(couponSrc, /escapeIlike/);
+    });
+
+    test("Refund and Exchange approval lock order status atomically before external/stock side effects", () => {
+      const refundSrc = fs.readFileSync(path.resolve("src/app/api/admin/orders/refund/route.ts"), "utf-8");
+      const exchangeSrc = fs.readFileSync(path.resolve("src/app/api/orders/[id]/exchange/route.ts"), "utf-8");
+      const refundLockIdx = refundSrc.indexOf('.eq("payment_status", "Paid")');
+      const rzpCallIdx = refundSrc.indexOf("api.razorpay.com");
+      assert.ok(refundLockIdx !== -1 && rzpCallIdx !== -1 && refundLockIdx < rzpCallIdx);
+
+      const exchLockIdx = exchangeSrc.indexOf('order_status: "Exchanged"');
+      const exchDeductIdx = exchangeSrc.indexOf("await deductInventory");
+      assert.ok(exchLockIdx !== -1 && exchDeductIdx !== -1 && exchLockIdx < exchDeductIdx);
+      assert.match(exchangeSrc, /replacementUnitPrice > paidUnitPrice/);
+    });
+
+    test("PUT /api/admin/products permits single-field updates and LoginForm avoids unsafe decodeURIComponent", () => {
+      const adminProdSrc = fs.readFileSync(path.resolve("src/app/api/admin/products/route.ts"), "utf-8");
+      const loginSrc = fs.readFileSync(path.resolve("src/components/LoginForm.tsx"), "utf-8");
+      assert.match(adminProdSrc, /const updatePayload:\s*Record<string,\s*unknown>\s*=\s*\{\s*updated_at:/);
+      assert.match(adminProdSrc, /Object\.keys\(updatePayload\)\.length <= 1/);
+      assert.doesNotMatch(loginSrc, /decodeURIComponent\(urlError\)/);
+    });
   });
 });

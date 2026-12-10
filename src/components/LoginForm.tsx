@@ -68,7 +68,7 @@ export default function LoginForm({
   const [waCountdown, setWaCountdown] = useState(0);
 
   const [toastMessage, setToastMessage] = useState<string | null>(
-    urlError ? decodeURIComponent(urlError) : null
+    urlError || null
   );
 
   // WhatsApp resend countdown timer

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
+import { escapeIlikePattern } from "@/lib/rewardsAndGiftCards";
 
 /**
  * Returns the authenticated customer's Reward Points wallet summary,
@@ -50,7 +51,7 @@ export async function GET() {
       const { data: cards } = await adminClient
         .from("gift_cards")
         .select("id, code, initial_balance, balance, is_active, expires_at, notes, created_at")
-        .ilike("recipient_email", userEmail)
+        .ilike("recipient_email", escapeIlikePattern(userEmail))
         .order("created_at", { ascending: false });
       if (Array.isArray(cards)) {
         giftCards = cards;

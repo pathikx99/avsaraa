@@ -282,6 +282,14 @@ export default function OrdersAdminTab({
   };
 
   const handlePrintPackingSlip = (order: Order) => {
+    const escapeHtml = (val: unknown): string =>
+      String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
     const snap = order.shipping_address_snapshot;
     const win = window.open("", "_blank", "width=760,height=900");
     if (!win) {
@@ -291,28 +299,28 @@ export default function OrdersAdminTab({
     const itemsRows = (order.order_items || [])
       .map(
         (it) => `<tr>
-          <td style="padding:8px;border-bottom:1px solid #ddd;">${it.product_name}</td>
-          <td style="padding:8px;border-bottom:1px solid #ddd;">${it.color || "Default"} / ${it.size || "Standard"}</td>
-          <td style="padding:8px;border-bottom:1px solid #ddd;text-align:right;">${it.quantity}</td>
+          <td style="padding:8px;border-bottom:1px solid #ddd;">${escapeHtml(it.product_name)}</td>
+          <td style="padding:8px;border-bottom:1px solid #ddd;">${escapeHtml(it.color || "Default")} / ${escapeHtml(it.size || "Standard")}</td>
+          <td style="padding:8px;border-bottom:1px solid #ddd;text-align:right;">${escapeHtml(it.quantity)}</td>
         </tr>`
       )
       .join("");
-    win.document.write(`<!doctype html><html><head><title>Packing Slip - ${order.order_number}</title></head>
+    win.document.write(`<!doctype html><html><head><title>Packing Slip - ${escapeHtml(order.order_number)}</title></head>
       <body style="font-family:system-ui,sans-serif;padding:32px;color:#261B13;">
         <h2 style="margin:0 0 4px;">AVSARAA · PACKING SLIP</h2>
-        <p style="margin:0 0 18px;color:#6E5B4E;">Order #${order.order_number} · ${new Date(order.created_at).toLocaleDateString("en-IN")}</p>
+        <p style="margin:0 0 18px;color:#6E5B4E;">Order #${escapeHtml(order.order_number)} · ${escapeHtml(new Date(order.created_at).toLocaleDateString("en-IN"))}</p>
         <div style="padding:14px;border:1px solid #ccc;border-radius:8px;margin-bottom:20px;">
           <strong>Ship To:</strong><br/>
-          ${snap?.recipient_name || ""}<br/>
-          ${snap?.address_line1 || ""}${snap?.address_line2 ? `, ${snap.address_line2}` : ""}<br/>
-          ${snap?.city || ""}, ${snap?.state || ""} - ${snap?.postal_code || ""}<br/>
-          Phone: ${snap?.phone_number || ""}
+          ${escapeHtml(snap?.recipient_name)}<br/>
+          ${escapeHtml(snap?.address_line1)}${snap?.address_line2 ? `, ${escapeHtml(snap.address_line2)}` : ""}<br/>
+          ${escapeHtml(snap?.city)}, ${escapeHtml(snap?.state)} - ${escapeHtml(snap?.postal_code)}<br/>
+          Phone: ${escapeHtml(snap?.phone_number)}
         </div>
         <table style="width:100%;border-collapse:collapse;">
           <thead><tr style="background:#FAF7F2;"><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;text-align:left;">Variant</th><th style="padding:8px;text-align:right;">Qty</th></tr></thead>
           <tbody>${itemsRows}</tbody>
         </table>
-        <p style="margin-top:24px;font-size:12px;color:#6E5B4E;">Courier: ${order.courier_partner || "Express"} · Tracking: ${order.tracking_number || "Pending"} · Payment: ${order.payment_method} (${order.payment_status})</p>
+        <p style="margin-top:24px;font-size:12px;color:#6E5B4E;">Courier: ${escapeHtml(order.courier_partner || "Express")} · Tracking: ${escapeHtml(order.tracking_number || "Pending")} · Payment: ${escapeHtml(order.payment_method)} (${escapeHtml(order.payment_status)})</p>
         <script>window.print();</script>
       </body></html>`);
     win.document.close();

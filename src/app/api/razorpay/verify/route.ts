@@ -13,7 +13,7 @@ import { headers } from "next/headers";
 import { consumeContactProofTokens } from "@/lib/contactVerification";
 import { getClientIp } from "@/lib/requestIp";
 import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
-import { creditRewardPoints } from "@/lib/rewardsAndGiftCards";
+import { awardOrderRewardPointsOnce } from "@/lib/rewardsAndGiftCards";
 import type { Order, OrderItem } from "@/types/order";
 
 function timingSafeMatch(a: string, b: string): boolean {
@@ -352,14 +352,14 @@ export async function POST(request: Request) {
         }
       }
 
-      // Earn loyalty reward points (2% = 1 point per ₹50 spent) for registered patrons
-      const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
-      if (fullOrder.user_id && fullOrder.user_id !== GUEST_SYSTEM_USER_ID) {
-        const earnedPoints = Math.floor(Number(fullOrder.total_amount || 0) / 50);
-        if (earnedPoints > 0) {
-          await creditRewardPoints(adminClient, fullOrder.user_id, earnedPoints);
-        }
-      }
+      // Earn loyalty reward points (1% = 1 point per ₹100 spent) idempotently across verify & webhook
+      await awardOrderRewardPointsOnce(adminClient, {
+        id: fullOrder.id,
+        user_id: fullOrder.user_id,
+        total_amount: fullOrder.total_amount,
+        payment_status: "Paid",
+        shipping_address_snapshot: snapshot as Record<string, unknown> | null,
+      });
 
       // Fire-and-forget email & WhatsApp notifications
       dispatchOrderSuccessEmails(fullOrder).catch((e) =>

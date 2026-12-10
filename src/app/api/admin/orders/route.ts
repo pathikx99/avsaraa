@@ -4,6 +4,7 @@ import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { OrderStatus } from "@/types/order";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
+import { restoreInventory } from "@/lib/inventory";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { recordAdminAuditLog } from "@/lib/auditLogger";
 
@@ -171,14 +172,25 @@ export async function PATCH(request: Request) {
       );
     }
 
-    // Restore inventory stock only if this PATCH atomically transitioned a stock-deducted order to Cancelled
+    // Restore inventory stock (aggregate + variants) only if this PATCH atomically transitioned a stock-deducted order to Cancelled
     if (order_status === "Cancelled" && shouldRestoreOnCancel) {
       try {
-        const items = (updatedOrder.order_items || []) as Array<{ product_id?: string | null; quantity: number }>;
-        for (const item of items) {
-          if (item.product_id) {
-            await supabaseAdmin.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-          }
+        const items = (updatedOrder.order_items || []) as Array<{
+          product_id?: string | null;
+          quantity: number;
+          color?: string;
+          size?: string;
+        }>;
+        if (items.length > 0) {
+          await restoreInventory(
+            supabaseAdmin,
+            items.map((it) => ({
+              product_id: it.product_id || undefined,
+              quantity: it.quantity,
+              color: it.color,
+              size: it.size,
+            }))
+          );
         }
       } catch (invErr) {
         console.warn("Notice: Admin cancellation inventory increment warning:", invErr);

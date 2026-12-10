@@ -8,10 +8,10 @@ import {
   isValidGujaratPincode,
   calculateOrderTotals,
 } from "@/lib/financials";
-import { validateCouponEngine, incrementCouponUsage } from "@/lib/couponManager";
+import { validateCouponEngine, incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
-import { deductInventory } from "@/lib/inventory";
+import { deductInventory, restoreInventory } from "@/lib/inventory";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { generateSequentialOrderNumber, formatOrderNumber, extractTrailingSequence } from "@/lib/idGenerator";
@@ -437,6 +437,15 @@ export async function POST(request: Request) {
 
     const isCOD = resolvedPaymentMethod === "COD";
     const isZeroPayable = financials.totalAmount === 0;
+    if (!isCOD && !isZeroPayable) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Prepaid orders must be initiated via the Razorpay checkout session.",
+        },
+        { status: 400 }
+      );
+    }
     const orderStatus: OrderStatus = isCOD || isZeroPayable ? "Confirmed" : "Pending";
     const paymentStatus: PaymentStatus = isZeroPayable ? "Paid" : "Pending";
     let orderNumber = await generateSequentialOrderNumber(adminClient);
@@ -561,18 +570,18 @@ export async function POST(request: Request) {
       }
     }
 
+    let couponIncremented = false;
     const rollbackInventoryAndOrder = async () => {
-      for (const item of dbBackedItems) {
-        if (item.product_id) {
-          await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-        }
+      if (couponIncremented && validatedCoupon) {
+        await decrementCouponUsage(adminClient, validatedCoupon);
       }
+      await restoreInventory(adminClient, dbBackedItems);
       await adminClient.from("orders").delete().eq("id", dbOrder.id);
     };
 
     // Atomic coupon usage increment — fail order if limit was reached concurrently (HIGH-04)
     if (validatedCoupon) {
-      const couponIncremented = await incrementCouponUsage(adminClient, validatedCoupon);
+      couponIncremented = await incrementCouponUsage(adminClient, validatedCoupon);
       if (!couponIncremented) {
         await rollbackInventoryAndOrder();
         return NextResponse.json(

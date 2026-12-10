@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Coupon } from "@/types/order";
 import { formatINR } from "@/lib/productUtils";
 import {
@@ -67,32 +67,39 @@ export default function CouponsAdminTab({
   const [creatingGiftCard, setCreatingGiftCard] = useState(false);
   const [giftCardBusyId, setGiftCardBusyId] = useState<string | null>(null);
 
+  const getAuthHeadersRef = useRef(getAuthHeaders);
+  const showToastRef = useRef(showToast);
+  useEffect(() => {
+    getAuthHeadersRef.current = getAuthHeaders;
+    showToastRef.current = showToast;
+  }, [getAuthHeaders, showToast]);
+
   const fetchCoupons = useCallback(async () => {
     try {
       setLoading(true);
-      const headers = await getAuthHeaders();
+      const headers = await getAuthHeadersRef.current();
       const res = await fetch("/api/admin/coupons", { headers });
       const data = await res.json();
 
       if (data.success && Array.isArray(data.coupons)) {
         setCoupons(data.coupons);
       } else {
-        showToast(data.error || "Failed to load coupons.", "error");
+        showToastRef.current(data.error || "Failed to load coupons.", "error");
       }
     } catch (err) {
       console.error("Error fetching coupons:", err);
-      showToast("Network error while loading promo coupons.", "error");
+      showToastRef.current("Network error while loading promo coupons.", "error");
     } finally {
       setLoading(false);
     }
-  }, [getAuthHeaders, showToast]);
+  }, []);
 
   useEffect(() => {
     let active = true;
 
     async function loadInitial() {
       try {
-        const headers = await getAuthHeaders();
+        const headers = await getAuthHeadersRef.current();
         const res = await fetch("/api/admin/coupons", { headers });
         const data = await res.json();
         if (!active) return;
@@ -100,7 +107,7 @@ export default function CouponsAdminTab({
         if (data.success && Array.isArray(data.coupons)) {
           setCoupons(data.coupons);
         } else {
-          showToast(data.error || "Failed to load coupons.", "error");
+          showToastRef.current(data.error || "Failed to load coupons.", "error");
         }
 
         try {
@@ -118,7 +125,7 @@ export default function CouponsAdminTab({
       } catch (err) {
         if (!active) return;
         console.error("Error fetching coupons:", err);
-        showToast("Network error while loading promo coupons.", "error");
+        showToastRef.current("Network error while loading promo coupons.", "error");
       } finally {
         if (active) setLoading(false);
       }
@@ -129,7 +136,7 @@ export default function CouponsAdminTab({
     return () => {
       active = false;
     };
-  }, [getAuthHeaders, showToast]);
+  }, []);
 
   // KPIs
   const activeCouponsCount = useMemo(
@@ -1021,7 +1028,7 @@ export default function CouponsAdminTab({
           <div style={{ fontSize: "0.82rem", color: "#866951" }}>Loading gift cards...</div>
         ) : giftCards.length === 0 ? (
           <div style={{ fontSize: "0.82rem", color: "#866951", padding: "8px 0" }}>
-            No gift cards issued yet. Create one above to test or send store credit.
+            No gift cards issued yet. Issue a card above to provide customer store credit.
           </div>
         ) : (
           <div style={{ overflowX: "auto", border: "1px solid #EFEBE4", borderRadius: 8 }}>

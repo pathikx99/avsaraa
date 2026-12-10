@@ -49,19 +49,23 @@ export async function POST(
       return NextResponse.json({ success: false, message: "Order ID is required." }, { status: 400 });
     }
 
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
+
     const serverClient = await createSupabaseServerClient();
     const {
       data: { user },
     } = await serverClient.auth.getUser();
 
-    if (!user) {
+    if (!user && !isAdmin) {
       return NextResponse.json(
         { success: false, message: "Unauthorized. Please sign in to request a 7-day exchange." },
         { status: 401 }
       );
     }
 
-    const rateCheck = await checkDbRateLimit(`order-exchange:${user.id}`, 5, 300);
+    const rateKey = user?.id || adminAuth.user?.email || "admin";
+    const rateCheck = await checkDbRateLimit(`order-exchange:${rateKey}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: `Too many exchange requests. Please wait ${rateCheck.resetSeconds} seconds.` },
@@ -104,17 +108,8 @@ export async function POST(
     else orderLookup = orderLookup.eq("order_number", id);
 
     const { data: order, error: fetchErr } = await orderLookup.maybeSingle();
-    if (fetchErr || !order) {
+    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id)) {
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
-    }
-
-    const adminAuth = await authenticateAdminRequest();
-    const isAdmin = Boolean(adminAuth.authorized);
-    if (order.user_id !== user.id && !isAdmin) {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized to request exchange for this order." },
-        { status: 403 }
-      );
     }
 
     if (order.order_status !== "Delivered") {
@@ -178,6 +173,17 @@ export async function POST(
             {
               success: false,
               message: variantCheck.error || "Selected replacement colour or size is currently out of stock.",
+            },
+            { status: 400 }
+          );
+        }
+        const paidUnitPrice = Number(targetItem.unit_price || 0);
+        const replacementUnitPrice = Number(variantCheck.unitPrice ?? prod.price ?? paidUnitPrice);
+        if (paidUnitPrice > 0 && replacementUnitPrice > paidUnitPrice) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: `Direct exchanges apply only to equal or lower priced variants (₹${paidUnitPrice} paid vs ₹${replacementUnitPrice} selected). Please contact concierge support.`,
             },
             { status: 400 }
           );
@@ -378,7 +384,26 @@ export async function PATCH(
       "Standard";
     const qty = Number(existingReq.quantity || targetItem?.quantity || 1);
 
-    // 1. Deduct replacement stock atomically
+    // 1. Atomically claim Exchange Requested -> Exchanged BEFORE mutating stock, order_items, or calling Shiprocket
+    const { data: claimedOrder, error: claimErr } = await supabase
+      .from("orders")
+      .update({
+        order_status: "Exchanged",
+        updated_at: nowIso,
+      })
+      .eq("id", order.id)
+      .eq("order_status", "Exchange Requested")
+      .select("id")
+      .maybeSingle();
+
+    if (claimErr || !claimedOrder) {
+      return NextResponse.json(
+        { success: false, error: "Exchange approval is already in progress or status changed concurrently." },
+        { status: 409 }
+      );
+    }
+
+    // 2. Deduct replacement stock atomically (rolling back Exchanged claim if out of stock)
     if (targetItem?.product_id) {
       const invRes = await deductInventory(supabase, [
         {
@@ -389,6 +414,11 @@ export async function PATCH(
         },
       ]);
       if (!invRes.success) {
+        await supabase
+          .from("orders")
+          .update({ order_status: "Exchange Requested", updated_at: new Date().toISOString() })
+          .eq("id", order.id)
+          .eq("order_status", "Exchanged");
         return NextResponse.json(
           {
             success: false,
@@ -399,7 +429,7 @@ export async function PATCH(
       }
     }
 
-    // 2. Update order_items row with new exchanged colour & size
+    // 3. Update order_items row with new exchanged colour & size
     if (targetItem?.id) {
       await supabase
         .from("order_items")
@@ -410,7 +440,7 @@ export async function PATCH(
         .eq("id", targetItem.id);
     }
 
-    // 3. Trigger both forward replacement shipment AND reverse pickup return via Shiprocket when configured
+    // 4. Trigger both forward replacement shipment AND reverse pickup return via Shiprocket when configured
     let shiprocketResult: Awaited<ReturnType<typeof createShiprocketShipment>> | null = null;
     let reversePickupResult: Awaited<ReturnType<typeof createShiprocketReversePickup>> | null = null;
     if (create_shiprocket) {
@@ -444,7 +474,6 @@ export async function PATCH(
     const { data: updatedOrder, error: approveErr } = await supabase
       .from("orders")
       .update({
-        order_status: "Exchanged",
         courier_partner: shiprocketResult?.courierName || order.courier_partner,
         tracking_number: shiprocketResult?.awbCode || order.tracking_number,
         shipping_address_snapshot: {
@@ -468,12 +497,11 @@ export async function PATCH(
         updated_at: nowIso,
       })
       .eq("id", order.id)
-      .eq("order_status", "Exchange Requested")
       .select("*, order_items (*), payments (*)")
       .maybeSingle();
 
     if (approveErr || !updatedOrder) {
-      return NextResponse.json({ success: false, error: "Order status changed concurrently." }, { status: 409 });
+      return NextResponse.json({ success: false, error: "Could not finalize exchange metadata." }, { status: 500 });
     }
 
     // 4. Notify customer via Email & WhatsApp

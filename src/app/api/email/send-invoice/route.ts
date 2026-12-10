@@ -56,18 +56,10 @@ export async function POST(request: Request) {
       .eq("id", orderId)
       .maybeSingle();
 
-    if (error || !order) {
+    if (error || !order || (!isAdmin && (!user || user.id !== order.user_id))) {
       return NextResponse.json(
         { success: false, error: "Order not found" },
         { status: 404 }
-      );
-    }
-
-    // Access control: only order owner or admin
-    if (!isAdmin && (!user || user.id !== order.user_id)) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized access to order invoice." },
-        { status: 403 }
       );
     }
 

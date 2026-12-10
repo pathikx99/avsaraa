@@ -116,6 +116,7 @@ export default function AdminWaitlistModal({
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close waitlist alerts"
               style={{ background: "none", border: "none", cursor: "pointer", padding: "4px", color: "#543E2E" }}
             >
               <CloseIcon size={18} />

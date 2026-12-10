@@ -139,7 +139,12 @@ export async function validateCouponEngine({
   if (!rawCode) {
     return { valid: false, message: "Please enter a promotion code." };
   }
+  if (!/^[A-Z0-9_-]+$/.test(rawCode)) {
+    return { valid: false, message: "Promotion code may only contain letters, numbers, hyphens, and underscores." };
+  }
 
+  const escapeIlike = (val: string) => val.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+  const escapedCode = escapeIlike(rawCode);
   const supabase = getAdminSupabaseClient();
   let couponData: Coupon | null = null;
 
@@ -147,7 +152,7 @@ export async function validateCouponEngine({
     const { data, error } = await supabase
       .from("coupons")
       .select("*")
-      .ilike("code", rawCode)
+      .ilike("code", escapedCode)
       .maybeSingle();
 
     if (!error && data) {
@@ -204,13 +209,14 @@ export async function validateCouponEngine({
   // 4. Per-User Usage Limit (exempt system guest account from shared user limit, check contact for guests)
   const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
   const userLimit = couponData.per_user_limit || 1;
+  const escapedCouponCode = escapeIlike(couponData.code);
   if (userId && userId !== GUEST_SYSTEM_USER_ID) {
     try {
       const { count } = await supabase
         .from("orders")
         .select("id", { count: "exact", head: true })
         .eq("user_id", userId)
-        .ilike("coupon_code", couponData.code)
+        .ilike("coupon_code", escapedCouponCode)
         .neq("order_status", "Cancelled");
 
       if (count !== null && count >= userLimit) {
@@ -229,7 +235,7 @@ export async function validateCouponEngine({
       const { data: contactOrders } = await supabase
         .from("orders")
         .select("id, shipping_address_snapshot")
-        .ilike("coupon_code", couponData.code)
+        .ilike("coupon_code", escapedCouponCode)
         .neq("order_status", "Cancelled")
         .order("created_at", { ascending: false })
         .limit(500);
@@ -325,11 +331,12 @@ export async function incrementCouponUsage(
       // Fallback to optimistic compare-and-swap loop if RPC not yet migrated
     }
 
+    const escapedCleanCode = cleanCode.replace(/[\\%_]/g, (ch) => `\\${ch}`);
     for (let attempt = 0; attempt < 3; attempt++) {
       const { data: coupRow } = await adminClient
         .from("coupons")
         .select("id, used_count, usage_limit")
-        .ilike("code", cleanCode)
+        .ilike("code", escapedCleanCode)
         .maybeSingle();
 
       if (!coupRow) return false;
@@ -364,6 +371,44 @@ export async function incrementCouponUsage(
   } catch (err) {
     console.warn("Notice: coupon used_count increment notice:", err);
     return false;
+  }
+}
+
+/**
+ * Safely decrements coupon used_count when an order reservation rolls back or payment fails.
+ */
+export async function decrementCouponUsage(
+  adminClient: ReturnType<typeof getAdminSupabaseClient>,
+  couponCode: string
+): Promise<void> {
+  if (!couponCode) return;
+  const cleanCode = couponCode.trim().toUpperCase();
+  if (!/^[A-Z0-9_-]+$/.test(cleanCode)) return;
+  const escapedCleanCode = cleanCode.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data: coupRow } = await adminClient
+        .from("coupons")
+        .select("id, used_count")
+        .ilike("code", escapedCleanCode)
+        .maybeSingle();
+
+      if (!coupRow) return;
+      const used = Number(coupRow.used_count || 0);
+      if (used <= 0) return;
+
+      const { data: updatedRows } = await adminClient
+        .from("coupons")
+        .update({ used_count: Math.max(0, used - 1) })
+        .eq("id", coupRow.id)
+        .eq("used_count", used)
+        .select("id");
+
+      if (updatedRows && updatedRows.length > 0) return;
+    }
+  } catch {
+    // Non-blocking rollback
   }
 }
 

@@ -27,13 +27,17 @@ export async function PATCH(
       return NextResponse.json({ success: false, message: "Order ID required." }, { status: 400 });
     }
 
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
+
     const serverClient = await createSupabaseServerClient();
     const { data: { user } } = await serverClient.auth.getUser();
-    if (!user) {
+    if (!user && !isAdmin) {
       return NextResponse.json({ success: false, message: "Sign in to edit an order." }, { status: 401 });
     }
 
-    const rateCheck = await checkDbRateLimit(`order-edit:${user.id}`, 10, 300);
+    const rateKey = user?.id || adminAuth.user?.email || "admin";
+    const rateCheck = await checkDbRateLimit(`order-edit:${rateKey}`, 10, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, message: `Too many requests. Retry in ${rateCheck.resetSeconds}s.` },
@@ -54,14 +58,8 @@ export async function PATCH(
     else orderLookup = orderLookup.eq("order_number", id);
 
     const { data: order, error: fetchErr } = await orderLookup.maybeSingle();
-    if (fetchErr || !order) {
+    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id)) {
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
-    }
-
-    const adminAuth = await authenticateAdminRequest();
-    const isAdmin = Boolean(adminAuth.authorized);
-    if (order.user_id !== user.id && !isAdmin) {
-      return NextResponse.json({ success: false, message: "Unauthorized to edit this order." }, { status: 403 });
     }
 
     const nonEditable = ["Dispatched", "Out for Delivery", "Delivered", "Cancelled", "Exchange Requested", "Exchanged"];
@@ -186,7 +184,7 @@ export async function PATCH(
     updateFields.edit_history = [
       ...existingHistory,
       {
-        edited_by: user.id,
+        edited_by: user?.id || adminAuth.user?.email || "super-admin",
         edit_type: derivedEditType,
         before_snapshot: safeBeforeSnapshot,
         after_snapshot: safeAfterSnapshot,

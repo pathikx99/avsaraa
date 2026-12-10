@@ -4,6 +4,7 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { sendInquiryAcknowledgementEmail } from "@/lib/emailService";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 export async function POST(request: Request) {
   try {
@@ -15,8 +16,7 @@ export async function POST(request: Request) {
         { status: 403 }
       );
     }
-    const forwarded = request.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
+    const ip = getClientIp(request.headers);
     const rateCheck = await checkDbRateLimit(`inquiry-submit:${ip}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(

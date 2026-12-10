@@ -332,7 +332,9 @@ export async function PUT(request: Request) {
       );
     }
 
-    const updatePayload: Record<string, unknown> = {};
+    const updatePayload: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
 
     if (name !== undefined) {
       if (typeof name !== "string" || name.trim().length < 2 || name.length > 200) {
@@ -504,7 +506,7 @@ export async function PUT(request: Request) {
       updatePayload.publish_status = body.publish_status;
     }
 
-    if (Object.keys(updatePayload).length <= 1) {
+    if (Object.keys(updatePayload).length <= 1 && !resolvedUpdateCategories) {
       return NextResponse.json({ success: false, error: "No valid product fields supplied for update." }, { status: 400 });
     }
 

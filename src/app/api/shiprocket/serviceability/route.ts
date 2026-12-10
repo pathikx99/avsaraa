@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { getShiprocketServiceability } from "@/lib/shipping";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
+import { getClientIp } from "@/lib/requestIp";
 
 export async function GET(request: Request) {
   try {
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
     const rateCheck = await checkDbRateLimit(`serviceability:${ip}`, 40, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
