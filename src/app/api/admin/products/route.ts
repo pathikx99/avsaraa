@@ -13,6 +13,7 @@ import {
 } from "@/lib/idGenerator";
 import { normalizeProducts } from "@/lib/productUtils";
 import { dispatchBackInStockAlerts } from "@/lib/backInStockNotifier";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 import { GST_RATE_OPTIONS, PRODUCT_CATEGORIES } from "@/types/product";
 
 const VALID_CATEGORIES: string[] = [...PRODUCT_CATEGORIES];
@@ -644,6 +645,14 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ success: false, error: "Quick update failed." }, { status: 500 });
       }
       invalidateProductsCache();
+      await recordAdminAuditLog(supabaseAdmin, {
+        actorEmail: auth.user?.email,
+        action: "product.quick_update",
+        entityType: "product",
+        entityId: updated.id,
+        summary: `Quick-updated product "${updated.name}" (${Object.keys(patchFields).join(", ")})`,
+        metadata: patchFields,
+      });
       let backInStockNotifications = { checked: 0, notifiedCount: 0, emailSentCount: 0, whatsappSentCount: 0 };
       try {
         backInStockNotifications = await dispatchBackInStockAlerts(supabaseAdmin, updated);
@@ -670,6 +679,13 @@ export async function PATCH(request: Request) {
           return NextResponse.json({ success: false, error: "Bulk delete failed." }, { status: 500 });
         }
         invalidateProductsCache();
+        await recordAdminAuditLog(supabaseAdmin, {
+          actorEmail: auth.user?.email,
+          action: "product.bulk_delete",
+          entityType: "product",
+          summary: `Bulk-deleted ${ids.length} product(s)`,
+          metadata: { ids },
+        });
         return NextResponse.json({ success: true, count: ids.length, message: `Deleted ${ids.length} product(s).` });
       }
       if (body.bulkAction === "publish_status" && typeof body.value === "string" && VALID_PUBLISH_STATUSES.has(body.value)) {
@@ -681,6 +697,13 @@ export async function PATCH(request: Request) {
           return NextResponse.json({ success: false, error: "Bulk status update failed." }, { status: 500 });
         }
         invalidateProductsCache();
+        await recordAdminAuditLog(supabaseAdmin, {
+          actorEmail: auth.user?.email,
+          action: "product.bulk_visibility",
+          entityType: "product",
+          summary: `Bulk-updated ${ids.length} product(s) to "${body.value}"`,
+          metadata: { ids, publish_status: body.value },
+        });
         return NextResponse.json({
           success: true,
           count: ids.length,

@@ -4,6 +4,7 @@ import { optimizeProductImage } from "@/lib/imageOptimizer";
 import { uploadMedia, getActiveStorageProvider } from "@/lib/storageClient";
 import { buildOrganizedStoragePath } from "@/lib/imageOrganizer";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { reportCriticalError } from "@/lib/monitoring";
 
 export async function POST(request: Request) {
   try {
@@ -90,7 +91,12 @@ export async function POST(request: Request) {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to process image upload";
-    console.error("Admin upload API error:", err);
+    await reportCriticalError({
+      scope: "admin.upload",
+      severity: "error",
+      message: "Media optimization or R2/Storage upload failed",
+      error: err,
+    });
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }

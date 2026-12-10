@@ -2585,6 +2585,74 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                   </h2>
                 </div>
 
+                {relatedProducts[0] && (
+                  <div
+                    style={{
+                      marginBottom: "16px",
+                      padding: "14px 16px",
+                      borderRadius: "14px",
+                      border: "1px solid #DFD2C4",
+                      backgroundColor: "#FFFFFF",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: "12px",
+                    }}
+                  >
+                    <div style={{ minWidth: "200px", flex: 1 }}>
+                      <div style={{ fontSize: "10.5px", fontWeight: 700, color: "#866951", letterSpacing: "0.08em", textTransform: "uppercase" }}>
+                        ✦ Shop The Look · 2-Piece Ensemble
+                      </div>
+                      <div style={{ fontSize: "13.5px", fontWeight: 600, color: "#261B13", marginTop: "3px" }}>
+                        {product.name} + {relatedProducts[0].name}
+                      </div>
+                      <div style={{ fontSize: "12px", color: "#5A4535", marginTop: "2px" }}>
+                        Combined Price: <strong>₹{(Number(product.price) + Number(relatedProducts[0].price)).toLocaleString("en-IN")}</strong> · Earn{" "}
+                        {Math.floor((Number(product.price) + Number(relatedProducts[0].price)) / 100)} Reward Points
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isCurrentVariantOutOfStock}
+                      onClick={() => {
+                        if (!validateVariantSelection()) return;
+                        const currentCartItem: DetailedProduct = {
+                          ...product,
+                          price: product.price,
+                          image_url: currentGalleryImg,
+                          name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" && selectedColor !== "Royal Edition" ? ` · ${selectedColor}` : ""}`,
+                        };
+                        const rel = relatedProducts[0];
+                        const relColor = rel.color_variants?.[0]?.name || "Default";
+                        const relSize =
+                          rel.color_variants?.[0]?.sizes?.find((s) => s.stock > 0)?.size ||
+                          rel.available_sizes?.[0] ||
+                          "Free Size";
+                        const companionCartItem: DetailedProduct = {
+                          ...rel,
+                          name: `${rel.name} · ${relSize}${relColor && relColor !== "Default" ? ` · ${relColor}` : ""}`,
+                        };
+                        addToCart(currentCartItem, 1, { openCartDrawer: false });
+                        addToCart(companionCartItem, 1, { openCartDrawer: true });
+                      }}
+                      style={{
+                        padding: "10px 18px",
+                        borderRadius: "999px",
+                        border: "none",
+                        backgroundColor: isCurrentVariantOutOfStock ? "#CFBEAD" : "#261B13",
+                        color: "#FAF7F2",
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        cursor: isCurrentVariantOutOfStock ? "not-allowed" : "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      + Add 2-Piece Look to Bag
+                    </button>
+                  </div>
+                )}
+
                 <div
                   className="related-products-row"
                   style={{

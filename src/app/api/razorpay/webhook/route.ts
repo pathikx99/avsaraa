@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { processedWebhooksMemory, markWebhookProcessed } from "@/lib/webhooks";
+import { markWebhookProcessed, claimWebhookEventDb } from "@/lib/webhooks";
+import { reportCriticalError } from "@/lib/monitoring";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
 import { deductInventory } from "@/lib/inventory";
 import { incrementCouponUsage } from "@/lib/couponManager";
@@ -80,15 +81,6 @@ export async function POST(request: Request) {
         : `evt_${crypto.createHash("sha256").update(rawBody).digest("hex").slice(0, 24)}`)
     );
 
-    // 2. Webhook Deduplication: Handle Code 23505 primary key constraint conflict
-    if (processedWebhooksMemory.has(eventId)) {
-      return NextResponse.json({
-        success: true,
-        message: "Webhook event previously processed (memory deduplicated).",
-        eventId,
-      });
-    }
-
     const adminClient = getAdminSupabaseClient();
     const resolveOrderUuid = async (rawOrderId: string): Promise<string> => {
       const cleanId = String(rawOrderId).trim();
@@ -102,24 +94,18 @@ export async function POST(request: Request) {
       return matchedOrder?.id || cleanId;
     };
 
-    try {
-      const { error: dedupErr } = await adminClient.from("processed_webhooks").insert({
-        webhook_id: eventId,
-        source: "razorpay",
-        payload: event,
-        processed_at: new Date().toISOString(),
+    // 2. Database-First Webhook Deduplication: Handle Code 23505 primary key conflict
+    const claim = await claimWebhookEventDb(adminClient, {
+      webhookId: eventId,
+      source: "razorpay",
+      payload: event,
+    });
+    if (claim.alreadyProcessed) {
+      return NextResponse.json({
+        success: true,
+        message: "Duplicate webhook event acknowledged without re-processing.",
+        eventId,
       });
-
-      if (dedupErr && dedupErr.code === "23505") {
-        markWebhookProcessed(eventId);
-        return NextResponse.json({
-          success: true,
-          message: "Duplicate webhook event acknowledged without re-processing.",
-          eventId,
-        });
-      }
-    } catch {
-      // Table may not exist in mock/fallback; memory dedup handles it
     }
 
     // 3. Process Payment Event
@@ -352,7 +338,12 @@ export async function POST(request: Request) {
       eventId,
     });
   } catch (err: unknown) {
-    console.error("Razorpay webhook processing error:", err);
+    await reportCriticalError({
+      scope: "razorpay.webhook",
+      severity: "critical",
+      message: "Unhandled exception in Razorpay webhook handler",
+      error: err,
+    });
     return NextResponse.json({ success: false, error: "Webhook processing failed." }, { status: 500 });
   }
 }

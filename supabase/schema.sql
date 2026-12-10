@@ -859,6 +859,28 @@ CREATE POLICY "Service role and admin can manage webhooks"
     USING (public.is_admin());
 
 -- ------------------------------------------------------------------------------
+-- 15B. ADMIN ACTIVITY & SECURITY AUDIT LOGS
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.admin_audit_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_email TEXT NOT NULL DEFAULT 'super-admin',
+    action TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT,
+    summary TEXT NOT NULL,
+    metadata JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admins can view audit logs" ON public.admin_audit_logs;
+CREATE POLICY "Admins can view audit logs"
+    ON public.admin_audit_logs FOR ALL
+    USING (public.is_admin() OR auth.role() = 'service_role')
+    WITH CHECK (public.is_admin() OR auth.role() = 'service_role');
+
+-- ------------------------------------------------------------------------------
 -- 16. PERFORMANCE INDEXES
 -- ------------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_admin_users_email ON public.admin_users(email);
@@ -884,6 +906,7 @@ CREATE INDEX IF NOT EXISTS idx_payments_order_id ON public.payments(order_id);
 CREATE INDEX IF NOT EXISTS idx_coupons_code ON public.coupons(code);
 CREATE INDEX IF NOT EXISTS idx_gift_cards_code ON public.gift_cards(code);
 CREATE INDEX IF NOT EXISTS idx_abandoned_cart_user_sent ON public.abandoned_cart_reminders(user_id, sent_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON public.admin_audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_processed_webhooks_processed_at ON public.processed_webhooks(processed_at DESC);
 
 -- ------------------------------------------------------------------------------

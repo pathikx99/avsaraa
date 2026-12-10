@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 
 export async function GET() {
   try {
@@ -80,6 +81,15 @@ export async function POST(request: Request) {
       );
     }
 
+    await recordAdminAuditLog(supabase, {
+      actorEmail: auth.user?.email,
+      action: "gift_card.create",
+      entityType: "gift_card",
+      entityId: data?.id || null,
+      summary: `Issued gift card ${rawCode} for ₹${amount}`,
+      metadata: { code: rawCode, amount },
+    });
+
     return NextResponse.json({ success: true, giftCard: data, message: `Gift card ${rawCode} created.` });
   } catch (err: unknown) {
     console.error("Admin gift-cards POST error:", err);
@@ -127,6 +137,15 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, error: "Failed to update gift card." }, { status: 500 });
     }
 
+    await recordAdminAuditLog(supabase, {
+      actorEmail: auth.user?.email,
+      action: "gift_card.update",
+      entityType: "gift_card",
+      entityId: id,
+      summary: `Updated gift card ${data?.code || id}`,
+      metadata: updatePayload,
+    });
+
     return NextResponse.json({ success: true, giftCard: data });
   } catch (err: unknown) {
     console.error("Admin gift-cards PATCH error:", err);
@@ -160,6 +179,14 @@ export async function DELETE(request: Request) {
     if (error) {
       return NextResponse.json({ success: false, error: "Failed to delete gift card." }, { status: 500 });
     }
+
+    await recordAdminAuditLog(supabase, {
+      actorEmail: auth.user?.email,
+      action: "gift_card.delete",
+      entityType: "gift_card",
+      entityId: id,
+      summary: `Deleted gift card ${id}`,
+    });
 
     return NextResponse.json({ success: true, message: "Gift card deleted." });
   } catch (err: unknown) {

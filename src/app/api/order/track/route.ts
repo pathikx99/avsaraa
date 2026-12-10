@@ -34,6 +34,8 @@ async function processTrackingRequest(rawOrderId: string, rawContact: string) {
       courier_partner,
       tracking_number,
       estimated_delivery,
+      delivered_at,
+      updated_at,
       shipping_fee,
       subtotal,
       total_amount,
@@ -129,6 +131,22 @@ async function processTrackingRequest(rawOrderId: string, rawContact: string) {
     courier_partner: trackingData.courier_name || order.courier_partner || "Shiprocket Air Express",
     tracking_number: trackingData.awb_code || order.tracking_number,
     estimated_delivery: trackingData.estimated_delivery || order.estimated_delivery,
+    delivered_at:
+      (typeof snapshot.delivered_at === "string" && snapshot.delivered_at) ||
+      order.delivered_at ||
+      order.updated_at ||
+      null,
+    exchange_request: snapshot.exchange_request || null,
+    exchange_days_remaining: (() => {
+      const deliveredRaw =
+        (typeof snapshot.delivered_at === "string" && snapshot.delivered_at) ||
+        order.delivered_at ||
+        order.updated_at ||
+        null;
+      if (!deliveredRaw) return null;
+      const elapsedDays = (Date.now() - new Date(deliveredRaw).getTime()) / (1000 * 60 * 60 * 24);
+      return Math.max(0, Math.ceil(7 - elapsedDays));
+    })(),
     etd: trackingData.etd,
     destination_city: snapshot.city || "India",
     destination_postal_code: snapshot.postal_code,

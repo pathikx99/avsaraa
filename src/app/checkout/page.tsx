@@ -933,8 +933,8 @@ export default function CheckoutPage() {
         } : undefined,
       };
 
-      // Razorpay Gateway (Cards, UPI, Wallets, NetBanking)
-      if (paymentMethod === "Razorpay") {
+      // Razorpay Gateway (Cards, UPI, Wallets, NetBanking) when remaining payable total > ₹0
+      if (paymentMethod === "Razorpay" && financials.totalAmount > 0) {
         const scriptLoaded = await loadRazorpayScript();
         if (!scriptLoaded || !window.Razorpay) {
           throw new Error(
@@ -2589,7 +2589,11 @@ export default function CheckoutPage() {
                   <>
                     <ShoppingBagIcon size={16} color="#FAF7F2" />
                     <span>
-                      {paymentMethod === "COD" ? "Place Cash on Delivery Order" : "Place Order & Pay"}{" "}
+                      {grandTotal === 0
+                        ? "Confirm Order (Paid via Store Credit / Points)"
+                        : paymentMethod === "COD"
+                        ? "Place Cash on Delivery Order"
+                        : "Place Order & Pay"}{" "}
                       · {formatINR(grandTotal)}
                     </span>
                   </>

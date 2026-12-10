@@ -94,3 +94,43 @@ export function mapShiprocketStatusToOrderStatus(rawStatus: string | null | unde
 
   return null;
 }
+
+export interface DbWebhookClaimClient {
+  from: (table: string) => {
+    insert: (row: Record<string, unknown>) => PromiseLike<{ error?: { code?: string; message?: string } | null }>;
+  };
+}
+
+/**
+ * Database-first webhook idempotency guard backed by `public.processed_webhooks`,
+ * with bounded in-memory fast-path caching.
+ */
+export async function claimWebhookEventDb(
+  adminClient: DbWebhookClaimClient,
+  params: { webhookId: string; source: string; payload?: Record<string, unknown> }
+): Promise<{ alreadyProcessed: boolean; claimed: boolean }> {
+  const { webhookId, source, payload } = params;
+  if (processedWebhooksMemory.has(webhookId)) {
+    return { alreadyProcessed: true, claimed: false };
+  }
+
+  try {
+    const { error } = await adminClient.from("processed_webhooks").insert({
+      webhook_id: webhookId,
+      source,
+      payload: payload || {},
+      processed_at: new Date().toISOString(),
+    });
+
+    if (error && error.code === "23505") {
+      markWebhookProcessed(webhookId);
+      return { alreadyProcessed: true, claimed: false };
+    }
+
+    markWebhookProcessed(webhookId);
+    return { alreadyProcessed: false, claimed: true };
+  } catch {
+    markWebhookProcessed(webhookId);
+    return { alreadyProcessed: false, claimed: true };
+  }
+}

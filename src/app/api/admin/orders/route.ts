@@ -5,6 +5,7 @@ import { OrderStatus } from "@/types/order";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 
 const VALID_STATUSES: OrderStatus[] = [
   "Pending",
@@ -200,6 +201,15 @@ export async function PATCH(request: Request) {
         }).catch(() => {});
       }
     }
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: auth.user?.email,
+      action: "order.update",
+      entityType: "order",
+      entityId: updatedOrder.id,
+      summary: `Updated order #${updatedOrder.order_number}${order_status ? ` -> ${order_status}` : ""}${tracking_number ? ` (Tracking: ${tracking_number})` : ""}`,
+      metadata: { order_status: order_status || null, courier_partner: courier_partner || null, tracking_number: tracking_number || null },
+    });
 
     return NextResponse.json({
       success: true,

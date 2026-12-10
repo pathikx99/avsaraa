@@ -436,8 +436,9 @@ export async function POST(request: Request) {
     };
 
     const isCOD = resolvedPaymentMethod === "COD";
-    const orderStatus: OrderStatus = isCOD ? "Confirmed" : "Pending";
-    const paymentStatus: PaymentStatus = "Pending";
+    const isZeroPayable = financials.totalAmount === 0;
+    const orderStatus: OrderStatus = isCOD || isZeroPayable ? "Confirmed" : "Pending";
+    const paymentStatus: PaymentStatus = isZeroPayable ? "Paid" : "Pending";
     let orderNumber = await generateSequentialOrderNumber(adminClient);
 
     const estDelivery = new Date();
@@ -661,10 +662,10 @@ export async function POST(request: Request) {
       order_items: createdItems,
     };
 
-    // If order is confirmed immediately (e.g. COD), dispatch confirmation email & WhatsApp alert
-    if (isCOD) {
+    // If order is confirmed immediately (COD or 100% paid via Gift Card/Reward Points), dispatch confirmation email & WhatsApp alert
+    if (isCOD || isZeroPayable) {
       dispatchOrderSuccessEmails(finalOrderWithItems).catch((e) =>
-        console.warn("Notice: COD background email dispatch error:", e)
+        console.warn("Notice: Order confirmation email dispatch error:", e)
       );
       if (shipping_address_snapshot.phone_number) {
         sendWhatsAppOrderUpdate({

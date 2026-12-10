@@ -6,7 +6,8 @@ import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { deductInventory } from "@/lib/inventory";
 import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
-import { createShiprocketShipment } from "@/lib/shiprocketService";
+import { createShiprocketShipment, createShiprocketReversePickup } from "@/lib/shiprocketService";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { sendEmail } from "@/lib/emailService";
 import { escapeHtml } from "@/lib/emailTemplates";
@@ -349,6 +350,14 @@ export async function PATCH(
         return NextResponse.json({ success: false, error: "Could not reject exchange request." }, { status: 409 });
       }
 
+      await recordAdminAuditLog(supabase, {
+        actorEmail: auth.user?.email,
+        action: "exchange.reject",
+        entityType: "exchange",
+        entityId: order.id,
+        summary: `Rejected 7-day exchange for order #${order.order_number}`,
+      });
+
       return NextResponse.json({
         success: true,
         message: "Exchange request declined and order restored to Delivered.",
@@ -401,25 +410,36 @@ export async function PATCH(
         .eq("id", targetItem.id);
     }
 
-    // 3. Optionally trigger Shiprocket exchange shipment automatically
+    // 3. Trigger both forward replacement shipment AND reverse pickup return via Shiprocket when configured
     let shiprocketResult: Awaited<ReturnType<typeof createShiprocketShipment>> | null = null;
+    let reversePickupResult: Awaited<ReturnType<typeof createShiprocketReversePickup>> | null = null;
     if (create_shiprocket) {
-      shiprocketResult = await createShiprocketShipment(order as Order, {
-        isExchange: true,
-        overrideItems: targetItem
-          ? [
-              {
-                name: `${targetItem.product_name} (${nextColor} · ${nextSize}) [Exchange]`,
-                sku: `${targetItem.product_id || "AVS"}-EXC`,
-                units: qty,
-                price: Number(targetItem.unit_price || 0),
-              },
-            ]
-          : undefined,
-      });
+      const [forwardRes, reverseRes] = await Promise.all([
+        createShiprocketShipment(order as Order, {
+          isExchange: true,
+          overrideItems: targetItem
+            ? [
+                {
+                  name: `${targetItem.product_name} (${nextColor} · ${nextSize}) [Exchange]`,
+                  sku: `${targetItem.product_id || "AVS"}-EXC`,
+                  units: qty,
+                  price: Number(targetItem.unit_price || 0),
+                },
+              ]
+            : undefined,
+        }),
+        createShiprocketReversePickup(order as Order, {
+          itemName: `${targetItem?.product_name || "Avsaraa Piece"} (${targetItem?.color || "Default"} · ${targetItem?.size || "Standard"}) [Reverse Pickup]`,
+          sku: `${targetItem?.product_id || "AVS"}-RET`,
+          units: qty,
+          price: Number(targetItem?.unit_price || order.total_amount || 1000),
+        }),
+      ]);
+      shiprocketResult = forwardRes;
+      reversePickupResult = reverseRes;
     }
 
-    const approveNote = `\n[Exchange Approved on ${new Date().toLocaleDateString("en-IN")}] Replacement: ${nextColor} · ${nextSize}${shiprocketResult?.awbCode ? ` | AWB: ${shiprocketResult.awbCode}` : ""}${admin_notes ? ` | ${admin_notes.trim()}` : ""}`;
+    const approveNote = `\n[Exchange Approved on ${new Date().toLocaleDateString("en-IN")}] Replacement: ${nextColor} · ${nextSize}${shiprocketResult?.awbCode ? ` | AWB: ${shiprocketResult.awbCode}` : ""}${reversePickupResult?.awbCode ? ` | Reverse Pickup AWB: ${reversePickupResult.awbCode}` : ""}${admin_notes ? ` | ${admin_notes.trim()}` : ""}`;
 
     const { data: updatedOrder, error: approveErr } = await supabase
       .from("orders")
@@ -439,6 +459,9 @@ export async function PATCH(
             shiprocket_shipment_id: shiprocketResult?.shipmentId || null,
             shiprocket_awb: shiprocketResult?.awbCode || null,
             shiprocket_label_url: shiprocketResult?.labelUrl || null,
+            reverse_pickup_order_id: reversePickupResult?.returnOrderId || null,
+            reverse_pickup_shipment_id: reversePickupResult?.shipmentId || null,
+            reverse_pickup_awb: reversePickupResult?.awbCode || null,
           },
         },
         notes: order.notes ? `${order.notes}${approveNote}` : approveNote.trim(),
@@ -485,10 +508,23 @@ export async function PATCH(
       }).catch(() => {});
     }
 
+    await recordAdminAuditLog(supabase, {
+      actorEmail: auth.user?.email,
+      action: "exchange.approve",
+      entityType: "exchange",
+      entityId: order.id,
+      summary: `Approved 7-day exchange for #${order.order_number} -> ${nextColor} · ${nextSize}`,
+      metadata: {
+        forwardAwb: shiprocketResult?.awbCode || null,
+        reversePickupAwb: reversePickupResult?.awbCode || null,
+      },
+    });
+
     return NextResponse.json({
       success: true,
-      message: `Exchange approved (${nextColor} · ${nextSize})${shiprocketResult?.awbCode ? ` & Shiprocket AWB ${shiprocketResult.awbCode} generated` : ""}.`,
+      message: `Exchange approved (${nextColor} · ${nextSize})${shiprocketResult?.awbCode ? ` & Shiprocket AWB ${shiprocketResult.awbCode} generated` : ""}${reversePickupResult?.awbCode ? ` · Reverse pickup AWB ${reversePickupResult.awbCode}` : ""}.`,
       shiprocket: shiprocketResult,
+      reversePickup: reversePickupResult,
       order: sanitizeOrderSnapshot(updatedOrder),
     });
   } catch (err: unknown) {

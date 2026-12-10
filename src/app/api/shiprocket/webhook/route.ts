@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import {
-  processedWebhooksMemory,
   markWebhookProcessed,
   mapShiprocketStatusToOrderStatus,
+  claimWebhookEventDb,
 } from "@/lib/webhooks";
+import { reportCriticalError } from "@/lib/monitoring";
 import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 
 function timingSafeMatch(a: string, b: string): boolean {
@@ -85,34 +86,19 @@ export async function POST(request: Request) {
       event.event_id || (fallbackParts.length >= 2 ? fallbackParts.join(":") : `ship_${deterministicHash}`)
     );
 
-    // Deduplication via in-memory and database
-    if (processedWebhooksMemory.has(eventId)) {
+    // Database-first idempotency guard
+    const adminClient = getAdminSupabaseClient();
+    const claim = await claimWebhookEventDb(adminClient, {
+      webhookId: eventId,
+      source: "shiprocket",
+      payload: event,
+    });
+    if (claim.alreadyProcessed) {
       return NextResponse.json({
         success: true,
-        message: "Duplicate Shiprocket event acknowledged.",
+        message: "Duplicate Shiprocket event handled.",
         eventId,
       });
-    }
-
-    const adminClient = getAdminSupabaseClient();
-    try {
-      const { error: dedupErr } = await adminClient.from("processed_webhooks").insert({
-        webhook_id: eventId,
-        source: "shiprocket",
-        payload: event,
-        processed_at: new Date().toISOString(),
-      });
-
-      if (dedupErr && dedupErr.code === "23505") {
-        markWebhookProcessed(eventId);
-        return NextResponse.json({
-          success: true,
-          message: "Duplicate Shiprocket event handled.",
-          eventId,
-        });
-      }
-    } catch {
-      // Memory fallback
     }
 
     // Map Shiprocket status to Avsaraa order_status using safe exact/negative-aware mapper
@@ -205,7 +191,12 @@ export async function POST(request: Request) {
       eventId,
     });
   } catch (err: unknown) {
-    console.error("Shiprocket webhook error:", err);
+    await reportCriticalError({
+      scope: "shiprocket.webhook",
+      severity: "critical",
+      message: "Unhandled exception in Shiprocket webhook handler",
+      error: err,
+    });
     return NextResponse.json({ success: false, error: "Webhook processing failed." }, { status: 500 });
   }
 }

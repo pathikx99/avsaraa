@@ -3,6 +3,8 @@ import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
+import { reportCriticalError } from "@/lib/monitoring";
 
 /**
  * Admin-only Refund / Store Credit issuance for Cancelled Prepaid Orders.
@@ -106,6 +108,14 @@ export async function POST(request: Request) {
         .select("*, order_items (*), payments (*)")
         .maybeSingle();
 
+      await recordAdminAuditLog(supabase, {
+        actorEmail: auth.user?.email,
+        action: "order.refund.store_credit",
+        entityType: "order",
+        entityId: order.id,
+        summary: `Issued ₹${refundAmount} store credit (${creditCode}) for cancelled order #${order.order_number}`,
+      });
+
       return NextResponse.json({
         success: true,
         mode: "store_credit",
@@ -178,6 +188,14 @@ export async function POST(request: Request) {
       .update({ status: "Refunded" })
       .eq("id", paidPayment.id);
 
+    await recordAdminAuditLog(supabase, {
+      actorEmail: auth.user?.email,
+      action: "order.refund.razorpay",
+      entityType: "order",
+      entityId: order.id,
+      summary: `Issued ₹${refundAmount} Razorpay refund (${rzpJson?.id || "processed"}) for cancelled order #${order.order_number}`,
+    });
+
     return NextResponse.json({
       success: true,
       mode: "razorpay",
@@ -186,7 +204,12 @@ export async function POST(request: Request) {
       order: updatedOrder,
     });
   } catch (err: unknown) {
-    console.error("Admin order refund error:", err);
+    await reportCriticalError({
+      scope: "admin.orders.refund",
+      severity: "critical",
+      message: "Unhandled error processing admin refund",
+      error: err,
+    });
     return NextResponse.json({ success: false, error: "Failed to process refund." }, { status: 500 });
   }
 }

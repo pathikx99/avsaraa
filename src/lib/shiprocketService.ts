@@ -1,5 +1,6 @@
 import "server-only";
 import type { Order } from "@/types/order";
+import { reportCriticalError } from "@/lib/monitoring";
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
 
@@ -10,6 +11,16 @@ export interface ShiprocketShipmentResult {
   awbCode?: string;
   courierName?: string;
   labelUrl?: string;
+  message: string;
+}
+
+export interface ShiprocketReversePickupResult {
+  success: boolean;
+  configured: boolean;
+  returnOrderId?: string | number;
+  shipmentId?: string | number;
+  awbCode?: string;
+  courierName?: string;
   message: string;
 }
 
@@ -199,10 +210,152 @@ export async function createShiprocketShipment(
         : `Shiprocket shipment #${shipmentId} created (assign AWB in Shiprocket once wallet/courier is ready).`,
     };
   } catch (err) {
+    await reportCriticalError({
+      scope: "shiprocket.create_shipment",
+      message: "Unhandled error while creating Shiprocket forward shipment",
+      error: err,
+      meta: { orderNumber: order.order_number, isExchange: Boolean(options?.isExchange) },
+    });
     return {
       success: false,
       configured: true,
       message: err instanceof Error ? err.message : "Shiprocket shipment error.",
+    };
+  }
+}
+
+/**
+ * Creates a Shiprocket reverse pickup return shipment so original items are collected from customer
+ * automatically when an exchange is approved.
+ */
+export async function createShiprocketReversePickup(
+  order: Order,
+  options?: { itemName?: string; sku?: string; units?: number; price?: number }
+): Promise<ShiprocketReversePickupResult> {
+  const auth = await authenticateShiprocket();
+  if (!auth.configured || !auth.token) {
+    return {
+      success: false,
+      configured: auth.configured,
+      message: auth.error || "Shiprocket is not configured.",
+    };
+  }
+
+  const snap = order.shipping_address_snapshot;
+  const fullName = (snap?.recipient_name || "Avsaraa Customer").trim();
+  const [firstName, ...restName] = fullName.split(" ");
+  const lastName = restName.join(" ") || "-";
+  const cleanPhone = String(snap?.phone_number || "9999999999").replace(/\D/g, "").slice(-10) || "9999999999";
+
+  const firstItem = order.order_items?.[0];
+  const itemName = options?.itemName || firstItem?.product_name || `Avsaraa Exchange Pickup #${order.order_number}`;
+  const itemSku = options?.sku || `${firstItem?.product_id || "AVS"}-RET`;
+  const units = Math.max(1, Number(options?.units || firstItem?.quantity || 1));
+  const sellingPrice = Math.max(1, Number(options?.price || firstItem?.unit_price || order.total_amount || 1000));
+
+  try {
+    const res = await fetch("https://apiv2.shiprocket.in/v1/external/orders/create/return", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        order_id: `${order.order_number}-RET-${Date.now().toString().slice(-4)}`,
+        order_date: new Date().toISOString().slice(0, 10),
+        pickup_customer_name: firstName,
+        pickup_last_name: lastName,
+        pickup_address: snap?.address_line1 || "Customer Address",
+        pickup_address_2: snap?.address_line2 || "",
+        pickup_city: snap?.city || "Surat",
+        pickup_state: snap?.state || "Gujarat",
+        pickup_country: snap?.country || "India",
+        pickup_pincode: snap?.postal_code || "395007",
+        pickup_email: snap?.email || "orders@avsaraa.in",
+        pickup_phone: cleanPhone,
+        shipping_customer_name: process.env.SHIPROCKET_PICKUP_NAME || "Avsaraa Atelier",
+        shipping_address: process.env.SHIPROCKET_PICKUP_ADDRESS || "Avsaraa Studio Warehouse",
+        shipping_city: process.env.SHIPROCKET_PICKUP_CITY || "Surat",
+        shipping_pincode: process.env.SHIPROCKET_PICKUP_PINCODE || "395007",
+        shipping_country: "India",
+        shipping_state: process.env.SHIPROCKET_PICKUP_STATE || "Gujarat",
+        shipping_email: process.env.ADMIN_NOTIFICATION_EMAIL || "orders@avsaraa.in",
+        shipping_phone: process.env.SHIPROCKET_PICKUP_PHONE || "9999999999",
+        order_items: [
+          {
+            name: itemName,
+            sku: itemSku,
+            units,
+            selling_price: sellingPrice,
+          },
+        ],
+        payment_method: "Prepaid",
+        sub_total: sellingPrice,
+        length: 34,
+        breadth: 26,
+        height: 6,
+        weight: 0.65,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || (!data?.shipment_id && !data?.order_id)) {
+      return {
+        success: false,
+        configured: true,
+        message: data?.message || `Shiprocket reverse pickup failed (${res.status}).`,
+      };
+    }
+
+    const shipmentId = data.shipment_id;
+    let awbCode = data.awb_code ? String(data.awb_code) : undefined;
+    let courierName = data.courier_name ? String(data.courier_name) : undefined;
+
+    if (shipmentId && !awbCode) {
+      try {
+        const awbRes = await fetch("https://apiv2.shiprocket.in/v1/external/courier/assign/awb", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${auth.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ shipment_id: shipmentId, is_return: 1 }),
+          signal: AbortSignal.timeout(8000),
+        });
+        const awbData = await awbRes.json().catch(() => ({}));
+        const assigned = awbData?.response?.data;
+        if (assigned?.awb_code) {
+          awbCode = String(assigned.awb_code);
+          courierName = assigned.courier_name ? String(assigned.courier_name) : courierName;
+        }
+      } catch {
+        // Optional reverse AWB generation
+      }
+    }
+
+    return {
+      success: true,
+      configured: true,
+      returnOrderId: data.order_id,
+      shipmentId,
+      awbCode,
+      courierName: courierName || "Shiprocket Reverse Express",
+      message: awbCode
+        ? `Reverse pickup scheduled (AWB ${awbCode}).`
+        : `Reverse pickup order #${data.order_id || shipmentId} scheduled.`,
+    };
+  } catch (err) {
+    await reportCriticalError({
+      scope: "shiprocket.create_reverse_pickup",
+      message: "Unhandled error while creating Shiprocket reverse pickup",
+      error: err,
+      meta: { orderNumber: order.order_number },
+    });
+    return {
+      success: false,
+      configured: true,
+      message: err instanceof Error ? err.message : "Shiprocket reverse pickup error.",
     };
   }
 }

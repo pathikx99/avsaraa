@@ -5,6 +5,7 @@ import path from "path";
 import { validateProductVariantForCheckout } from "../../src/lib/variantValidation.ts";
 import { normalizePhoneNumber } from "../../src/lib/phoneUtils.ts";
 import { getClientIp } from "../../src/lib/requestIp.ts";
+import { claimWebhookEventDb, clearProcessedWebhooks } from "../../src/lib/webhooks.ts";
 
 describe("Features & Security Unit Regression Suite", () => {
   describe("1. Variant & Publish Status Checkout Validation", () => {
@@ -121,6 +122,7 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.match(src, /daysSinceDelivery\s*>\s*7/);
       assert.match(src, /deductInventory/);
       assert.match(src, /createShiprocketShipment/);
+      assert.match(src, /createShiprocketReversePickup/);
       assert.match(src, /no return\/refund option/i);
     });
 
@@ -131,6 +133,55 @@ describe("Features & Security Unit Regression Suite", () => {
       );
       assert.equal(src.includes("gmail.com"), false);
       assert.match(src, /process\.env\?\.ADMIN_EMAIL/);
+    });
+  });
+
+  describe("5. DB-First Webhook Dedup, Zero-Rupee Checkout & Rich Product SEO", () => {
+    test("claimWebhookEventDb deduplicates via Postgres 23505 unique constraint and fast-path cache", async () => {
+      clearProcessedWebhooks();
+      let inserts = 0;
+      const mockDb = {
+        from: () => ({
+          insert: async () => {
+            inserts++;
+            if (inserts > 1) return { error: { code: "23505", message: "duplicate" } };
+            return { error: null };
+          },
+        }),
+      };
+
+      const first = await claimWebhookEventDb(mockDb, { webhookId: "evt_unique_1", source: "razorpay" });
+      assert.equal(first.alreadyProcessed, false);
+      assert.equal(first.claimed, true);
+
+      const second = await claimWebhookEventDb(mockDb, { webhookId: "evt_unique_1", source: "razorpay" });
+      assert.equal(second.alreadyProcessed, true);
+      assert.equal(second.claimed, false);
+
+      // Simulate fresh worker memory seeing same DB 23505 conflict
+      clearProcessedWebhooks();
+      const third = await claimWebhookEventDb(mockDb, { webhookId: "evt_unique_1", source: "razorpay" });
+      assert.equal(third.alreadyProcessed, true);
+    });
+
+    test("Zero-rupee full gift card orders mark Confirmed + Paid immediately", () => {
+      const ordersSrc = fs.readFileSync(path.resolve("src/app/api/orders/route.ts"), "utf-8");
+      assert.match(ordersSrc, /isZeroPayable\s*=\s*financials\.totalAmount\s*===\s*0/);
+      assert.match(ordersSrc, /if\s*\(isCOD\s*\|\|\s*isZeroPayable\)/);
+    });
+
+    test("Product detail JSON-LD includes MerchantReturnPolicy and AggregateRating support", () => {
+      const pageSrc = fs.readFileSync(path.resolve("src/app/products/[id]/page.tsx"), "utf-8");
+      assert.match(pageSrc, /hasMerchantReturnPolicy/);
+      assert.match(pageSrc, /merchantReturnDays:\s*7/);
+      assert.match(pageSrc, /AggregateRating/);
+    });
+
+    test("Unified schema.sql includes gift_cards, abandoned_cart_reminders, and admin_audit_logs", () => {
+      const sqlSrc = fs.readFileSync(path.resolve("supabase/schema.sql"), "utf-8");
+      assert.match(sqlSrc, /CREATE TABLE IF NOT EXISTS public\.gift_cards/);
+      assert.match(sqlSrc, /CREATE TABLE IF NOT EXISTS public\.abandoned_cart_reminders/);
+      assert.match(sqlSrc, /CREATE TABLE IF NOT EXISTS public\.admin_audit_logs/);
     });
   });
 });

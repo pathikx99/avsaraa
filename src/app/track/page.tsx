@@ -32,6 +32,14 @@ interface TrackedOrder {
   courier_partner: string;
   tracking_number?: string;
   estimated_delivery?: string;
+  delivered_at?: string | null;
+  exchange_days_remaining?: number | null;
+  exchange_request?: {
+    status?: string;
+    requested_replacement?: string;
+    approved_color?: string;
+    approved_size?: string;
+  } | null;
   etd?: string;
   destination_city: string;
   destination_postal_code: string;
@@ -781,6 +789,66 @@ function OrderTrackingContent() {
               </div>
             )}
           </div>
+
+          {/* 7-Day Exchange Window Countdown & Status Banner */}
+          {(trackedOrder.order_status === "Delivered" ||
+            trackedOrder.order_status === "Exchange Requested" ||
+            trackedOrder.order_status === "Exchanged") && (() => {
+            const daysRemaining =
+              typeof trackedOrder.exchange_days_remaining === "number"
+                ? trackedOrder.exchange_days_remaining
+                : 7;
+            const isWindowOpen = trackedOrder.order_status === "Delivered" && daysRemaining > 0;
+
+            return (
+              <div
+                style={{
+                  marginBottom: "26px",
+                  padding: "16px 18px",
+                  borderRadius: "14px",
+                  backgroundColor: isWindowOpen ? "#FFFBEB" : "#FAF7F2",
+                  border: isWindowOpen ? "1px solid #FDE68A" : "1px solid #E6DACF",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#261B13" }}>
+                    {trackedOrder.order_status === "Exchanged"
+                      ? `✓ Exchange Completed (${trackedOrder.exchange_request?.approved_color || ""} ${trackedOrder.exchange_request?.approved_size || ""})`
+                      : trackedOrder.order_status === "Exchange Requested"
+                      ? `⏳ 7-Day Exchange Requested (${trackedOrder.exchange_request?.requested_replacement || "Pending Admin Review"})`
+                      : isWindowOpen
+                      ? `🔄 7-Day Exchange Window Active · ${daysRemaining} day${daysRemaining === 1 ? "" : "s"} remaining`
+                      : "7-Day Exchange Window Closed"}
+                  </div>
+                  <div style={{ fontSize: "12px", color: "#6E5B4E", marginTop: "3px" }}>
+                    Exchanges only for colour or size within 7 days of delivery · No returns/refunds.
+                  </div>
+                </div>
+                {isWindowOpen && (
+                  <Link
+                    href="/account?tab=orders"
+                    style={{
+                      padding: "8px 14px",
+                      borderRadius: "8px",
+                      backgroundColor: "#261B13",
+                      color: "#FAF7F2",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      textDecoration: "none",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Request 7-Day Exchange →
+                  </Link>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Real-time Activity Checkpoints Timeline */}
           {trackedOrder.activities && trackedOrder.activities.length > 0 && (

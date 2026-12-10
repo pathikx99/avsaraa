@@ -48,9 +48,34 @@ interface AddressItem {
 
 export default function AccountPage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"profile" | "orders" | "addresses" | "products" | "support">("profile");
+  const [activeTab, setActiveTab] = useState<"profile" | "orders" | "wallet" | "addresses" | "products" | "support">("profile");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  const [walletData, setWalletData] = useState<{
+    rewardPoints: number;
+    membershipTier: string;
+    giftCards: Array<{
+      id: string;
+      code: string;
+      initial_balance: number;
+      balance: number;
+      is_active: boolean;
+      expires_at: string | null;
+      notes: string | null;
+      created_at: string;
+    }>;
+    ledger: Array<{
+      order_id: string;
+      order_number: string;
+      total_amount: number;
+      payment_status: string;
+      points_earned: number;
+      points_redeemed: number;
+      created_at: string;
+    }>;
+  } | null>(null);
+  const [loadingWallet, setLoadingWallet] = useState(false);
 
   // Authenticated User State
   const [authUser, setAuthUser] = useState<{ id: string; email?: string } | null>(null);
@@ -223,16 +248,29 @@ export default function AccountPage() {
         setProducts([]);
       }
 
-      // 4. Fetch Patron Orders & Body Profiles
+      // 4. Fetch Patron Orders, Wallet & Body Profiles
       try {
         setLoadingOrders(true);
-        const [ordRes, profApiRes] = await Promise.all([
+        setLoadingWallet(true);
+        const [ordRes, profApiRes, walletRes] = await Promise.all([
           fetch("/api/orders"),
           fetch("/api/customer/profile"),
+          fetch("/api/customer/wallet"),
         ]);
         const ordData = await ordRes.json();
         if (ordData.success && Array.isArray(ordData.orders)) {
           setOrders(ordData.orders);
+        }
+        if (walletRes.ok) {
+          const wJson = await walletRes.json();
+          if (wJson.success) {
+            setWalletData({
+              rewardPoints: Number(wJson.rewardPoints || 0),
+              membershipTier: wJson.membershipTier || "Standard",
+              giftCards: Array.isArray(wJson.giftCards) ? wJson.giftCards : [],
+              ledger: Array.isArray(wJson.ledger) ? wJson.ledger : [],
+            });
+          }
         }
         if (profApiRes.ok) {
           const profApiData = await profApiRes.json();
@@ -261,6 +299,7 @@ export default function AccountPage() {
         console.warn("Orders fetch warning:", ordErr);
       } finally {
         setLoadingOrders(false);
+        setLoadingWallet(false);
       }
     } catch (err) {
       console.error("Error loading account data:", err);
@@ -274,6 +313,14 @@ export default function AccountPage() {
 
     async function checkAuth() {
       try {
+        try {
+          const tabParam = new URLSearchParams(window.location.search).get("tab");
+          if (tabParam && ["profile", "orders", "wallet", "addresses", "products", "support"].includes(tabParam)) {
+            if (isMounted) setActiveTab(tabParam as typeof activeTab);
+          }
+        } catch {
+          // ignore
+        }
         const {
           data: { session },
         } = await supabase.auth.getSession();
@@ -1084,6 +1131,7 @@ export default function AccountPage() {
             {[
               { id: "profile", label: "My Profile" },
               { id: "orders", label: `My Orders (${orders.length})` },
+              { id: "wallet", label: `Rewards & Wallet (${walletData?.rewardPoints ?? profile?.reward_points ?? 0} pts)` },
               { id: "addresses", label: `Addresses (${addresses.length})` },
               ...(isSuperAdmin ? [{ id: "products", label: `Catalog (${products.length})` }] : []),
               { id: "support", label: "Help & Support" },
@@ -1157,6 +1205,7 @@ export default function AccountPage() {
               {[
                 { id: "profile", label: "My Profile", icon: "✦" },
                 { id: "orders", label: `My Orders (${orders.length})`, icon: "🛍️" },
+                { id: "wallet", label: "Rewards & Store Credit", icon: "🎁" },
                 { id: "addresses", label: `Addresses (${addresses.length})`, icon: "📍" },
                 ...(isSuperAdmin ? [{ id: "products", label: `Catalog (${products.length})`, icon: "👗" }] : []),
                 { id: "support", label: "Help & Support", icon: "💬" },
@@ -1694,6 +1743,157 @@ export default function AccountPage() {
                 onOrdersUpdate={(updated) => setOrders(updated)}
                 showToast={showToast}
               />
+            )}
+
+            {/* 2B. REWARDS & STORE CREDIT WALLET TAB */}
+            {activeTab === "wallet" && (
+              <div className="fade-in-up" style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+                <div>
+                  <span style={{ fontSize: "11px", color: "#866951", fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", display: "block" }}>
+                    LOYALTY &amp; STORE CREDIT
+                  </span>
+                  <h3 style={{ fontFamily: "var(--font-serif)", fontSize: "24px", color: "#261B13", margin: "2px 0 0" }}>
+                    Rewards &amp; Gift Card Wallet
+                  </h3>
+                </div>
+
+                {loadingWallet ? (
+                  <div style={{ padding: "28px", backgroundColor: "#FFFFFF", borderRadius: "14px", border: "1px solid #E8DED3", color: "#866951", fontSize: "13.5px" }}>
+                    Loading your rewards balance and gift cards...
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "14px" }}>
+                      <div style={{ backgroundColor: "#261B13", color: "#FAF7F2", borderRadius: "16px", padding: "20px" }}>
+                        <div style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#C5A059", fontWeight: 700 }}>
+                          Available Reward Points
+                        </div>
+                        <div style={{ fontSize: "30px", fontWeight: 700, marginTop: "6px" }}>
+                          {(walletData?.rewardPoints ?? profile?.reward_points ?? 0).toLocaleString("en-IN")} pts
+                        </div>
+                        <div style={{ fontSize: "12px", color: "#DFD2C4", marginTop: "4px" }}>
+                          Worth ₹{(walletData?.rewardPoints ?? profile?.reward_points ?? 0).toLocaleString("en-IN")} (redeem up to 50% at checkout)
+                        </div>
+                      </div>
+
+                      <div style={{ backgroundColor: "#FFFFFF", borderRadius: "16px", padding: "20px", border: "1px solid #E8DED3" }}>
+                        <div style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951", fontWeight: 700 }}>
+                          Membership Tier
+                        </div>
+                        <div style={{ fontSize: "24px", fontWeight: 700, color: "#261B13", marginTop: "6px" }}>
+                          {walletData?.membershipTier || profile?.membership_tier || "Standard"}
+                        </div>
+                        <div style={{ fontSize: "12px", color: "#6E5B4E", marginTop: "4px" }}>
+                          Earn 1 Reward Point per ₹100 on every paid order
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Digital Gift Cards / Store Credit */}
+                    <div style={{ backgroundColor: "#FFFFFF", borderRadius: "16px", padding: "20px", border: "1px solid #E8DED3" }}>
+                      <h4 style={{ fontSize: "14px", fontWeight: 700, color: "#261B13", margin: "0 0 12px" }}>
+                        Digital Gift Cards &amp; Store Credit ({walletData?.giftCards.length || 0})
+                      </h4>
+                      {!walletData?.giftCards.length ? (
+                        <div style={{ fontSize: "13px", color: "#6E5B4E" }}>
+                          No gift cards or store credit vouchers assigned to your email yet.
+                        </div>
+                      ) : (
+                        <div style={{ display: "grid", gap: "10px" }}>
+                          {walletData.giftCards.map((gc) => (
+                            <div
+                              key={gc.id}
+                              style={{
+                                padding: "12px 14px",
+                                borderRadius: "10px",
+                                backgroundColor: "#FAF7F2",
+                                border: "1px solid #E8DED3",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "10px",
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: "14px", color: "#261B13" }}>
+                                  {gc.code}
+                                </div>
+                                <div style={{ fontSize: "12px", color: "#6E5B4E", marginTop: "2px" }}>
+                                  Balance: <strong>₹{Number(gc.balance || 0).toLocaleString("en-IN")}</strong> / ₹{Number(gc.initial_balance || 0).toLocaleString("en-IN")} ·{" "}
+                                  <span style={{ color: gc.is_active && gc.balance > 0 ? "#0F7A50" : "#866951", fontWeight: 600 }}>
+                                    {gc.is_active && gc.balance > 0 ? "Active" : "Used / Paused"}
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(gc.code);
+                                  showToast(`Copied gift card code ${gc.code}!`);
+                                }}
+                                style={{
+                                  padding: "6px 12px",
+                                  borderRadius: "7px",
+                                  border: "1px solid #261B13",
+                                  backgroundColor: "#FFFFFF",
+                                  color: "#261B13",
+                                  fontSize: "11.5px",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Copy Code
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Points Activity Ledger */}
+                    <div style={{ backgroundColor: "#FFFFFF", borderRadius: "16px", padding: "20px", border: "1px solid #E8DED3" }}>
+                      <h4 style={{ fontSize: "14px", fontWeight: 700, color: "#261B13", margin: "0 0 12px" }}>
+                        Points History by Order
+                      </h4>
+                      {!walletData?.ledger.length ? (
+                        <div style={{ fontSize: "13px", color: "#6E5B4E" }}>
+                          Place your first order to start earning Avsaraa Reward Points.
+                        </div>
+                      ) : (
+                        <div style={{ overflowX: "auto" }}>
+                          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12.5px", textAlign: "left" }}>
+                            <thead>
+                              <tr style={{ borderBottom: "1px solid #E8DED3", color: "#866951" }}>
+                                <th style={{ padding: "8px 10px" }}>Order #</th>
+                                <th style={{ padding: "8px 10px" }}>Date</th>
+                                <th style={{ padding: "8px 10px" }}>Order Total</th>
+                                <th style={{ padding: "8px 10px" }}>Earned</th>
+                                <th style={{ padding: "8px 10px" }}>Redeemed</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {walletData.ledger.map((row) => (
+                                <tr key={row.order_id} style={{ borderBottom: "1px solid #F3ECE1" }}>
+                                  <td style={{ padding: "8px 10px", fontWeight: 700, color: "#261B13" }}>{row.order_number}</td>
+                                  <td style={{ padding: "8px 10px", color: "#6E5B4E" }}>{new Date(row.created_at).toLocaleDateString("en-IN")}</td>
+                                  <td style={{ padding: "8px 10px", color: "#261B13" }}>₹{row.total_amount.toLocaleString("en-IN")}</td>
+                                  <td style={{ padding: "8px 10px", color: "#0F7A50", fontWeight: 700 }}>
+                                    {row.points_earned > 0 ? `+${row.points_earned} pts` : "—"}
+                                  </td>
+                                  <td style={{ padding: "8px 10px", color: "#866951", fontWeight: 600 }}>
+                                    {row.points_redeemed > 0 ? `-${row.points_redeemed} pts` : "—"}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             )}
             {/* 3. SAVED ADDRESSES TAB */}
             {activeTab === "addresses" && (
