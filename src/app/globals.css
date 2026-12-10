@@ -3881,10 +3881,10 @@ body {
   display: block;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 960px) {
   .admin-workspace-shell {
-    grid-template-columns: 236px minmax(0, 1fr);
-    gap: 24px;
+    grid-template-columns: 212px minmax(0, 1fr);
+    gap: 20px;
   }
   .admin-sidebar {
     display: flex;
@@ -3900,6 +3900,13 @@ body {
   }
   .admin-mobile-tabs-bar {
     display: none;
+  }
+}
+
+@media (min-width: 1180px) {
+  .admin-workspace-shell {
+    grid-template-columns: 236px minmax(0, 1fr);
+    gap: 24px;
   }
 }
 
@@ -4255,6 +4262,12 @@ body {
 .admin-tabs-scroll > button {
   flex: 0 0 auto;
   scroll-snap-align: start;
+}
+@media (min-width: 640px) {
+  .admin-mobile-tabs-bar .admin-tabs-scroll {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
 }
 .admin-tabs-scroll > button:focus-visible,
 .admin-table-wrap:focus-visible {

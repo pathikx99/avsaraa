@@ -183,5 +183,20 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.match(sqlSrc, /CREATE TABLE IF NOT EXISTS public\.abandoned_cart_reminders/);
       assert.match(sqlSrc, /CREATE TABLE IF NOT EXISTS public\.admin_audit_logs/);
     });
+
+    test("GET /api/orders/[id] closes unauthenticated Order Existence Oracle and drops raw ?contact= access", () => {
+      const ordersIdSrc = fs.readFileSync(path.resolve("src/app/api/orders/[id]/route.ts"), "utf-8");
+      const preAuthIdx = ordersIdSrc.indexOf("!isAdmin && !user && guestCookieIds.length === 0 && !proofTokenParam");
+      const dbQueryIdx = ordersIdSrc.indexOf('.from("orders")');
+      assert.ok(preAuthIdx !== -1 && dbQueryIdx !== -1 && preAuthIdx < dbQueryIdx);
+      assert.doesNotMatch(ordersIdSrc, /isContactVerified/);
+    });
+
+    test("Order tracking route validates unauthenticated contact before DB lookup to block order enumeration", () => {
+      const trackSrc = fs.readFileSync(path.resolve("src/app/api/order/track/route.ts"), "utf-8");
+      const preGuardIdx = trackSrc.indexOf("if (!authenticatedUserId && !rawContact)");
+      const dbQueryIdx = trackSrc.indexOf('.from("orders")');
+      assert.ok(preGuardIdx !== -1 && dbQueryIdx !== -1 && preGuardIdx < dbQueryIdx);
+    });
   });
 });

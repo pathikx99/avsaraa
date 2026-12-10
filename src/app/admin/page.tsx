@@ -4337,7 +4337,7 @@ export default function AdminDashboardPage() {
                 </div>
                 <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Phone Number:</span>
-                  <span className="admin-kv-val" style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.phone_number || "+91 98765 43210"}</span>
+                  <span className="admin-kv-val" style={{ fontWeight: 600, color: "#261B13" }}>{superAdmin.phone_number || "Not set"}</span>
                 </div>
                 <div className="admin-kv-row">
                   <span style={{ color: "#866951" }}>Department:</span>

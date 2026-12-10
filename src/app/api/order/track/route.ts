@@ -23,6 +23,18 @@ async function processTrackingRequest(rawOrderId: string, rawContact: string) {
     // Unauthenticated caller
   }
 
+  // Prevent unauthenticated Order Existence Oracle (404 vs 400):
+  // reject missing verification contact before querying Postgres.
+  if (!authenticatedUserId && !rawContact) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Please enter your registered phone number or email address for parcel security verification.",
+      },
+      { status: 400 }
+    );
+  }
+
   let query = adminClient
     .from("orders")
     .select(`
@@ -79,9 +91,9 @@ async function processTrackingRequest(rawOrderId: string, rawContact: string) {
       return NextResponse.json(
         {
           success: false,
-          error: "Please enter your registered phone number or email address for parcel security verification.",
+          error: "No matching order found with the provided details. Please verify your order ID and contact information.",
         },
-        { status: 400 }
+        { status: 404 }
       );
     }
 

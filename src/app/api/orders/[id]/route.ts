@@ -48,6 +48,21 @@ export async function GET(
     const adminAuth = await authenticateAdminRequest();
     const isAdmin = Boolean(adminAuth.authorized);
 
+    const { searchParams } = new URL(request.url);
+    const guestCookieIds = verifyGuestOrderAccessToken(
+      readCookieFromRequest(request, GUEST_ORDER_COOKIE_NAME)
+    );
+    const proofTokenParam = (searchParams.get("token") || headerList.get("x-order-token") || "").trim();
+
+    // Pre-lookup authorization gate prevents Order Existence Oracle (404 vs 401)
+    // and blocks raw unauthenticated ?contact= probing on GET /api/orders/[id].
+    if (!isAdmin && !user && guestCookieIds.length === 0 && !proofTokenParam) {
+      return NextResponse.json(
+        { success: false, message: "Unauthorized: Order access requires sign-in or verified order token." },
+        { status: 401 }
+      );
+    }
+
     const supabase = getAdminSupabaseClient();
 
     // Query order with items and payments
@@ -69,6 +84,12 @@ export async function GET(
     const { data: order, error } = await query.maybeSingle();
 
     if (error || !order) {
+      if (!isAdmin && !user) {
+        return NextResponse.json(
+          { success: false, message: "Unauthorized: Order access requires sign-in or verified order token." },
+          { status: 401 }
+        );
+      }
       return NextResponse.json(
         { success: false, message: "Order not found" },
         { status: 404 }
@@ -78,7 +99,8 @@ export async function GET(
     // 2. Strict Access Control & IDOR Protection:
     // a) Admin has full access
     // b) Authenticated order owner has full access
-    // c) Guest order: if matching contact provided in query/header, grant full access; otherwise return masked PII summary
+    // c) Guest order: requires signed avsaraa_guest_orders HttpOnly cookie (full summary)
+    //    or OTP-verified contact proof token (masked summary). Raw ?contact= alone is rejected.
     const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
     const isOwner = Boolean(user && user.id === order.user_id);
     const isGuestOrder = Boolean(
@@ -86,24 +108,10 @@ export async function GET(
       order.shipping_address_snapshot?.is_guest === true
     );
 
-    if (!isAdmin && !isOwner && !isGuestOrder) {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized: Access to this order is restricted." },
-        { status: user ? 403 : 401 }
-      );
-    }
-
-    // Contact / signed guest token verification for guest orders
-    const { searchParams } = new URL(request.url);
-    const contactParam = (searchParams.get("contact") || headerList.get("x-order-contact") || "").trim().toLowerCase();
-    const guestCookieIds = verifyGuestOrderAccessToken(
-      readCookieFromRequest(request, GUEST_ORDER_COOKIE_NAME)
-    );
     const hasSignedGuestSession =
       isGuestOrder &&
       (guestCookieIds.includes(order.id) || guestCookieIds.includes(order.order_number));
 
-    const proofTokenParam = (searchParams.get("token") || headerList.get("x-order-token") || "").trim();
     const snap = order.shipping_address_snapshot || {};
     let hasVerifiedContactToken = false;
     if (proofTokenParam) {
@@ -114,23 +122,17 @@ export async function GET(
       }
     }
 
-    let isContactVerified = false;
-    if (contactParam) {
-      const orderPhone = String(snap.phone_number || "").replace(/\D/g, "");
-      const orderEmail = String(snap.email || "").toLowerCase().trim();
-      const inputDigits = contactParam.replace(/\D/g, "");
-
-      if (inputDigits.length >= 10 && orderPhone) {
-        isContactVerified = orderPhone.slice(-10) === inputDigits.slice(-10);
-      } else if (orderEmail && orderEmail === contactParam) {
-        isContactVerified = true;
+    if (!isAdmin && !isOwner && !hasSignedGuestSession && !hasVerifiedContactToken) {
+      if (!user) {
+        return NextResponse.json(
+          { success: false, message: "Unauthorized: Order access requires sign-in or verified order token." },
+          { status: 401 }
+        );
       }
-    }
-
-    if (isGuestOrder && !isAdmin && !isOwner && !hasSignedGuestSession && !hasVerifiedContactToken && !isContactVerified) {
+      // Return 404 (same as missing order) so signed-in non-owners cannot probe order UUIDs
       return NextResponse.json(
-        { success: false, message: "Unauthorized: Order access requires sign-in or matching order verification." },
-        { status: 401 }
+        { success: false, message: "Order not found" },
+        { status: 404 }
       );
     }
 

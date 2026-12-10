@@ -267,8 +267,18 @@ export default function CustomersAdminTab({
                         </div>
                       </td>
 
-                      <td style={{ padding: "12px 12px", color: "#543E2E", overflowWrap: "anywhere" }}>
-                        <div>{customer.email || "—"}</div>
+                      <td style={{ padding: "12px 12px", color: "#543E2E", minWidth: "180px" }}>
+                        <div
+                          style={{
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            maxWidth: "240px",
+                          }}
+                          title={customer.email || undefined}
+                        >
+                          {customer.email || "—"}
+                        </div>
                         <div style={{ fontSize: "11px", color: "#866951" }}>
                           {customer.phone_number || "—"} {customer.primary_city ? `· 📍 ${customer.primary_city}` : ""}
                         </div>
