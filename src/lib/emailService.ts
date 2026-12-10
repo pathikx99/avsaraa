@@ -170,8 +170,15 @@ export async function sendEmail(payload: SendEmailPayload): Promise<EmailDispatc
     };
   }
 
-  // Fallback in local development or CI when Resend API key is not configured
+  // Fallback only in local development or CI when Resend API key is not configured
   if (!apiKey) {
+    if (process.env.NODE_ENV === "production") {
+      console.error("[EmailService:Error] RESEND_API_KEY is not configured in production.");
+      return {
+        success: false,
+        error: "Email delivery service is not configured.",
+      };
+    }
     console.info(
       `[EmailService:Simulated] Would send email from: "${prepared.from}" to: ${prepared.to.join(", ")} | Subject: "${prepared.subject}"`
     );
@@ -238,8 +245,9 @@ export async function sendCustomerOrderInvoice(order: Order): Promise<EmailDispa
     replyTo: ORDER_EMAIL,
   });
 
-  // If Resend free tier restricts to verified sandbox account (web.avsaraa@gmail.com)
+  // Sandbox fallback ONLY in non-production testing when Resend restricts to verified sandbox account
   if (
+    process.env.NODE_ENV !== "production" &&
     !primaryResult.success &&
     primaryResult.error &&
     /only send testing emails/i.test(primaryResult.error)
@@ -321,8 +329,9 @@ export async function sendInquiryAcknowledgementEmail(
     replyTo: SUPPORT_EMAIL,
   });
 
-  // Sandbox fallback when running in Resend restricted testing domain mode
+  // Sandbox fallback ONLY in non-production testing when Resend restricts testing domain mode
   if (
+    process.env.NODE_ENV !== "production" &&
     !primaryResult.success &&
     primaryResult.error &&
     /only send testing emails/i.test(primaryResult.error)
@@ -383,6 +392,7 @@ export async function sendEmailVerificationEmail(
   });
 
   if (
+    process.env.NODE_ENV !== "production" &&
     !primaryResult.success &&
     primaryResult.error &&
     /only send testing emails/i.test(primaryResult.error)

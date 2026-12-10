@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { verifyAdminSession } from "@/lib/jwtAdmin";
-import { isSuperAdminUser } from "@/lib/adminConstants";
+import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { isValidIndianPincode } from "@/lib/financials";
+import { normalizePhoneNumber } from "@/lib/phoneUtils";
+import { verifyContactProofToken } from "@/lib/contactVerification";
 
 export async function PATCH(
   request: Request,
@@ -57,8 +58,8 @@ export async function PATCH(
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
-    const adminSession = await verifyAdminSession(request);
-    const isAdmin = Boolean(adminSession.authorized || isSuperAdminUser(user));
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
     if (order.user_id !== user.id && !isAdmin) {
       return NextResponse.json({ success: false, message: "Unauthorized to edit this order." }, { status: 403 });
     }
@@ -99,6 +100,39 @@ export async function PATCH(
         order.shipping_address_snapshot && typeof order.shipping_address_snapshot === "object"
           ? (order.shipping_address_snapshot as Record<string, unknown>)
           : {};
+
+      const nextPhoneRaw = String(shipping_address_snapshot.phone_number).trim();
+      const normalizedNextPhone = normalizePhoneNumber(nextPhoneRaw);
+      if (!normalizedNextPhone.isValid) {
+        return NextResponse.json(
+          { success: false, message: normalizedNextPhone.error || "Invalid phone number." },
+          { status: 400 }
+        );
+      }
+
+      const prevPhoneDigits = String(existingSnap.phone_number || "").replace(/\D/g, "").slice(-10);
+      const nextPhoneDigits = normalizedNextPhone.normalized.replace(/\D/g, "").slice(-10);
+      if (!isAdmin && prevPhoneDigits && nextPhoneDigits !== prevPhoneDigits) {
+        const phoneToken =
+          typeof body.phone_token === "string"
+            ? body.phone_token
+            : typeof body.verification_tokens?.phone_token === "string"
+            ? body.verification_tokens.phone_token
+            : "";
+        const phoneCheck = phoneToken
+          ? verifyContactProofToken(phoneToken, normalizedNextPhone.normalized, "order_phone")
+          : { valid: false };
+        if (!phoneCheck.valid) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "PHONE_VERIFICATION_REQUIRED",
+              message: "Changing the delivery phone number requires WhatsApp OTP verification for the new number.",
+            },
+            { status: 400 }
+          );
+        }
+      }
       updateFields.shipping_address_snapshot = {
         ...existingSnap,
         recipient_name: String(shipping_address_snapshot.recipient_name).trim().slice(0, 120),

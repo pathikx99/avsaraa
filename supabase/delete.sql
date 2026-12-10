@@ -1,11 +1,12 @@
 -- ==============================================================================
 -- AVSARAA · WEAR THE MOMENT
--- SCRIPT 1: WIPE & DELETE ENTIRE DATABASE (START FROM SCRATCH)
+-- FULL DATABASE WIPE & RESET SCRIPT
 -- ==============================================================================
--- Paste and run this script in your Supabase Dashboard -> SQL Editor.
+-- Paste and run this script in your Supabase Dashboard -> SQL Editor BEFORE
+-- running supabase/schema.sql for a clean rebuild.
 -- It safely removes:
 --   - All auth triggers on auth.users
---   - All public tables, views, sequences, types, and functions
+--   - All public tables, views, sequences, types, policies, and RPC functions
 --   - All storage objects and custom storage buckets (items, avatars, etc.)
 -- ==============================================================================
 
@@ -33,12 +34,10 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO postgres, ano
 -- 5. Clean up custom storage buckets and objects (leaves internal storage schema intact)
 DO $$
 BEGIN
-    -- Delete storage objects in custom buckets if they exist
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'storage' AND table_name = 'objects') THEN
         DELETE FROM storage.objects WHERE bucket_id IN ('items', 'avatars', 'products', 'reviews');
     END IF;
 
-    -- Delete custom storage buckets if they exist
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'storage' AND table_name = 'buckets') THEN
         DELETE FROM storage.buckets WHERE id IN ('items', 'avatars', 'products', 'reviews');
     END IF;

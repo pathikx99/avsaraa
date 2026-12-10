@@ -25,7 +25,7 @@ describe("WhatsApp Service & Dual-Contact Verification Suite", () => {
     it("Rejects invalid mobile numbers with meaningful validation error", async () => {
       const res = await sendWhatsAppOtp({ to: "123", otp: "555555" });
       assert.equal(res.success, false);
-      assert.match(res.error || "", /must be between 10 and 15 digits/i);
+      assert.match(res.error || "", /10 (?:and|to) 15 digits/i);
     });
 
     it("Dispatches WhatsApp OTP in graceful simulation mode when credentials not set", async () => {

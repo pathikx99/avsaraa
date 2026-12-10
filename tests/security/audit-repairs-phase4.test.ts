@@ -106,24 +106,31 @@ describe("Universal Audit Phase 4 Security, Concurrency & Integrity Regressions"
 
   describe("3. [CRIT-03] Admin Email Confirmation & Fail-Closed Auth", () => {
     test("Rejects undefined, null, and empty email_confirmed_at for password-based admin accounts", () => {
-      assert.equal(isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: undefined }), false);
-      assert.equal(isSuperAdminUser({ email: "web.avsaraa@gmail.com" }), false);
-      assert.equal(isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: null }), false);
-      assert.equal(isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: "" }), false);
-      assert.equal(
-        isSuperAdminUser({
-          email: "web.avsaraa@gmail.com",
-          email_confirmed_at: "2026-11-28T00:00:00Z",
-        }),
-        true
-      );
-      assert.equal(
-        isSuperAdminUser({
-          email: "other@gmail.com",
-          app_metadata: { provider: "google" },
-        }),
-        false
-      );
+      const origAdminEmail = process.env.ADMIN_EMAIL;
+      process.env.ADMIN_EMAIL = "admin@avsaraa.test";
+      try {
+        assert.equal(isSuperAdminUser({ email: "admin@avsaraa.test", email_confirmed_at: undefined }), false);
+        assert.equal(isSuperAdminUser({ email: "admin@avsaraa.test" }), false);
+        assert.equal(isSuperAdminUser({ email: "admin@avsaraa.test", email_confirmed_at: null }), false);
+        assert.equal(isSuperAdminUser({ email: "admin@avsaraa.test", email_confirmed_at: "" }), false);
+        assert.equal(
+          isSuperAdminUser({
+            email: "admin@avsaraa.test",
+            email_confirmed_at: "2026-11-28T00:00:00Z",
+          }),
+          true
+        );
+        assert.equal(
+          isSuperAdminUser({
+            email: "other@gmail.com",
+            app_metadata: { provider: "google" },
+          }),
+          false
+        );
+      } finally {
+        if (origAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+        else process.env.ADMIN_EMAIL = origAdminEmail;
+      }
     });
 
     test("Admin auth checks NODE_ENV production default-password block and no-store cache headers", () => {
@@ -203,7 +210,7 @@ describe("Universal Audit Phase 4 Security, Concurrency & Integrity Regressions"
       assert.ok(nextCfg.includes("poweredByHeader: false"));
       assert.ok(nextCfg.includes("frame-ancestors 'none'"));
 
-      const sqlSrc = readProjectFile("supabase/02_fresh_setup.sql");
+      const sqlSrc = readProjectFile("supabase/schema.sql");
       assert.equal(sqlSrc.includes("image/svg+xml"), false);
     });
   });

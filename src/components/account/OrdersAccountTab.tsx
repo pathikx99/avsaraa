@@ -32,11 +32,42 @@ export default function OrdersAccountTab({
 
   // Exchange Portal State
   const [selectedExchangeOrder, setSelectedExchangeOrder] = useState<Order | null>(null);
-  const [exchangeReason, setExchangeReason] = useState("Size mismatch (Need larger size)");
+  const [exchangeItemIndex, setExchangeItemIndex] = useState(0);
+  const [exchangeReason, setExchangeReason] = useState("Size too small (Need larger size)");
+  const [exchangeColor, setExchangeColor] = useState("");
+  const [exchangeSize, setExchangeSize] = useState("");
   const [exchangeReplacement, setExchangeReplacement] = useState("");
   const [exchangeDetails, setExchangeDetails] = useState("");
+  const [exchangeCatalogProducts, setExchangeCatalogProducts] = useState<Product[]>([]);
+  const [loadingExchangeCatalog, setLoadingExchangeCatalog] = useState(false);
   const [submittingExchange, setSubmittingExchange] = useState(false);
   const [now] = useState(() => Date.now());
+
+  const openExchangeModal = async (order: Order) => {
+    setSelectedExchangeOrder(order);
+    setExchangeItemIndex(0);
+    setExchangeReason("Size too small (Need larger size)");
+    const firstItem = order.order_items?.[0];
+    setExchangeColor(firstItem?.color || "");
+    setExchangeSize(firstItem?.size || "");
+    setExchangeReplacement("");
+    setExchangeDetails("");
+
+    if (exchangeCatalogProducts.length === 0) {
+      setLoadingExchangeCatalog(true);
+      try {
+        const res = await fetch("/api/products");
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.products)) {
+          setExchangeCatalogProducts(data.products as Product[]);
+        }
+      } catch {
+        // ignore; user can still type replacement colour/size manually
+      } finally {
+        setLoadingExchangeCatalog(false);
+      }
+    }
+  };
 
   // Reorder state
   const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
@@ -45,14 +76,27 @@ export default function OrdersAccountTab({
     e.preventDefault();
     if (!selectedExchangeOrder) return;
 
+    const targetItem = selectedExchangeOrder.order_items?.[exchangeItemIndex] || selectedExchangeOrder.order_items?.[0];
+    const replacementSummary =
+      exchangeReplacement.trim() ||
+      [exchangeColor.trim(), exchangeSize.trim()].filter(Boolean).join(" · ");
+
+    if (!replacementSummary) {
+      showToast("Please choose a replacement colour or size.");
+      return;
+    }
+
     setSubmittingExchange(true);
     try {
       const res = await fetch(`/api/orders/${selectedExchangeOrder.id}/exchange`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          item_id: targetItem?.id,
           reason: exchangeReason,
-          requested_replacement: exchangeReplacement.trim() || undefined,
+          requested_color: exchangeColor.trim() || undefined,
+          requested_size: exchangeSize.trim() || undefined,
+          requested_replacement: replacementSummary,
           details: exchangeDetails.trim() || undefined,
         }),
       });
@@ -65,12 +109,17 @@ export default function OrdersAccountTab({
       onOrdersUpdate(
         orders.map((ord) =>
           ord.id === selectedExchangeOrder.id
-            ? { ...ord, order_status: "Exchange Requested", notes: data.order?.notes || ord.notes }
+            ? {
+                ...ord,
+                order_status: "Exchange Requested",
+                notes: data.order?.notes || ord.notes,
+                shipping_address_snapshot: data.order?.shipping_address_snapshot || ord.shipping_address_snapshot,
+              }
             : ord
         )
       );
 
-      showToast("7-Day Heritage Exchange request received. Our concierge will contact you shortly.");
+      showToast("7-Day Exchange request sent for admin approval.");
       setSelectedExchangeOrder(null);
       setExchangeReplacement("");
       setExchangeDetails("");
@@ -239,8 +288,13 @@ export default function OrdersAccountTab({
               badgeBorder = "rgba(220, 53, 69, 0.25)";
             }
 
-            // Check if eligible for 7-day exchange (strictly Delivered orders within 7 days of delivery)
-            const deliveryTimestamp = new Date(order.updated_at || order.created_at).getTime();
+            // Check if eligible for 7-day exchange (strictly Delivered orders within 7 days of delivery; no returns)
+            const snapWithDelivery = order.shipping_address_snapshot as (typeof order.shipping_address_snapshot & {
+              delivered_at?: string;
+            }) | undefined;
+            const deliveryTimestamp = new Date(
+              snapWithDelivery?.delivered_at || order.updated_at || order.created_at
+            ).getTime();
             const daysSinceDelivery = (now - deliveryTimestamp) / (1000 * 60 * 60 * 24);
             const canRequestExchange =
               order.order_status === "Delivered" &&
@@ -517,12 +571,7 @@ export default function OrdersAccountTab({
                     {canRequestExchange && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedExchangeOrder(order);
-                          setExchangeReason("Size mismatch (Need larger size)");
-                          setExchangeReplacement("");
-                          setExchangeDetails("");
-                        }}
+                        onClick={() => void openExchangeModal(order)}
                         style={{
                           height: "36px",
                           padding: "0 14px",
@@ -539,7 +588,7 @@ export default function OrdersAccountTab({
                         }}
                       >
                         <ReturnBoxIcon size={14} color="#866951" />
-                        <span>7-Day Exchange</span>
+                        <span>Request 7-Day Exchange</span>
                       </button>
                     )}
                   </div>
@@ -550,186 +599,317 @@ export default function OrdersAccountTab({
         </div>
       )}
 
-      {/* 7-Day Heritage Exchange Modal */}
-      {selectedExchangeOrder && (
-        <div
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: "rgba(38, 27, 19, 0.65)",
-            backdropFilter: "blur(6px)",
-            WebkitBackdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: "16px",
-          }}
-        >
+      {/* 7-Day Exchange Modal (Exchanges Only — No Returns) */}
+      {selectedExchangeOrder && (() => {
+        const orderItems = selectedExchangeOrder.order_items || [];
+        const selectedItem = orderItems[exchangeItemIndex] || orderItems[0];
+        const matchedCatalogProduct = selectedItem?.product_id
+          ? exchangeCatalogProducts.find((p) => p.id === selectedItem.product_id)
+          : undefined;
+        const catalogColors = matchedCatalogProduct?.color_variants || [];
+        const activeCatalogColor = catalogColors.find(
+          (c) => c.name.toLowerCase() === exchangeColor.toLowerCase()
+        ) || catalogColors[0];
+        const catalogSizes =
+          activeCatalogColor?.sizes && activeCatalogColor.sizes.length > 0
+            ? activeCatalogColor.sizes.map((s) => ({ size: s.size, stock: s.stock }))
+            : (matchedCatalogProduct?.available_sizes || []).map((sz) => ({
+                size: sz,
+                stock: matchedCatalogProduct?.size_inventory?.[sz] ?? matchedCatalogProduct?.stock_count ?? 5,
+              }));
+
+        return (
           <div
             style={{
-              backgroundColor: "#FFFFFF",
-              borderRadius: "20px",
-              maxWidth: "520px",
-              width: "100%",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              padding: "32px 28px",
-              boxShadow: "0 20px 40px rgba(38, 27, 19, 0.2)",
-              border: "1px solid #E8DED3",
-              position: "relative",
+              position: "fixed",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: "rgba(38, 27, 19, 0.65)",
+              backdropFilter: "blur(6px)",
+              WebkitBackdropFilter: "blur(6px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 1000,
+              padding: "16px",
             }}
           >
-            <button
-              type="button"
-              onClick={() => setSelectedExchangeOrder(null)}
+            <div
               style={{
-                position: "absolute",
-                top: "20px",
-                right: "20px",
-                background: "none",
-                border: "none",
-                cursor: "pointer",
-                color: "#8E7D70",
+                backgroundColor: "#FFFFFF",
+                borderRadius: "20px",
+                maxWidth: "560px",
+                width: "100%",
+                maxHeight: "90vh",
+                overflowY: "auto",
+                padding: "28px 26px",
+                boxShadow: "0 20px 40px rgba(38, 27, 19, 0.2)",
+                border: "1px solid #E8DED3",
+                position: "relative",
               }}
             >
-              <CloseIcon size={20} />
-            </button>
+              <button
+                type="button"
+                onClick={() => setSelectedExchangeOrder(null)}
+                style={{
+                  position: "absolute",
+                  top: "20px",
+                  right: "20px",
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  color: "#8E7D70",
+                }}
+              >
+                <CloseIcon size={20} />
+              </button>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "8px" }}>
-              <ReturnBoxIcon size={22} color="#866951" />
-              <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: "#866951" }}>
-                HERITAGE PROMISE
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "8px" }}>
+                <ReturnBoxIcon size={22} color="#866951" />
+                <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: "#866951" }}>
+                  7-DAY EXCHANGE ONLY · NO RETURNS
+                </span>
+              </div>
+
+              <h3 style={{ fontFamily: "var(--font-serif)", fontSize: "22px", color: "#261B13", margin: "0 0 6px" }}>
+                Request Size or Colour Exchange
+              </h3>
+
+              <p style={{ fontSize: "13px", color: "#6E5B4E", lineHeight: 1.5, margin: "0 0 18px" }}>
+                Order <strong>{selectedExchangeOrder.order_number}</strong> · Select your replacement colour or size below. Once approved by our team, your exchange runs automatically.
+              </p>
+
+              <form onSubmit={handleSubmitExchange} style={{ display: "flex", flexDirection: "column", gap: "15px" }}>
+                {orderItems.length > 1 && (
+                  <div>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
+                      Item to Exchange *
+                    </label>
+                    <select
+                      value={exchangeItemIndex}
+                      onChange={(e) => {
+                        const idx = Number(e.target.value);
+                        setExchangeItemIndex(idx);
+                        const item = orderItems[idx];
+                        setExchangeColor(item?.color || "");
+                        setExchangeSize(item?.size || "");
+                      }}
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #D6C7B7",
+                        backgroundColor: "#FAF7F2",
+                        fontSize: "13px",
+                        color: "#261B13",
+                      }}
+                    >
+                      {orderItems.map((it, idx) => (
+                        <option key={it.id || idx} value={idx}>
+                          {it.product_name} ({it.color || "Default"} · {it.size || "Standard"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
+                    Reason for Exchange *
+                  </label>
+                  <select
+                    value={exchangeReason}
+                    onChange={(e) => setExchangeReason(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #D6C7B7",
+                      backgroundColor: "#FAF7F2",
+                      fontSize: "13px",
+                      color: "#261B13",
+                    }}
+                  >
+                    <option value="Size too small (Need larger size)">Size too small (Need larger size)</option>
+                    <option value="Size too large (Need smaller size)">Size too large (Need smaller size)</option>
+                    <option value="Prefer a different colour">Prefer a different colour</option>
+                    <option value="Received wrong size or colour">Received wrong size or colour</option>
+                    <option value="Damaged or defective item received">Damaged or defective item received</option>
+                    <option value="Fit or drape not as expected">Fit or drape not as expected</option>
+                  </select>
+                </div>
+
+                {/* Live Variant Selection (Colour & Size) */}
+                {loadingExchangeCatalog ? (
+                  <div style={{ fontSize: "12px", color: "#866951" }}>Loading available colours &amp; sizes...</div>
+                ) : catalogColors.length > 0 || catalogSizes.length > 0 ? (
+                  <div style={{ padding: "12px", borderRadius: "10px", backgroundColor: "#FAF7F2", border: "1px solid #E8DED3", display: "flex", flexDirection: "column", gap: "12px" }}>
+                    {catalogColors.length > 0 && (
+                      <div>
+                        <label style={{ display: "block", fontSize: "11.5px", fontWeight: 700, color: "#866951", marginBottom: "6px" }}>
+                          New Colour *
+                        </label>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                          {catalogColors.map((cv) => {
+                            const selected = exchangeColor.toLowerCase() === cv.name.toLowerCase();
+                            return (
+                              <button
+                                key={cv.name}
+                                type="button"
+                                onClick={() => setExchangeColor(cv.name)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  padding: "6px 11px",
+                                  borderRadius: "999px",
+                                  border: selected ? "2px solid #261B13" : "1px solid #CFBEAD",
+                                  backgroundColor: selected ? "#261B13" : "#FFFFFF",
+                                  color: selected ? "#FAF7F2" : "#261B13",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <span style={{ width: "12px", height: "12px", borderRadius: "50%", backgroundColor: cv.hex || "#866951", border: "1px solid rgba(0,0,0,0.2)" }} />
+                                <span>{cv.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {catalogSizes.length > 0 && (
+                      <div>
+                        <label style={{ display: "block", fontSize: "11.5px", fontWeight: 700, color: "#866951", marginBottom: "6px" }}>
+                          New Size *
+                        </label>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                          {catalogSizes.map((szObj) => {
+                            const oos = Number(szObj.stock) <= 0;
+                            const selected = exchangeSize.toLowerCase() === szObj.size.toLowerCase();
+                            return (
+                              <button
+                                key={szObj.size}
+                                type="button"
+                                disabled={oos}
+                                onClick={() => setExchangeSize(szObj.size)}
+                                style={{
+                                  padding: "6px 12px",
+                                  borderRadius: "8px",
+                                  border: selected ? "2px solid #261B13" : "1px solid #CFBEAD",
+                                  backgroundColor: oos ? "#F3F4F6" : selected ? "#261B13" : "#FFFFFF",
+                                  color: oos ? "#9CA3AF" : selected ? "#FAF7F2" : "#261B13",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  cursor: oos ? "not-allowed" : "pointer",
+                                  textDecoration: oos ? "line-through" : "none",
+                                }}
+                              >
+                                {szObj.size} {oos ? "(Sold Out)" : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
+                      Replacement Colour / Size *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Ivory White · Size M"
+                      value={exchangeReplacement}
+                      onChange={(e) => setExchangeReplacement(e.target.value)}
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #D6C7B7",
+                        backgroundColor: "#FAF7F2",
+                        fontSize: "13px",
+                        color: "#261B13",
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
+                    Additional Notes (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Any pickup timing or sizing preference..."
+                    value={exchangeDetails}
+                    onChange={(e) => setExchangeDetails(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #D6C7B7",
+                      backgroundColor: "#FAF7F2",
+                      fontSize: "13px",
+                      color: "#261B13",
+                      fontFamily: "inherit",
+                      resize: "vertical",
+                    }}
+                  />
+                </div>
+
+                <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "6px" }}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedExchangeOrder(null)}
+                    style={{
+                      height: "40px",
+                      padding: "0 18px",
+                      fontSize: "13px",
+                      fontWeight: 600,
+                      borderRadius: "20px",
+                      border: "1px solid #D6C7B7",
+                      backgroundColor: "transparent",
+                      color: "#6E5B4E",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={submittingExchange}
+                    className="avsaraa-btn-primary"
+                    style={{
+                      height: "40px",
+                      padding: "0 22px",
+                      fontSize: "13px",
+                      opacity: submittingExchange ? 0.7 : 1,
+                      cursor: submittingExchange ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {submittingExchange ? (
+                      <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <SpinnerIcon size={14} color="#FAF7F2" />
+                        Submitting...
+                      </span>
+                    ) : (
+                      "Submit Exchange Request"
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
-
-            <h3 style={{ fontFamily: "var(--font-serif)", fontSize: "22px", color: "#261B13", margin: "0 0 6px" }}>
-              7-Day Handcrafted Exchange
-            </h3>
-
-            <p style={{ fontSize: "13px", color: "#6E5B4E", lineHeight: 1.5, margin: "0 0 20px" }}>
-              Order <strong>{selectedExchangeOrder.order_number}</strong> · Complimentary reverse doorstep pickup and artisan re-tailoring.
-            </p>
-
-            <form onSubmit={handleSubmitExchange} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                  Reason for Exchange *
-                </label>
-                <select
-                  value={exchangeReason}
-                  onChange={(e) => setExchangeReason(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "10px 12px",
-                    borderRadius: "8px",
-                    border: "1px solid #D6C7B7",
-                    backgroundColor: "#FAF7F2",
-                    fontSize: "13px",
-                    color: "#261B13",
-                  }}
-                >
-                  <option value="Size mismatch (Need larger size)">Size mismatch (Need larger size)</option>
-                  <option value="Size mismatch (Need smaller size)">Size mismatch (Need smaller size)</option>
-                  <option value="Color / Fabric variant preference">Color / Fabric variant preference</option>
-                  <option value="Fitting / Stitching adjustment">Fitting / Stitching adjustment</option>
-                  <option value="Minor artisan weave query / defect">Minor artisan weave query / defect</option>
-                  <option value="Different ensemble preferred">Different ensemble preferred</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                  Desired Replacement Size / Color
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Exchange for Size M (38) in Royal Maroon"
-                  value={exchangeReplacement}
-                  onChange={(e) => setExchangeReplacement(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "10px 12px",
-                    borderRadius: "8px",
-                    border: "1px solid #D6C7B7",
-                    backgroundColor: "#FAF7F2",
-                    fontSize: "13px",
-                    color: "#261B13",
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                  Special Artisan Notes
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="Tell our concierge team any additional fitting preferences..."
-                  value={exchangeDetails}
-                  onChange={(e) => setExchangeDetails(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "10px 12px",
-                    borderRadius: "8px",
-                    border: "1px solid #D6C7B7",
-                    backgroundColor: "#FAF7F2",
-                    fontSize: "13px",
-                    color: "#261B13",
-                    fontFamily: "inherit",
-                    resize: "vertical",
-                  }}
-                />
-              </div>
-
-              <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "10px" }}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedExchangeOrder(null)}
-                  style={{
-                    height: "40px",
-                    padding: "0 18px",
-                    fontSize: "13px",
-                    fontWeight: 600,
-                    borderRadius: "20px",
-                    border: "1px solid #D6C7B7",
-                    backgroundColor: "transparent",
-                    color: "#6E5B4E",
-                    cursor: "pointer",
-                  }}
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={submittingExchange}
-                  className="avsaraa-btn-primary"
-                  style={{
-                    height: "40px",
-                    padding: "0 22px",
-                    fontSize: "13px",
-                    opacity: submittingExchange ? 0.7 : 1,
-                    cursor: submittingExchange ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {submittingExchange ? (
-                    <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <SpinnerIcon size={14} color="#FAF7F2" />
-                      Submitting...
-                    </span>
-                  ) : (
-                    "Submit Exchange Request"
-                  )}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

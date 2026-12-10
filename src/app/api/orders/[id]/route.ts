@@ -2,10 +2,16 @@ import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { verifyAdminSession } from "@/lib/jwtAdmin";
-import { isSuperAdminUser } from "@/lib/adminConstants";
+import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { maskEmail, maskPhoneNumber } from "@/lib/phoneUtils";
+import { getClientIp } from "@/lib/requestIp";
+import {
+  GUEST_ORDER_COOKIE_NAME,
+  readCookieFromRequest,
+  verifyGuestOrderAccessToken,
+} from "@/lib/guestOrderAccess";
+import { verifyContactProofToken } from "@/lib/contactVerification";
 
 export async function GET(
   request: Request,
@@ -13,8 +19,7 @@ export async function GET(
 ) {
   try {
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
 
     // Rate Limiting Protection (30 order lookups per minute per IP)
     const rateCheck = await checkDbRateLimit(`order-lookup:${ip}`, 30, 60);
@@ -40,11 +45,8 @@ export async function GET(
       data: { user },
     } = await serverClient.auth.getUser();
 
-    const adminSession = await verifyAdminSession(request);
-    const isAdmin = Boolean(
-      adminSession.authorized ||
-      (user && isSuperAdminUser(user))
-    );
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
 
     const supabase = getAdminSupabaseClient();
 
@@ -91,13 +93,29 @@ export async function GET(
       );
     }
 
-    // Contact verification for guest orders
+    // Contact / signed guest token verification for guest orders
     const { searchParams } = new URL(request.url);
     const contactParam = (searchParams.get("contact") || headerList.get("x-order-contact") || "").trim().toLowerCase();
+    const guestCookieIds = verifyGuestOrderAccessToken(
+      readCookieFromRequest(request, GUEST_ORDER_COOKIE_NAME)
+    );
+    const hasSignedGuestSession =
+      isGuestOrder &&
+      (guestCookieIds.includes(order.id) || guestCookieIds.includes(order.order_number));
+
+    const proofTokenParam = (searchParams.get("token") || headerList.get("x-order-token") || "").trim();
+    const snap = order.shipping_address_snapshot || {};
+    let hasVerifiedContactToken = false;
+    if (proofTokenParam) {
+      if (snap.phone_number && verifyContactProofToken(proofTokenParam, String(snap.phone_number), "order_phone").valid) {
+        hasVerifiedContactToken = true;
+      } else if (snap.email && verifyContactProofToken(proofTokenParam, String(snap.email), "order_email").valid) {
+        hasVerifiedContactToken = true;
+      }
+    }
 
     let isContactVerified = false;
     if (contactParam) {
-      const snap = order.shipping_address_snapshot || {};
       const orderPhone = String(snap.phone_number || "").replace(/\D/g, "");
       const orderEmail = String(snap.email || "").toLowerCase().trim();
       const inputDigits = contactParam.replace(/\D/g, "");
@@ -107,6 +125,13 @@ export async function GET(
       } else if (orderEmail && orderEmail === contactParam) {
         isContactVerified = true;
       }
+    }
+
+    if (isGuestOrder && !isAdmin && !isOwner && !hasSignedGuestSession && !hasVerifiedContactToken && !isContactVerified) {
+      return NextResponse.json(
+        { success: false, message: "Unauthorized: Order access requires sign-in or matching order verification." },
+        { status: 401 }
+      );
     }
 
     // Sanitize internal OTP tokens out of snapshots and edit_history before sending any response
@@ -138,8 +163,8 @@ export async function GET(
       });
     };
 
-    // If guest and not verified by contact, mask sensitive PII to prevent scraping
-    if (isGuestOrder && !isAdmin && !isOwner && !isContactVerified) {
+    // If guest only provided ?contact= without signed session or OTP token, return masked PII summary
+    if (isGuestOrder && !isAdmin && !isOwner && !hasSignedGuestSession && !hasVerifiedContactToken) {
       const snap = order.shipping_address_snapshot || {};
       const maskedSnap = {
         ...stripInternalTokens(snap),

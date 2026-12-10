@@ -3,6 +3,7 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
+import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { verifyAdminSession } from "@/lib/jwtAdmin";
 import { deductInventory } from "@/lib/inventory";
 import { incrementCouponUsage } from "@/lib/couponManager";
@@ -10,6 +11,9 @@ import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { headers } from "next/headers";
 import { consumeContactProofTokens } from "@/lib/contactVerification";
+import { getClientIp } from "@/lib/requestIp";
+import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
+import { creditRewardPoints } from "@/lib/rewardsAndGiftCards";
 import type { Order, OrderItem } from "@/types/order";
 
 function timingSafeMatch(a: string, b: string): boolean {
@@ -47,8 +51,7 @@ export async function POST(request: Request) {
     }
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
     const rateCheck = await checkDbRateLimit(`razorpay-verify:${ip}`, 20, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -303,48 +306,73 @@ export async function POST(request: Request) {
         });
       }
 
-      // Deduct inventory stock upon verified payment (AVS-004)
-      try {
-        const itemsToDeduct = (updatedOrder.order_items || []) as OrderItem[];
-        const invResult = await deductInventory(adminClient, itemsToDeduct);
-        if (!invResult.success) {
-          console.error(
-            `[RazorpayVerify:StockConflict] Order ${order.id} paid but stock deduction failed:`,
-            invResult.failedProducts
-          );
-          const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
-          for (const item of itemsToDeduct) {
-            if (item.product_id && !failedIds.has(item.product_id)) {
-              await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+      const snapshot = fullOrder.shipping_address_snapshot as {
+        stock_reserved?: boolean;
+        verification_tokens?: { phone_token?: string; email_token?: string };
+        phone_number?: string;
+        recipient_name?: string;
+      } | null;
+
+      // Deduct inventory stock only if not already reserved in create-order (AVS-004 / HIGH-03)
+      if (!snapshot?.stock_reserved) {
+        try {
+          const itemsToDeduct = (updatedOrder.order_items || []) as OrderItem[];
+          const invResult = await deductInventory(adminClient, itemsToDeduct);
+          if (!invResult.success) {
+            console.error(
+              `[RazorpayVerify:StockConflict] Order ${order.id} paid but stock deduction failed:`,
+              invResult.failedProducts
+            );
+            const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
+            for (const item of itemsToDeduct) {
+              if (item.product_id && !failedIds.has(item.product_id)) {
+                await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+              }
             }
+            const conflictNote = `[STOCK CONFLICT] Out-of-stock at payment capture for: ${invResult.failedProducts.map((f) => f.productId).join(", ")}`;
+            await adminClient
+              .from("orders")
+              .update({
+                notes: fullOrder.notes ? `${fullOrder.notes}\n${conflictNote}` : conflictNote,
+              })
+              .eq("id", order.id);
           }
-          const conflictNote = `[STOCK CONFLICT] Out-of-stock at payment capture for: ${invResult.failedProducts.map((f) => f.productId).join(", ")}`;
-          await adminClient
-            .from("orders")
-            .update({
-              notes: fullOrder.notes ? `${fullOrder.notes}\n${conflictNote}` : conflictNote,
-            })
-            .eq("id", order.id);
+        } catch (invErr) {
+          console.warn("Notice: Payment verify inventory deduction notice:", invErr);
         }
-      } catch (invErr) {
-        console.warn("Notice: Payment verify inventory deduction notice:", invErr);
+
+        // Concurrency-guarded coupon usage increment (AVS-006)
+        if (fullOrder.coupon_code) {
+          await incrementCouponUsage(adminClient, fullOrder.coupon_code);
+        }
+
+        // Single-use proof token deduplication
+        if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
+          await consumeContactProofTokens(snapshot.verification_tokens);
+        }
       }
 
-      // Concurrency-guarded coupon usage increment (AVS-006)
-      if (fullOrder.coupon_code) {
-        await incrementCouponUsage(adminClient, fullOrder.coupon_code);
+      // Earn loyalty reward points (2% = 1 point per ₹50 spent) for registered patrons
+      const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
+      if (fullOrder.user_id && fullOrder.user_id !== GUEST_SYSTEM_USER_ID) {
+        const earnedPoints = Math.floor(Number(fullOrder.total_amount || 0) / 50);
+        if (earnedPoints > 0) {
+          await creditRewardPoints(adminClient, fullOrder.user_id, earnedPoints);
+        }
       }
 
-      // Single-use proof token deduplication: consume tokens in Redis now that payment is confirmed
-      const snapshot = fullOrder.shipping_address_snapshot as { verification_tokens?: { phone_token?: string; email_token?: string } } | null;
-      if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
-        await consumeContactProofTokens(snapshot.verification_tokens);
-      }
-
-      // Fire-and-forget email notifications (Customer GST Tax Invoice + Admin Alert)
+      // Fire-and-forget email & WhatsApp notifications
       dispatchOrderSuccessEmails(fullOrder).catch((e) =>
         console.warn("Notice: background email dispatch error:", e)
       );
+      if (snapshot?.phone_number) {
+        sendWhatsAppOrderUpdate({
+          to: snapshot.phone_number,
+          orderNumber: fullOrder.order_number,
+          statusLabel: "Confirmed",
+          messageText: `Namaste ${snapshot.recipient_name || "Patron"}! Payment received for Avsaraa order #${fullOrder.order_number} (₹${Number(fullOrder.total_amount || 0).toLocaleString("en-IN")}). Your pieces are being prepared for dispatch.`,
+        }).catch(() => {});
+      }
     } else {
       // Already updated by webhook or parallel request: retrieve existing order
       const { data: existingOrder } = await adminClient
@@ -363,12 +391,22 @@ export async function POST(request: Request) {
 
     const safeResponseOrder = sanitizeOrderResponse(fullOrder);
 
-    return NextResponse.json({
+    const jsonResponse = NextResponse.json({
       success: true,
       message: "Payment successfully verified and order confirmed.",
       payment_id: razorpay_payment_id,
       order: safeResponseOrder,
     });
+    const shouldAttachGuestCookie = Boolean(
+      fullOrder &&
+        (isGuestOrder ||
+          fullOrder.user_id === GUEST_SYSTEM_USER_ID ||
+          fullOrder.shipping_address_snapshot?.is_guest)
+    );
+    if (shouldAttachGuestCookie && fullOrder) {
+      attachGuestOrderAccessCookie(jsonResponse, request, [fullOrder.id, fullOrder.order_number]);
+    }
+    return jsonResponse;
   } catch (err: unknown) {
     console.error("Razorpay verify exception:", err);
     return NextResponse.json({ success: false, error: "Payment verification failed unexpectedly." }, { status: 500 });

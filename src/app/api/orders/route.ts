@@ -10,6 +10,7 @@ import {
 } from "@/lib/financials";
 import { validateCouponEngine, incrementCouponUsage } from "@/lib/couponManager";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
+import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { deductInventory } from "@/lib/inventory";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
@@ -20,6 +21,17 @@ import {
   isContactProofTokenConsumed,
   consumeContactProofTokens,
 } from "@/lib/contactVerification";
+import { getClientIp } from "@/lib/requestIp";
+import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
+import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
+import {
+  validateRewardPointsRedemption,
+  deductRewardPoints,
+  creditRewardPoints,
+  validateGiftCardCode,
+  redeemGiftCardBalance,
+  restoreGiftCardBalance,
+} from "@/lib/rewardsAndGiftCards";
 
 export async function POST(request: Request) {
   try {
@@ -33,8 +45,7 @@ export async function POST(request: Request) {
     }
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
     const rateCheck = await checkDbRateLimit(`order-place:${ip}`, 10, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -83,6 +94,9 @@ export async function POST(request: Request) {
       payment_method,
       notes,
     } = body;
+    const rawBody = body as unknown as Record<string, unknown>;
+    const requestedRewardPoints = Number(rawBody.redeem_points || 0);
+    const requestedGiftCardCode = typeof rawBody.gift_card_code === "string" ? rawBody.gift_card_code.trim() : "";
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
@@ -214,27 +228,18 @@ export async function POST(request: Request) {
       )
     );
 
-    // Fetch verified prices & stock from database
-    const priceMap = new Map<
-      string,
-      { price: number; name: string; imageUrl: string | null; inDb: boolean; stockCount: number | null }
-    >();
+    // Fetch verified prices, publish_status, and variant/size stock from database
+    const productMap = new Map<string, DbProductForCheckout>();
     if (productIds.length > 0) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, name, price, image_url, stock_count")
+          .select("id, name, price, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
           .in("id", productIds);
 
         if (dbProducts) {
           for (const p of dbProducts) {
-            priceMap.set(p.id, {
-              price: Number(p.price),
-              name: String(p.name || "Avsaraa Piece"),
-              imageUrl: typeof p.image_url === "string" ? p.image_url : null,
-              inDb: true,
-              stockCount: p.stock_count == null ? null : Number(p.stock_count),
-            });
+            productMap.set(p.id, p as DbProductForCheckout);
           }
         }
       } catch (err) {
@@ -244,10 +249,11 @@ export async function POST(request: Request) {
 
     let rawSubtotal = 0;
     const requestedQtyByProduct = new Map<string, number>();
+    const requestedQtyByVariant = new Map<string, number>();
     const sanitizedItems: OrderItem[] = [];
 
     for (const item of items) {
-      if (!item.product_id || !priceMap.has(item.product_id)) {
+      if (!item.product_id || !productMap.has(item.product_id)) {
         return NextResponse.json(
           {
             success: false,
@@ -257,18 +263,7 @@ export async function POST(request: Request) {
         );
       }
 
-      const verified = priceMap.get(item.product_id)!;
-      const verifiedPrice = verified.price;
-      if (typeof verifiedPrice !== "number" || verifiedPrice <= 0 || isNaN(verifiedPrice)) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: `Invalid product pricing configuration for "${item.product_name}".`,
-          },
-          { status: 400 }
-        );
-      }
-
+      const dbProduct = productMap.get(item.product_id)!;
       const rawQty = Number(item.quantity);
       if (!Number.isFinite(rawQty) || !Number.isInteger(rawQty) || rawQty < 1 || rawQty > 50) {
         return NextResponse.json(
@@ -280,14 +275,46 @@ export async function POST(request: Request) {
         );
       }
       const quantity = rawQty;
-      const cumulativeQty = (requestedQtyByProduct.get(item.product_id) || 0) + quantity;
-      requestedQtyByProduct.set(item.product_id, cumulativeQty);
+      const cumulativeProductQty = (requestedQtyByProduct.get(item.product_id) || 0) + quantity;
+      requestedQtyByProduct.set(item.product_id, cumulativeProductQty);
 
-      if (verified.inDb && verified.stockCount !== null && verified.stockCount < cumulativeQty) {
+      const variantKey = `${item.product_id}::${(item.color || "").trim().toLowerCase()}::${(item.size || "").trim().toLowerCase()}`;
+      const cumulativeVariantQty = (requestedQtyByVariant.get(variantKey) || 0) + quantity;
+      requestedQtyByVariant.set(variantKey, cumulativeVariantQty);
+
+      const variantCheck = validateProductVariantForCheckout(dbProduct, {
+        color: item.color,
+        size: item.size,
+        quantity: cumulativeVariantQty,
+      });
+
+      if (!variantCheck.valid) {
         return NextResponse.json(
           {
             success: false,
-            message: `Insufficient stock for "${item.product_name}". Only ${verified.stockCount} available.`,
+            message: variantCheck.error || `Product "${dbProduct.name}" is unavailable.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const baseStockCount = dbProduct.stock_count == null ? null : Number(dbProduct.stock_count);
+      if (baseStockCount !== null && baseStockCount < cumulativeProductQty) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Insufficient stock for "${dbProduct.name}". Only ${baseStockCount} available.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const verifiedPrice = variantCheck.unitPrice;
+      if (typeof verifiedPrice !== "number" || verifiedPrice <= 0 || isNaN(verifiedPrice)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Invalid product pricing configuration for "${item.product_name}".`,
           },
           { status: 400 }
         );
@@ -299,18 +326,19 @@ export async function POST(request: Request) {
       const safeClientName =
         typeof item.product_name === "string" ? item.product_name.replace(/[<>]/g, "").trim().slice(0, 200) : "";
       const canonicalProductName =
-        safeClientName && safeClientName.startsWith(verified.name) ? safeClientName : verified.name;
+        safeClientName && safeClientName.startsWith(dbProduct.name) ? safeClientName : dbProduct.name;
       const SAFE_IMAGE_URL_REGEX = /^(\/images\/|https:\/\/)/i;
       const clientImg = typeof item.image_url === "string" ? item.image_url.trim() : "";
+      const dbImg = typeof dbProduct.image_url === "string" ? dbProduct.image_url : null;
       const canonicalImageUrl =
-        verified.imageUrl && SAFE_IMAGE_URL_REGEX.test(verified.imageUrl)
-          ? verified.imageUrl
+        dbImg && SAFE_IMAGE_URL_REGEX.test(dbImg)
+          ? dbImg
           : clientImg && SAFE_IMAGE_URL_REGEX.test(clientImg) && !clientImg.toLowerCase().includes(".svg")
           ? clientImg
           : "/images/botanical_flowers.jpg";
 
       sanitizedItems.push({
-        product_id: verified.inDb ? item.product_id : undefined,
+        product_id: item.product_id,
         product_name: canonicalProductName,
         image_url: canonicalImageUrl,
         size: item.size || "Standard",
@@ -352,6 +380,20 @@ export async function POST(request: Request) {
       }
     }
 
+    // 5.1 Validate Optional Reward Points & Gift Card / Store Credit
+    const rewardCheck = await validateRewardPointsRedemption(
+      adminClient,
+      isGuest ? null : currentUserId,
+      requestedRewardPoints,
+      Math.max(0, rawSubtotal - discountAmount)
+    );
+    if (!rewardCheck.valid) {
+      return NextResponse.json(
+        { success: false, message: rewardCheck.message || "Unable to redeem reward points." },
+        { status: 400 }
+      );
+    }
+
     const ALLOWED_PAYMENT_METHODS = ["Online Card / UPI", "Razorpay", "Cashfree", "COD"];
     const resolvedPaymentMethod = payment_method || "Razorpay";
     if (!ALLOWED_PAYMENT_METHODS.includes(resolvedPaymentMethod)) {
@@ -362,12 +404,36 @@ export async function POST(request: Request) {
     }
 
     // 6. Comprehensive Financial Breakdown (Courier fee, COD surcharge, 5% GST inclusive)
-    const financials = calculateOrderTotals({
+    const preCreditFinancials = calculateOrderTotals({
       subtotal: rawSubtotal,
-      discountAmount,
+      discountAmount: discountAmount + rewardCheck.discountAmount,
       paymentMethod: resolvedPaymentMethod,
       customShippingFee: isFreeShippingCoupon ? 0 : undefined,
     });
+
+    let giftCardApplied = 0;
+    let validatedGiftCardCode: string | null = null;
+    if (requestedGiftCardCode) {
+      const gcCheck = await validateGiftCardCode(
+        adminClient,
+        requestedGiftCardCode,
+        preCreditFinancials.totalAmount
+      );
+      if (!gcCheck.valid) {
+        return NextResponse.json(
+          { success: false, message: gcCheck.message || "Invalid gift card code." },
+          { status: 400 }
+        );
+      }
+      giftCardApplied = gcCheck.appliedAmount;
+      validatedGiftCardCode = gcCheck.code || requestedGiftCardCode.toUpperCase();
+    }
+
+    const financials = {
+      ...preCreditFinancials,
+      discountAmount: preCreditFinancials.discountAmount + giftCardApplied,
+      totalAmount: Math.max(0, preCreditFinancials.totalAmount - giftCardApplied),
+    };
 
     const isCOD = resolvedPaymentMethod === "COD";
     const orderStatus: OrderStatus = isCOD ? "Confirmed" : "Pending";
@@ -394,14 +460,20 @@ export async function POST(request: Request) {
     const baseOrderPayload = {
       user_id: currentUserId,
       shipping_address_id: sanitizedAddressId,
-      shipping_address_snapshot: shipping_address_snapshot,
+      shipping_address_snapshot: {
+        ...shipping_address_snapshot,
+        reward_points_used: rewardCheck.pointsToRedeem,
+        reward_discount_amount: rewardCheck.discountAmount,
+        gift_card_code: validatedGiftCardCode,
+        gift_card_amount: giftCardApplied,
+      },
       subtotal: financials.subtotal,
       discount_amount: financials.discountAmount,
       shipping_fee: financials.shippingFee + financials.codSurcharge, // Total logistics fee
       total_amount: financials.totalAmount,
       coupon_code: validatedCoupon,
       order_status: orderStatus,
-      payment_status: paymentStatus,
+      payment_status: financials.totalAmount === 0 ? ("Paid" as PaymentStatus) : paymentStatus,
       payment_method: resolvedPaymentMethod,
       notes: notes || null,
       courier_partner: postalCode.startsWith("395")
@@ -465,11 +537,7 @@ export async function POST(request: Request) {
     createdItems = dbItems as OrderItem[];
 
     // Atomically deduct inventory stock BEFORE consuming single-use tokens/coupons or sending emails (AVS-004 / AVS-005)
-    const dbProductIds = new Set(
-      Array.from(priceMap.entries())
-        .filter(([, meta]) => meta.inDb)
-        .map(([id]) => id)
-    );
+    const dbProductIds = new Set(Array.from(productMap.keys()));
     const dbBackedItems = sanitizedItems.filter((item) => item.product_id && dbProductIds.has(item.product_id));
     if (dbBackedItems.length > 0) {
       const invResult = await deductInventory(adminClient, dbBackedItems);
@@ -492,16 +560,67 @@ export async function POST(request: Request) {
       }
     }
 
-    // Single-use proof token deduplication: atomically consume in Redis AFTER stock deduction succeeds
+    const rollbackInventoryAndOrder = async () => {
+      for (const item of dbBackedItems) {
+        if (item.product_id) {
+          await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+        }
+      }
+      await adminClient.from("orders").delete().eq("id", dbOrder.id);
+    };
+
+    // Atomic coupon usage increment — fail order if limit was reached concurrently (HIGH-04)
+    if (validatedCoupon) {
+      const couponIncremented = await incrementCouponUsage(adminClient, validatedCoupon);
+      if (!couponIncremented) {
+        await rollbackInventoryAndOrder();
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Promo code "${validatedCoupon}" has reached its redemption limit.`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    // Atomic reward points & gift card balance deduction with rollback on failure
+    if (rewardCheck.pointsToRedeem > 0 && !isGuest) {
+      const deductedPts = await deductRewardPoints(adminClient, currentUserId, rewardCheck.pointsToRedeem);
+      if (!deductedPts) {
+        await rollbackInventoryAndOrder();
+        return NextResponse.json(
+          { success: false, message: "Reward points balance changed. Please retry checkout." },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (validatedGiftCardCode && giftCardApplied > 0) {
+      const redeemedCard = await redeemGiftCardBalance(adminClient, validatedGiftCardCode, giftCardApplied);
+      if (!redeemedCard) {
+        if (rewardCheck.pointsToRedeem > 0 && !isGuest) {
+          await creditRewardPoints(adminClient, currentUserId, rewardCheck.pointsToRedeem);
+        }
+        await rollbackInventoryAndOrder();
+        return NextResponse.json(
+          { success: false, message: "Gift card balance is no longer sufficient. Please retry checkout." },
+          { status: 409 }
+        );
+      }
+    }
+
+    // Single-use proof token deduplication: atomically consume in Redis AFTER stock/coupon/credit checks succeed
     if (body.verification_tokens) {
       const consumeResult = await consumeContactProofTokens(body.verification_tokens);
       if (!consumeResult.success && consumeResult.duplicate) {
-        for (const item of dbBackedItems) {
-          if (item.product_id) {
-            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-          }
+        if (validatedGiftCardCode && giftCardApplied > 0) {
+          await restoreGiftCardBalance(adminClient, validatedGiftCardCode, giftCardApplied);
         }
-        await adminClient.from("orders").delete().eq("id", dbOrder.id);
+        if (rewardCheck.pointsToRedeem > 0 && !isGuest) {
+          await creditRewardPoints(adminClient, currentUserId, rewardCheck.pointsToRedeem);
+        }
+        await rollbackInventoryAndOrder();
         return NextResponse.json(
           {
             success: false,
@@ -523,32 +642,38 @@ export async function POST(request: Request) {
         : `TXN-${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
       amount: financials.totalAmount,
       currency: "INR",
-      status: paymentStatus,
+      status: financials.totalAmount === 0 ? "Paid" : paymentStatus,
       raw_payload: {
         method: payment_method,
         paid_at: new Date().toISOString(),
         cod_surcharge: financials.codSurcharge,
         gst_amount: financials.gstAmount,
         taxable_amount: financials.taxableAmount,
+        reward_points_used: rewardCheck.pointsToRedeem,
+        gift_card_code: validatedGiftCardCode,
+        gift_card_amount: giftCardApplied,
         notes,
       },
     });
-
-    // Increment coupon used_count on successful placement, guarded by usage limits (AVS-006)
-    if (validatedCoupon) {
-      await incrementCouponUsage(adminClient, validatedCoupon);
-    }
 
     const finalOrderWithItems = {
       ...createdOrder,
       order_items: createdItems,
     };
 
-    // If order is confirmed immediately (e.g. COD), dispatch confirmation & alert emails
+    // If order is confirmed immediately (e.g. COD), dispatch confirmation email & WhatsApp alert
     if (isCOD) {
       dispatchOrderSuccessEmails(finalOrderWithItems).catch((e) =>
         console.warn("Notice: COD background email dispatch error:", e)
       );
+      if (shipping_address_snapshot.phone_number) {
+        sendWhatsAppOrderUpdate({
+          to: shipping_address_snapshot.phone_number,
+          orderNumber,
+          statusLabel: "Confirmed",
+          messageText: `Namaste ${shipping_address_snapshot.recipient_name}! Your Avsaraa order #${orderNumber} (₹${financials.totalAmount.toLocaleString("en-IN")}) is confirmed. Thank you for shopping with AVSARAA.`,
+        }).catch(() => {});
+      }
     }
 
     const responseOrder = (() => {
@@ -565,7 +690,7 @@ export async function POST(request: Request) {
       return finalOrderWithItems;
     })();
 
-    return NextResponse.json({
+    const jsonResponse = NextResponse.json({
       success: true,
       message: "Order placed successfully!",
       financials: {
@@ -574,6 +699,10 @@ export async function POST(request: Request) {
       },
       order: responseOrder,
     });
+    if (isGuest) {
+      attachGuestOrderAccessCookie(jsonResponse, request, [dbOrderId, orderNumber]);
+    }
+    return jsonResponse;
   } catch (err: unknown) {
     console.error("Order creation unexpected error:", err);
     return NextResponse.json(

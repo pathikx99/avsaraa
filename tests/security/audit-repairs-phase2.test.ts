@@ -86,21 +86,28 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
   describe("2. Admin Confirmation & Auth Hardening", () => {
     test("Rejects explicitly unconfirmed admin email strings (null or empty)", () => {
-      assert.equal(
-        isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: null }),
-        false
-      );
-      assert.equal(
-        isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: "" }),
-        false
-      );
-      assert.equal(
-        isSuperAdminUser({
-          email: "web.avsaraa@gmail.com",
-          email_confirmed_at: new Date().toISOString(),
-        }),
-        true
-      );
+      const origAdminEmail = process.env.ADMIN_EMAIL;
+      process.env.ADMIN_EMAIL = "admin@avsaraa.test";
+      try {
+        assert.equal(
+          isSuperAdminUser({ email: "admin@avsaraa.test", email_confirmed_at: null }),
+          false
+        );
+        assert.equal(
+          isSuperAdminUser({ email: "admin@avsaraa.test", email_confirmed_at: "" }),
+          false
+        );
+        assert.equal(
+          isSuperAdminUser({
+            email: "admin@avsaraa.test",
+            email_confirmed_at: new Date().toISOString(),
+          }),
+          true
+        );
+      } finally {
+        if (origAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+        else process.env.ADMIN_EMAIL = origAdminEmail;
+      }
     });
   });
 

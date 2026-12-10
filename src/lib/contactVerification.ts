@@ -97,6 +97,14 @@ export function verifyContactProofToken(
     return { valid: false, error: "Failed to decode contact from token." };
   }
 
+  // Validate token purpose matches expected purpose strictly before normalizing contacts
+  if (purpose !== expectedPurpose) {
+    return {
+      valid: false,
+      error: `Token purpose mismatch (expected "${expectedPurpose}", but token was issued for "${purpose}").`,
+    };
+  }
+
   // Normalize contacts for comparison
   let contactsMatch = false;
   if (expectedPurpose.includes("phone")) {
@@ -111,14 +119,6 @@ export function verifyContactProofToken(
     return {
       valid: false,
       error: `Token was issued for a different contact (${decodedContact}).`,
-    };
-  }
-
-  // Validate token purpose matches expected purpose strictly
-  if (purpose !== expectedPurpose) {
-    return {
-      valid: false,
-      error: `Token purpose mismatch (expected "${expectedPurpose}", but token was issued for "${purpose}").`,
     };
   }
 

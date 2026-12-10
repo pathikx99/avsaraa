@@ -4,10 +4,10 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { generateOrderConfirmationEmailHtml, escapeHtml } from "@/lib/emailTemplates";
 import { sendCustomerOrderInvoice } from "@/lib/emailService";
 import { Order } from "@/types/order";
-import { isSuperAdminUser } from "@/lib/adminConstants";
-import { verifyAdminSession } from "@/lib/jwtAdmin";
 import { validateCsrfOrigin } from "@/lib/csrf";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
+import { getClientIp } from "@/lib/requestIp";
+import { authenticateAdminRequest } from "@/lib/adminAuth";
 
 export async function POST(request: Request) {
   try {
@@ -20,9 +20,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const forwarded = request.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
-    const rateCheck = checkRateLimit(`send-invoice:${ip}`, 5, 300);
+    const ip = getClientIp(request.headers);
+    const rateCheck = await checkDbRateLimit(`send-invoice:${ip}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { success: false, error: `Too many invoice requests. Please retry in ${rateCheck.resetSeconds}s.` },
@@ -34,11 +33,8 @@ export async function POST(request: Request) {
       data: { user },
     } = await serverClient.auth.getUser();
 
-    const adminSession = await verifyAdminSession(request);
-    const isAdmin = Boolean(
-      adminSession.authorized ||
-      (user && isSuperAdminUser(user))
-    );
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
 
     const body = await request.json();
     const { orderId, recipientEmail } = body;

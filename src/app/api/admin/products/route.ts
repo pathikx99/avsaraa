@@ -17,6 +17,7 @@ import { GST_RATE_OPTIONS, PRODUCT_CATEGORIES } from "@/types/product";
 
 const VALID_CATEGORIES: string[] = [...PRODUCT_CATEGORIES];
 const VALID_GST_RATES = new Set<number>(GST_RATE_OPTIONS);
+const VALID_PUBLISH_STATUSES = new Set(["published", "draft", "scheduled", "archived"]);
 const SAFE_URL_REGEX = /^(\/(?!\/)|https?:\/\/)/i;
 
 function resolveCategoriesPayload(
@@ -198,6 +199,11 @@ export async function POST(request: Request) {
       };
 
       if (item.product_type) insertPayload.product_type = item.product_type;
+      if (typeof item.publish_status === "string" && VALID_PUBLISH_STATUSES.has(item.publish_status)) {
+        insertPayload.publish_status = item.publish_status;
+      } else {
+        insertPayload.publish_status = "published";
+      }
       if (Array.isArray(item.occasion_tags)) insertPayload.occasion_tags = item.occasion_tags;
       if (gallery.length > 0) insertPayload.gallery_images = gallery;
 
@@ -493,6 +499,9 @@ export async function PUT(request: Request) {
     if (body.fabric !== undefined) updatePayload.fabric = body.fabric ? String(body.fabric).trim() : null;
     if (body.weave !== undefined) updatePayload.weave = body.weave ? String(body.weave).trim() : null;
     if (Array.isArray(body.highlights)) updatePayload.highlights = body.highlights;
+    if (typeof body.publish_status === "string" && VALID_PUBLISH_STATUSES.has(body.publish_status)) {
+      updatePayload.publish_status = body.publish_status;
+    }
 
     if (Object.keys(updatePayload).length <= 1) {
       return NextResponse.json({ success: false, error: "No valid product fields supplied for update." }, { status: 400 });
@@ -596,6 +605,91 @@ export async function PATCH(request: Request) {
     }
 
     const body = await request.json();
+
+    // Support quick single-field inline edits and bulk catalog actions
+    if (body?.quickUpdate && typeof body.quickUpdate === "object") {
+      const q = body.quickUpdate as { id?: string; stock_count?: number; price?: number; publish_status?: string };
+      if (!q.id || typeof q.id !== "string") {
+        return NextResponse.json({ success: false, error: "Product ID is required." }, { status: 400 });
+      }
+      const patchFields: Record<string, unknown> = {};
+      if (q.stock_count !== undefined) {
+        const s = parseInt(String(q.stock_count), 10);
+        if (isNaN(s) || s < 0) {
+          return NextResponse.json({ success: false, error: "Stock must be non-negative." }, { status: 400 });
+        }
+        patchFields.stock_count = s;
+      }
+      if (q.price !== undefined) {
+        const p = Number(q.price);
+        if (isNaN(p) || p < 0 || p > 10000000) {
+          return NextResponse.json({ success: false, error: "Invalid price." }, { status: 400 });
+        }
+        patchFields.price = p;
+      }
+      if (typeof q.publish_status === "string" && VALID_PUBLISH_STATUSES.has(q.publish_status)) {
+        patchFields.publish_status = q.publish_status;
+      }
+      if (Object.keys(patchFields).length === 0) {
+        return NextResponse.json({ success: false, error: "No quick update fields supplied." }, { status: 400 });
+      }
+      const supabaseAdmin = getAdminSupabaseClient();
+      const { data: updated, error: upErr } = await supabaseAdmin
+        .from("products")
+        .update(patchFields)
+        .eq("id", q.id)
+        .select()
+        .single();
+      if (upErr) {
+        return NextResponse.json({ success: false, error: "Quick update failed." }, { status: 500 });
+      }
+      invalidateProductsCache();
+      let backInStockNotifications = { checked: 0, notifiedCount: 0, emailSentCount: 0, whatsappSentCount: 0 };
+      try {
+        backInStockNotifications = await dispatchBackInStockAlerts(supabaseAdmin, updated);
+      } catch {
+        // ignore
+      }
+      return NextResponse.json({
+        success: true,
+        data: updated,
+        backInStockNotifications,
+        message: "Product updated.",
+      });
+    }
+
+    if (body?.bulkAction && Array.isArray(body?.ids) && body.ids.length > 0) {
+      const ids = body.ids.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0);
+      if (ids.length === 0) {
+        return NextResponse.json({ success: false, error: "Valid product IDs are required." }, { status: 400 });
+      }
+      const supabaseAdmin = getAdminSupabaseClient();
+      if (body.bulkAction === "delete") {
+        const { error: delErr } = await supabaseAdmin.from("products").delete().in("id", ids);
+        if (delErr) {
+          return NextResponse.json({ success: false, error: "Bulk delete failed." }, { status: 500 });
+        }
+        invalidateProductsCache();
+        return NextResponse.json({ success: true, count: ids.length, message: `Deleted ${ids.length} product(s).` });
+      }
+      if (body.bulkAction === "publish_status" && typeof body.value === "string" && VALID_PUBLISH_STATUSES.has(body.value)) {
+        const { error: statErr } = await supabaseAdmin
+          .from("products")
+          .update({ publish_status: body.value })
+          .in("id", ids);
+        if (statErr) {
+          return NextResponse.json({ success: false, error: "Bulk status update failed." }, { status: 500 });
+        }
+        invalidateProductsCache();
+        return NextResponse.json({
+          success: true,
+          count: ids.length,
+          message: `Updated ${ids.length} product(s) to ${body.value}.`,
+        });
+      }
+      return NextResponse.json({ success: false, error: "Unsupported bulk action." }, { status: 400 });
+    }
+
     const orderedIds = body.orderedIds || body.ordered_ids;
 
     if (!Array.isArray(orderedIds) || orderedIds.length === 0) {

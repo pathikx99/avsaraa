@@ -8,14 +8,26 @@ import {
   isValidGujaratPincode,
   calculateOrderTotals,
 } from "@/lib/financials";
-import { validateCouponEngine } from "@/lib/couponManager";
+import { validateCouponEngine, incrementCouponUsage } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import {
   validateOrderContacts,
   isContactProofTokenConsumed,
+  consumeContactProofTokens,
 } from "@/lib/contactVerification";
 import { generateSequentialOrderNumber, formatOrderNumber, extractTrailingSequence } from "@/lib/idGenerator";
+import { getClientIp } from "@/lib/requestIp";
+import { deductInventory } from "@/lib/inventory";
+import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
+import {
+  validateRewardPointsRedemption,
+  deductRewardPoints,
+  creditRewardPoints,
+  validateGiftCardCode,
+  redeemGiftCardBalance,
+  restoreGiftCardBalance,
+} from "@/lib/rewardsAndGiftCards";
 
 export async function POST(request: Request) {
   try {
@@ -28,8 +40,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const forwarded = request.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
+    const ip = getClientIp(request.headers);
     const rateCheck = await checkDbRateLimit(`razorpay-create-order:${ip}`, 15, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -63,6 +74,8 @@ export async function POST(request: Request) {
       coupon_code,
       notes,
     } = body;
+    const requestedRewardPoints = Number(body.redeem_points || 0);
+    const requestedGiftCardCode = typeof body.gift_card_code === "string" ? body.gift_card_code.trim() : "";
 
     if (!shipping_address_snapshot) {
       return NextResponse.json(
@@ -176,27 +189,18 @@ export async function POST(request: Request) {
       )
     );
 
-    const priceMap = new Map<
-      string,
-      { price: number; name: string; imageUrl: string | null; inDb: boolean; stockCount: number | null }
-    >();
+    const productMap = new Map<string, DbProductForCheckout>();
 
     if (productIds.length > 0) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, price, name, image_url, stock_count")
+          .select("id, price, name, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
           .in("id", productIds);
 
         if (dbProducts) {
           for (const p of dbProducts) {
-            priceMap.set(p.id, {
-              price: Number(p.price),
-              name: String(p.name || "Avsaraa Piece"),
-              imageUrl: typeof p.image_url === "string" ? p.image_url : null,
-              inDb: true,
-              stockCount: p.stock_count == null ? null : Number(p.stock_count),
-            });
+            productMap.set(p.id, p as DbProductForCheckout);
           }
         }
       } catch (dbErr) {
@@ -206,6 +210,7 @@ export async function POST(request: Request) {
 
     let rawSubtotal = 0;
     const requestedQtyByProduct = new Map<string, number>();
+    const requestedQtyByVariant = new Map<string, number>();
     const sanitizedItems: Array<{
       product_id: string | null;
       catalog_product_id: string;
@@ -220,7 +225,7 @@ export async function POST(request: Request) {
     }> = [];
 
     for (const item of items) {
-      if (!item.product_id || !priceMap.has(item.product_id)) {
+      if (!item.product_id || !productMap.has(item.product_id)) {
         return NextResponse.json(
           {
             success: false,
@@ -230,38 +235,58 @@ export async function POST(request: Request) {
         );
       }
 
-      const verified = priceMap.get(item.product_id)!;
-      const verifiedPrice = verified.price;
-
-      if (typeof verifiedPrice !== "number" || verifiedPrice <= 0 || isNaN(verifiedPrice)) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: `Invalid product pricing configuration for "${item.product_name || verified.name}".`,
-          },
-          { status: 400 }
-        );
-      }
-
+      const dbProduct = productMap.get(item.product_id)!;
       const rawQty = Number(item.quantity);
       if (!Number.isFinite(rawQty) || !Number.isInteger(rawQty) || rawQty < 1 || rawQty > 50) {
         return NextResponse.json(
           {
             success: false,
-            message: `Invalid quantity for "${item.product_name || verified.name}". Quantity must be a whole number between 1 and 50.`,
+            message: `Invalid quantity for "${item.product_name || dbProduct.name}". Quantity must be a whole number between 1 and 50.`,
           },
           { status: 400 }
         );
       }
       const quantity = rawQty;
-      const cumulativeQty = (requestedQtyByProduct.get(item.product_id) || 0) + quantity;
-      requestedQtyByProduct.set(item.product_id, cumulativeQty);
+      const cumulativeProductQty = (requestedQtyByProduct.get(item.product_id) || 0) + quantity;
+      requestedQtyByProduct.set(item.product_id, cumulativeProductQty);
 
-      if (verified.inDb && verified.stockCount !== null && verified.stockCount < cumulativeQty) {
+      const variantKey = `${item.product_id}::${(item.color || "").trim().toLowerCase()}::${(item.size || "").trim().toLowerCase()}`;
+      const cumulativeVariantQty = (requestedQtyByVariant.get(variantKey) || 0) + quantity;
+      requestedQtyByVariant.set(variantKey, cumulativeVariantQty);
+
+      const variantCheck = validateProductVariantForCheckout(dbProduct, {
+        color: item.color,
+        size: item.size,
+        quantity: cumulativeVariantQty,
+      });
+
+      if (!variantCheck.valid) {
         return NextResponse.json(
           {
             success: false,
-            message: `Insufficient stock for "${item.product_name || verified.name}". Only ${verified.stockCount} available.`,
+            message: variantCheck.error || `Product "${dbProduct.name}" is unavailable.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const baseStockCount = dbProduct.stock_count == null ? null : Number(dbProduct.stock_count);
+      if (baseStockCount !== null && baseStockCount < cumulativeProductQty) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Insufficient stock for "${dbProduct.name}". Only ${baseStockCount} available.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const verifiedPrice = variantCheck.unitPrice;
+      if (typeof verifiedPrice !== "number" || verifiedPrice <= 0 || isNaN(verifiedPrice)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Invalid product pricing configuration for "${item.product_name || dbProduct.name}".`,
           },
           { status: 400 }
         );
@@ -273,18 +298,19 @@ export async function POST(request: Request) {
       const safeClientName =
         typeof item.product_name === "string" ? item.product_name.replace(/[<>]/g, "").trim().slice(0, 200) : "";
       const canonicalProductName =
-        safeClientName && safeClientName.startsWith(verified.name) ? safeClientName : verified.name;
+        safeClientName && safeClientName.startsWith(dbProduct.name) ? safeClientName : dbProduct.name;
       const SAFE_IMAGE_URL_REGEX = /^(\/images\/|https:\/\/)/i;
       const clientImg = typeof item.image_url === "string" ? item.image_url.trim() : "";
+      const dbImg = typeof dbProduct.image_url === "string" ? dbProduct.image_url : null;
       const canonicalImageUrl =
-        verified.imageUrl && SAFE_IMAGE_URL_REGEX.test(verified.imageUrl)
-          ? verified.imageUrl
+        dbImg && SAFE_IMAGE_URL_REGEX.test(dbImg)
+          ? dbImg
           : clientImg && SAFE_IMAGE_URL_REGEX.test(clientImg) && !clientImg.toLowerCase().includes(".svg")
           ? clientImg
           : "/images/botanical_flowers.jpg";
 
       sanitizedItems.push({
-        product_id: verified.inDb ? item.product_id : null,
+        product_id: item.product_id,
         catalog_product_id: item.product_id,
         product_name: canonicalProductName,
         image_url: canonicalImageUrl,
@@ -327,13 +353,51 @@ export async function POST(request: Request) {
       }
     }
 
+    // 2.1 Validate Reward Points & Gift Card / Store Credit
+    const rewardCheck = await validateRewardPointsRedemption(
+      adminClient,
+      isGuest ? null : currentUserId,
+      requestedRewardPoints,
+      Math.max(0, rawSubtotal - discountAmount)
+    );
+    if (!rewardCheck.valid) {
+      return NextResponse.json(
+        { success: false, message: rewardCheck.message || "Unable to redeem reward points." },
+        { status: 400 }
+      );
+    }
+
     // 3. Compute Financial Totals (Inclusive 5% GST & Logistics)
-    const financials = calculateOrderTotals({
+    const preCreditFinancials = calculateOrderTotals({
       subtotal: rawSubtotal,
-      discountAmount,
+      discountAmount: discountAmount + rewardCheck.discountAmount,
       paymentMethod: "Razorpay",
       customShippingFee: isFreeShippingCoupon ? 0 : undefined,
     });
+
+    let giftCardApplied = 0;
+    let validatedGiftCardCode: string | null = null;
+    if (requestedGiftCardCode) {
+      const gcCheck = await validateGiftCardCode(
+        adminClient,
+        requestedGiftCardCode,
+        preCreditFinancials.totalAmount
+      );
+      if (!gcCheck.valid) {
+        return NextResponse.json(
+          { success: false, message: gcCheck.message || "Invalid gift card code." },
+          { status: 400 }
+        );
+      }
+      giftCardApplied = gcCheck.appliedAmount;
+      validatedGiftCardCode = gcCheck.code || requestedGiftCardCode.toUpperCase();
+    }
+
+    const financials = {
+      ...preCreditFinancials,
+      discountAmount: preCreditFinancials.discountAmount + giftCardApplied,
+      totalAmount: Math.max(0, preCreditFinancials.totalAmount - giftCardApplied),
+    };
 
     const amountInPaise = Math.round(financials.totalAmount * 100);
     if (!Number.isFinite(amountInPaise) || amountInPaise < 100) {
@@ -372,6 +436,11 @@ export async function POST(request: Request) {
       shipping_address_snapshot: {
         ...shipping_address_snapshot,
         verification_tokens: body.verification_tokens || null,
+        stock_reserved: true,
+        reward_points_used: rewardCheck.pointsToRedeem,
+        reward_discount_amount: rewardCheck.discountAmount,
+        gift_card_code: validatedGiftCardCode,
+        gift_card_amount: giftCardApplied,
       },
       subtotal: financials.subtotal,
       discount_amount: financials.discountAmount,
@@ -459,6 +528,110 @@ export async function POST(request: Request) {
       );
     }
 
+    // Atomically reserve inventory, coupon, reward points, gift card & proof tokens BEFORE Razorpay API call (HIGH-03 / HIGH-04)
+    const dbBackedItems = sanitizedItems
+      .filter((item) => Boolean(item.product_id))
+      .map((item) => ({
+        product_id: item.product_id || undefined,
+        quantity: item.quantity,
+        size: item.size,
+        color: item.color,
+      }));
+
+    let stockReserved = false;
+    let rewardDeducted = false;
+    let giftCardDeducted = false;
+
+    const rollbackAllReservations = async () => {
+      if (giftCardDeducted && validatedGiftCardCode && giftCardApplied > 0) {
+        await restoreGiftCardBalance(adminClient, validatedGiftCardCode, giftCardApplied);
+      }
+      if (rewardDeducted && rewardCheck.pointsToRedeem > 0 && !isGuest) {
+        await creditRewardPoints(adminClient, currentUserId, rewardCheck.pointsToRedeem);
+      }
+      if (stockReserved && dbBackedItems.length > 0) {
+        for (const item of dbBackedItems) {
+          if (item.product_id) {
+            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+          }
+        }
+      }
+      await adminClient.from("orders").delete().eq("id", createdOrder!.id);
+    };
+
+    if (dbBackedItems.length > 0) {
+      const invResult = await deductInventory(adminClient, dbBackedItems);
+      if (!invResult.success) {
+        const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
+        for (const item of dbBackedItems) {
+          if (item.product_id && !failedIds.has(item.product_id)) {
+            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+          }
+        }
+        await adminClient.from("orders").delete().eq("id", createdOrder.id);
+        return NextResponse.json(
+          {
+            success: false,
+            message: "One or more selected pieces just sold out. Please refresh your bag.",
+          },
+          { status: 400 }
+        );
+      }
+      stockReserved = true;
+    }
+
+    if (validatedCoupon) {
+      const couponReserved = await incrementCouponUsage(adminClient, validatedCoupon);
+      if (!couponReserved) {
+        await rollbackAllReservations();
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Promo code "${validatedCoupon}" has reached its redemption limit.`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (rewardCheck.pointsToRedeem > 0 && !isGuest) {
+      rewardDeducted = await deductRewardPoints(adminClient, currentUserId, rewardCheck.pointsToRedeem);
+      if (!rewardDeducted) {
+        await rollbackAllReservations();
+        return NextResponse.json(
+          { success: false, message: "Reward points balance changed. Please retry." },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (validatedGiftCardCode && giftCardApplied > 0) {
+      giftCardDeducted = await redeemGiftCardBalance(adminClient, validatedGiftCardCode, giftCardApplied);
+      if (!giftCardDeducted) {
+        await rollbackAllReservations();
+        return NextResponse.json(
+          { success: false, message: "Gift card balance is no longer sufficient. Please retry." },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (body.verification_tokens) {
+      const consumeResult = await consumeContactProofTokens(body.verification_tokens);
+      if (!consumeResult.success && consumeResult.duplicate) {
+        await rollbackAllReservations();
+        return NextResponse.json(
+          {
+            success: false,
+            code: "TOKEN_ALREADY_USED",
+            message:
+              "This WhatsApp or Email verification code has already been used for an order. Please verify again.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // 4. Create Order with Razorpay REST API
     const keyId =
       process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
@@ -466,7 +639,7 @@ export async function POST(request: Request) {
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
     if (!keyId || !keySecret) {
-      await adminClient.from("orders").delete().eq("id", createdOrder.id);
+      await rollbackAllReservations();
       if (process.env.NODE_ENV === "production") {
         return NextResponse.json(
           { success: false, message: "Payment gateway configuration is missing in production." },
@@ -531,7 +704,7 @@ export async function POST(request: Request) {
     }
 
     if (!rzpGatewaySucceeded && !isMockDemoMode) {
-      await adminClient.from("orders").delete().eq("id", createdOrder.id);
+      await rollbackAllReservations();
       if (rzpHttpStatus === 401) {
         return NextResponse.json(
           {
@@ -573,7 +746,7 @@ export async function POST(request: Request) {
 
     if (snapBindErr) {
       console.error("Razorpay create-order snapshot bind error:", snapBindErr.message);
-      await adminClient.from("orders").delete().eq("id", createdOrder.id);
+      await rollbackAllReservations();
       return NextResponse.json(
         {
           success: false,

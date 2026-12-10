@@ -313,11 +313,17 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   }, [product.color_variants, selectedColor]);
 
   const activeVariantSku = useMemo(() => {
-    if (activeColorVariant?.sizes && selectedSize) {
-      const sizeMatch = activeColorVariant.sizes.find(
-        (s) => s.size.toLowerCase().trim() === selectedSize.toLowerCase().trim()
-      );
-      if (sizeMatch?.sku) return sizeMatch.sku;
+    if (activeColorVariant?.sizes && activeColorVariant.sizes.length > 0) {
+      if (selectedSize) {
+        const sizeMatch = activeColorVariant.sizes.find(
+          (s) => s.size.toLowerCase().trim() === selectedSize.toLowerCase().trim()
+        );
+        if (sizeMatch?.sku) return sizeMatch.sku;
+      }
+      const fallbackVariantSize =
+        activeColorVariant.sizes.find((s) => s.stock > 0 && s.sku) ||
+        activeColorVariant.sizes.find((s) => s.sku);
+      if (fallbackVariantSize?.sku) return fallbackVariantSize.sku;
     }
     return product.sku;
   }, [activeColorVariant, selectedSize, product.sku]);
@@ -2092,7 +2098,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 <div>
                   <div style={{ fontSize: "11px", fontWeight: 700, color: "#261B13", letterSpacing: "0.04em" }}>7-DAY EASY EXCHANGE</div>
                   <div style={{ fontSize: "10.5px", color: "#6A584B", marginTop: "2px", lineHeight: 1.3 }}>
-                    Doorstep pickup guarantee
+                    Exchange only · No returns
                   </div>
                 </div>
               </div>
@@ -2520,7 +2526,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                       </p>
                       <ul style={{ margin: 0, paddingLeft: "18px", marginBottom: "14px" }}>
                         <li>Insured Pan-India Express Shipping via Shiprocket (apply code <strong>FREESHIP</strong> in your bag for free shipping).</li>
-                        <li>Easy 7-day doorstep exchange for another size or ensemble.</li>
+                        <li><strong>7-Day Exchange Only · No Returns:</strong> Request an automated colour or size exchange within 7 days of delivery via My Orders (refunds/returns are not offered after delivery).</li>
                         <li>
                           If the replacement product has a lower price, the difference is credited as store credit to your AVSARAA account.
                         </li>

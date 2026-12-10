@@ -7,6 +7,7 @@ import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { storeOtpCode, deleteOtpCode } from "@/lib/otpStore";
 import { headers } from "next/headers";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 export async function POST(request: Request) {
   try {
@@ -26,8 +27,7 @@ export async function POST(request: Request) {
     const { contact, channel = "email" } = body;
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
     const ipRateCheck = await checkDbRateLimit(`otp-send-ip:${ip}`, 20, 300);
     if (!ipRateCheck.allowed) {
       return NextResponse.json(

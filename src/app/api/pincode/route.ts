@@ -5,14 +5,14 @@ import {
   lookupPincodeLocally,
   normalizeIndianStateName,
 } from "@/lib/pincodeLookup";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
+import { getClientIp } from "@/lib/requestIp";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
-  const rateCheck = checkRateLimit(`pincode-lookup:${ip}`, 30, 60);
+  const ip = getClientIp(request.headers);
+  const rateCheck = await checkDbRateLimit(`pincode-lookup:${ip}`, 30, 60);
   if (!rateCheck.allowed) {
     return NextResponse.json(
       { valid: false, error: `Too many PIN lookup requests. Please retry in ${rateCheck.resetSeconds}s.` },

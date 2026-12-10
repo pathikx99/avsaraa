@@ -45,6 +45,28 @@ export default function CouponsAdminTab({
   // Toggle & Delete processing states
   const [actionInProgressId, setActionInProgressId] = useState<string | null>(null);
 
+  // Gift Cards & Store Credit State
+  interface GiftCardRow {
+    id: string;
+    code: string;
+    initial_balance: number;
+    balance: number;
+    recipient_email?: string | null;
+    recipient_name?: string | null;
+    notes?: string | null;
+    is_active: boolean;
+    expires_at?: string | null;
+    created_at?: string;
+  }
+  const [giftCards, setGiftCards] = useState<GiftCardRow[]>([]);
+  const [giftCardsLoading, setGiftCardsLoading] = useState(false);
+  const [giftCardCodeInput, setGiftCardCodeInput] = useState("");
+  const [giftCardBalanceInput, setGiftCardBalanceInput] = useState("1000");
+  const [giftCardEmailInput, setGiftCardEmailInput] = useState("");
+  const [giftCardNameInput, setGiftCardNameInput] = useState("");
+  const [creatingGiftCard, setCreatingGiftCard] = useState(false);
+  const [giftCardBusyId, setGiftCardBusyId] = useState<string | null>(null);
+
   const fetchCoupons = useCallback(async () => {
     try {
       setLoading(true);
@@ -79,6 +101,19 @@ export default function CouponsAdminTab({
           setCoupons(data.coupons);
         } else {
           showToast(data.error || "Failed to load coupons.", "error");
+        }
+
+        try {
+          setGiftCardsLoading(true);
+          const gcRes = await fetch("/api/admin/gift-cards", { headers });
+          const gcJson = await gcRes.json();
+          if (active && gcRes.ok && gcJson.success && Array.isArray(gcJson.giftCards)) {
+            setGiftCards(gcJson.giftCards);
+          }
+        } catch {
+          // non-blocking
+        } finally {
+          if (active) setGiftCardsLoading(false);
         }
       } catch (err) {
         if (!active) return;
@@ -288,6 +323,88 @@ export default function CouponsAdminTab({
       showToast("Failed to delete coupon.", "error");
     } finally {
       setActionInProgressId(null);
+    }
+  };
+
+  const handleCreateGiftCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const balance = Number(giftCardBalanceInput);
+    if (!Number.isFinite(balance) || balance <= 0) {
+      showToast("Enter a positive Gift Card balance (₹).", "error");
+      return;
+    }
+    setCreatingGiftCard(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/admin/gift-cards", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          code: giftCardCodeInput.trim() || undefined,
+          amount: balance,
+          recipient_email: giftCardEmailInput.trim() || undefined,
+          recipient_name: giftCardNameInput.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.giftCard) {
+        throw new Error(json.error || "Failed to issue gift card");
+      }
+      setGiftCards((prev) => [json.giftCard, ...prev]);
+      setGiftCardCodeInput("");
+      setGiftCardEmailInput("");
+      setGiftCardNameInput("");
+      showToast(`Issued Gift Card ${json.giftCard.code} (₹${balance.toLocaleString("en-IN")}).`, "success");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to issue gift card", "error");
+    } finally {
+      setCreatingGiftCard(false);
+    }
+  };
+
+  const handleToggleGiftCard = async (gc: GiftCardRow) => {
+    setGiftCardBusyId(gc.id);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/admin/gift-cards", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ id: gc.id, is_active: !gc.is_active }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Failed to update gift card");
+      }
+      setGiftCards((prev) =>
+        prev.map((row) => (row.id === gc.id ? { ...row, is_active: !gc.is_active } : row))
+      );
+      showToast(`Gift Card ${gc.code} ${!gc.is_active ? "activated" : "paused"}.`, "info");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Update failed", "error");
+    } finally {
+      setGiftCardBusyId(null);
+    }
+  };
+
+  const handleDeleteGiftCard = async (gc: GiftCardRow) => {
+    if (!window.confirm(`Delete Gift Card "${gc.code}"?`)) return;
+    setGiftCardBusyId(gc.id);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/admin/gift-cards?id=${encodeURIComponent(gc.id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Delete failed");
+      }
+      setGiftCards((prev) => prev.filter((row) => row.id !== gc.id));
+      showToast(`Gift Card ${gc.code} deleted.`, "info");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Delete failed", "error");
+    } finally {
+      setGiftCardBusyId(null);
     }
   };
 
@@ -787,6 +904,183 @@ export default function CouponsAdminTab({
                     </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 4B. Gift Cards & Store Credit Management */}
+      <div
+        style={{
+          backgroundColor: "#FFFFFF",
+          borderRadius: 12,
+          border: "1px solid #EFEBE4",
+          padding: "20px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 16,
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700, color: "#261B13" }}>
+              🎁 Digital Gift Cards &amp; Store Credit
+            </h3>
+            <p style={{ margin: "3px 0 0", fontSize: "0.82rem", color: "#7D7571" }}>
+              Issue redeemable store credit codes for VIP gifts or admin goodwill credits.
+            </p>
+          </div>
+          <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "#866951" }}>
+            {giftCards.filter((g) => g.is_active).length} active · Total Outstanding ₹
+            {giftCards.reduce((sum, g) => sum + (g.is_active ? Number(g.balance || 0) : 0), 0).toLocaleString("en-IN")}
+          </span>
+        </div>
+
+        <form
+          onSubmit={handleCreateGiftCard}
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+            gap: 10,
+            padding: "14px",
+            borderRadius: 10,
+            backgroundColor: "#FAF7F2",
+            border: "1px solid #E8DED3",
+            alignItems: "end",
+          }}
+        >
+          <div>
+            <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 700, color: "#543E2E", marginBottom: 4 }}>
+              Custom Code (Optional)
+            </label>
+            <input
+              type="text"
+              value={giftCardCodeInput}
+              onChange={(e) => setGiftCardCodeInput(e.target.value.toUpperCase())}
+              placeholder="Auto (AVS-GIFT-...)"
+              style={{ width: "100%", padding: "8px 10px", borderRadius: 7, border: "1px solid #CFBEAD", fontSize: "0.82rem", backgroundColor: "#FFFFFF" }}
+            />
+          </div>
+          <div>
+            <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 700, color: "#543E2E", marginBottom: 4 }}>
+              Credit Amount (₹) *
+            </label>
+            <input
+              type="number"
+              min={50}
+              required
+              value={giftCardBalanceInput}
+              onChange={(e) => setGiftCardBalanceInput(e.target.value)}
+              style={{ width: "100%", padding: "8px 10px", borderRadius: 7, border: "1px solid #CFBEAD", fontSize: "0.82rem", backgroundColor: "#FFFFFF" }}
+            />
+          </div>
+          <div>
+            <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 700, color: "#543E2E", marginBottom: 4 }}>
+              Recipient Name
+            </label>
+            <input
+              type="text"
+              value={giftCardNameInput}
+              onChange={(e) => setGiftCardNameInput(e.target.value)}
+              placeholder="e.g. Ananya Rao"
+              style={{ width: "100%", padding: "8px 10px", borderRadius: 7, border: "1px solid #CFBEAD", fontSize: "0.82rem", backgroundColor: "#FFFFFF" }}
+            />
+          </div>
+          <div>
+            <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 700, color: "#543E2E", marginBottom: 4 }}>
+              Recipient Email
+            </label>
+            <input
+              type="email"
+              value={giftCardEmailInput}
+              onChange={(e) => setGiftCardEmailInput(e.target.value)}
+              placeholder="customer@example.com"
+              style={{ width: "100%", padding: "8px 10px", borderRadius: 7, border: "1px solid #CFBEAD", fontSize: "0.82rem", backgroundColor: "#FFFFFF" }}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={creatingGiftCard}
+            style={{
+              padding: "9px 14px",
+              borderRadius: 8,
+              border: "none",
+              backgroundColor: "#261B13",
+              color: "#FAF7F2",
+              fontSize: "0.82rem",
+              fontWeight: 700,
+              cursor: creatingGiftCard ? "wait" : "pointer",
+            }}
+          >
+            {creatingGiftCard ? "Issuing..." : "+ Issue Gift Card"}
+          </button>
+        </form>
+
+        {giftCardsLoading ? (
+          <div style={{ fontSize: "0.82rem", color: "#866951" }}>Loading gift cards...</div>
+        ) : giftCards.length === 0 ? (
+          <div style={{ fontSize: "0.82rem", color: "#866951", padding: "8px 0" }}>
+            No gift cards issued yet. Create one above to test or send store credit.
+          </div>
+        ) : (
+          <div style={{ overflowX: "auto", border: "1px solid #EFEBE4", borderRadius: 8 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.83rem", textAlign: "left" }}>
+              <thead>
+                <tr style={{ backgroundColor: "#FAF9F5", borderBottom: "1px solid #EFEBE4", color: "#7D7571" }}>
+                  <th style={{ padding: "10px 14px" }}>Code</th>
+                  <th style={{ padding: "10px 14px" }}>Balance / Initial</th>
+                  <th style={{ padding: "10px 14px" }}>Recipient</th>
+                  <th style={{ padding: "10px 14px" }}>Status</th>
+                  <th style={{ padding: "10px 14px", textAlign: "right" }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {giftCards.map((gc) => (
+                  <tr key={gc.id} style={{ borderBottom: "1px solid #F5F2ED" }}>
+                    <td style={{ padding: "10px 14px", fontFamily: "monospace", fontWeight: 700, color: "#261B13" }}>
+                      {gc.code}
+                    </td>
+                    <td style={{ padding: "10px 14px" }}>
+                      <strong>{formatINR(Number(gc.balance || 0))}</strong>{" "}
+                      <span style={{ color: "#866951", fontSize: "0.75rem" }}>
+                        / {formatINR(Number(gc.initial_balance || 0))}
+                      </span>
+                    </td>
+                    <td style={{ padding: "10px 14px", color: "#543E2E" }}>
+                      {gc.recipient_name || gc.recipient_email || gc.notes || "General Store Credit"}
+                    </td>
+                    <td style={{ padding: "10px 14px" }}>
+                      <button
+                        type="button"
+                        disabled={giftCardBusyId === gc.id}
+                        onClick={() => handleToggleGiftCard(gc)}
+                        style={{
+                          padding: "3px 10px",
+                          borderRadius: 999,
+                          border: "none",
+                          fontSize: "0.74rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          backgroundColor: gc.is_active ? "#E8F5E9" : "#F5F5F5",
+                          color: gc.is_active ? "#2E7D32" : "#757575",
+                        }}
+                      >
+                        {gc.is_active ? "Active" : "Paused"}
+                      </button>
+                    </td>
+                    <td style={{ padding: "10px 14px", textAlign: "right" }}>
+                      <button
+                        type="button"
+                        disabled={giftCardBusyId === gc.id}
+                        onClick={() => handleDeleteGiftCard(gc)}
+                        style={{ background: "none", border: "none", color: "#C62828", cursor: "pointer", fontSize: "0.78rem", fontWeight: 600 }}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

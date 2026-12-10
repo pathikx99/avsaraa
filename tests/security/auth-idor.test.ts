@@ -82,16 +82,22 @@ describe("Security Architecture & Cryptographic Verification Tests", () => {
     assert.strictEqual(isSuperAdminUser({ app_metadata: { role: "super_admin" }, email: "other@gmail.com" }), true);
     assert.strictEqual(isSuperAdminUser({ app_metadata: { role: "admin" } }), true);
 
-    // 2. Verified admin emails
-    assert.strictEqual(isSuperAdminEmail("web.avsaraa@gmail.com"), true);
-    assert.strictEqual(isSuperAdminEmail("contact.avsaraa@gmail.com"), true);
-    assert.strictEqual(isSuperAdminEmail("admin@avsaraa.com"), true);
-    assert.strictEqual(
-      isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: "2026-01-01T00:00:00Z" }),
-      true
-    );
-    // Unconfirmed email_confirmed_at: undefined must be rejected
-    assert.strictEqual(isSuperAdminUser({ email: "web.avsaraa@gmail.com" }), false);
+    // 2. Verified admin emails (strictly from ADMIN_EMAIL / ADMIN_ALLOWED_EMAILS env, never hardcoded literals)
+    const prevAdminEmail = process.env.ADMIN_EMAIL;
+    process.env.ADMIN_EMAIL = "web.avsaraa@gmail.com";
+    try {
+      assert.strictEqual(isSuperAdminEmail("web.avsaraa@gmail.com"), true);
+      assert.strictEqual(isSuperAdminEmail("unauthorized-hardcoded@avsaraa.com"), false);
+      assert.strictEqual(
+        isSuperAdminUser({ email: "web.avsaraa@gmail.com", email_confirmed_at: "2026-01-01T00:00:00Z" }),
+        true
+      );
+      // Unconfirmed email_confirmed_at: undefined must be rejected
+      assert.strictEqual(isSuperAdminUser({ email: "web.avsaraa@gmail.com" }), false);
+    } finally {
+      if (prevAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+      else process.env.ADMIN_EMAIL = prevAdminEmail;
+    }
 
     // 3. Reject regular patron or malicious user
     assert.strictEqual(isSuperAdminUser({ app_metadata: { role: "customer" }, email: "customer@gmail.com" }), false);

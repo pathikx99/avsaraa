@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { verifyAdminSession } from "@/lib/jwtAdmin";
-import { isSuperAdminUser } from "@/lib/adminConstants";
+import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { dispatchBackInStockAlerts } from "@/lib/backInStockNotifier";
@@ -55,8 +54,8 @@ export async function POST(
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
-    const adminSession = await verifyAdminSession(request);
-    const isAdmin = Boolean(adminSession.authorized || isSuperAdminUser(user));
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
     if (order.user_id !== user.id && !isAdmin) {
       return NextResponse.json({ success: false, message: "Unauthorized to cancel this order." }, { status: 403 });
     }

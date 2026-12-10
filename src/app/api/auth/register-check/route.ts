@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { normalizePhoneNumber, maskEmail } from "@/lib/phoneUtils";
+import { normalizePhoneNumber } from "@/lib/phoneUtils";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -18,8 +19,7 @@ export async function POST(request: Request) {
     }
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
 
     // Rate Limiting Protection (10 pre-registration checks per minute per IP) - database-backed
     const rateCheck = await checkDbRateLimit(`register-check:${ip}`, 10, 60);
@@ -73,33 +73,40 @@ export async function POST(request: Request) {
 
     const { normalized, formatted } = phoneValidation;
     const digitsOnly = normalized.replace(/\D/g, "");
-    const last10Digits = digitsOnly.slice(-10);
 
     const supabaseAdmin = getAdminSupabaseClient();
 
-    // 5. Server-side check: Is this phone number already linked to an existing account?
-    const { data: phoneMatches, error: phoneErr } = await supabaseAdmin
+    // 5. Parameterized server-side phone conflict check (no PostgREST .or string interpolation)
+    let phoneConflict = false;
+    const { data: exactPhoneMatch, error: phoneErr } = await supabaseAdmin
       .from("profiles")
-      .select("id, email, full_name, phone_number")
-      .or(
-        `phone_number.eq.${normalized},phone_number.eq.${digitsOnly},phone_number.ilike.%${last10Digits}`
-      )
+      .select("id")
+      .eq("phone_number", normalized)
       .limit(1);
 
     if (phoneErr) {
       console.error("Database check error for phone:", phoneErr);
     }
 
-    if (phoneMatches && phoneMatches.length > 0) {
-      const match = phoneMatches[0];
-      const masked = match.email ? maskEmail(match.email) : undefined;
+    if (exactPhoneMatch && exactPhoneMatch.length > 0) {
+      phoneConflict = true;
+    } else {
+      const { data: rpcPhoneExists } = await supabaseAdmin.rpc("check_phone_exists", {
+        phone_to_check: digitsOnly,
+        current_user_id: null,
+      });
+      if (rpcPhoneExists) {
+        phoneConflict = true;
+      }
+    }
+
+    if (phoneConflict) {
       return NextResponse.json(
         {
           success: false,
           error: `The phone number ${formatted} is already linked to an existing account. Please sign in or use a different phone number.`,
           code: "PHONE_ALREADY_EXISTS",
           hasExistingAccount: true,
-          maskedEmail: masked,
           loginUrl: "/login",
           forgotPasswordUrl: "/forgot-password",
         },

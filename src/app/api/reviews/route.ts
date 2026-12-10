@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { ProductReview } from "@/types/review";
-import { rateLimitReviews } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 const PUBLIC_REVIEW_COLUMNS =
   "id, product_id, product_name, customer_name, customer_city, rating, title, comment, photos, verified_purchase, helpful_count, status, created_at, updated_at";
@@ -110,10 +111,9 @@ export async function POST(request: Request) {
     }
 
     // 2. Rate Limiting Protection (5 reviews per minute per IP / User)
-    const forwarded = request.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";
+    const ip = getClientIp(request.headers);
     const rateLimitId = authUserId ? String(authUserId) : ip;
-    const rateCheck = rateLimitReviews(rateLimitId);
+    const rateCheck = await checkDbRateLimit(`reviews:${rateLimitId}`, 5, 60);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {

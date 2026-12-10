@@ -100,7 +100,7 @@ describe("Universal Audit Phase 5 Security, Inventory & UI Regressions", () => {
 
   describe("3. Database RLS, Trigger & RPC Hardening", () => {
     it("hardens profile concierge_notes, draft products visibility, coupons RLS, and phone/email lookup RPC grants", () => {
-      const sql = readProjectFile("supabase/02_fresh_setup.sql");
+      const sql = readProjectFile("supabase/schema.sql");
       assert.match(sql, /NEW\.concierge_notes\s*:=\s*OLD\.concierge_notes;/);
       assert.match(sql, /publish_status IS NULL OR publish_status = 'published' OR public\.is_admin\(\)/);
       assert.match(sql, /CREATE POLICY "Active coupons are viewable by admins only"/);

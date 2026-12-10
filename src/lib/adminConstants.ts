@@ -29,12 +29,23 @@ export interface AdminUserLike {
 export function isSuperAdminEmail(email?: string | null): boolean {
   if (!email) return false;
   const normalized = email.toLowerCase().trim();
-  return (
-    normalized === ADMIN_EMAIL ||
-    normalized === "web.avsaraa@gmail.com" ||
-    normalized === "contact.avsaraa@gmail.com" ||
-    normalized === "admin@avsaraa.com"
-  );
+  const configuredPrimary = ((typeof process !== "undefined" && process.env?.ADMIN_EMAIL) || ADMIN_EMAIL)
+    .toLowerCase()
+    .trim();
+  if (configuredPrimary && normalized === configuredPrimary) {
+    return true;
+  }
+  const extraAllowed = (typeof process !== "undefined" && process.env?.ADMIN_ALLOWED_EMAILS) || "";
+  if (extraAllowed) {
+    const allowedSet = extraAllowed
+      .split(",")
+      .map((item) => item.toLowerCase().trim())
+      .filter(Boolean);
+    if (allowedSet.includes(normalized)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

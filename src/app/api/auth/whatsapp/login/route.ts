@@ -6,6 +6,7 @@ import { normalizePhoneNumber } from "@/lib/phoneUtils";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { verifyAndConsumeOtpCode, deleteOtpCode } from "@/lib/otpStore";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 export async function POST(request: Request) {
   try {
@@ -25,8 +26,7 @@ export async function POST(request: Request) {
     const { phoneNumber, otp, fullName } = body;
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
     const ipRateCheck = await checkDbRateLimit(`whatsapp-login-ip:${ip}`, 25, 300);
     if (!ipRateCheck.allowed) {
       return NextResponse.json(
@@ -105,25 +105,28 @@ export async function POST(request: Request) {
       phone_verified?: boolean | null;
     }> | null = null;
 
-    const { data: profs, error: profsErr } = await adminClient
+    const { data: phoneProfs, error: profsErr } = await adminClient
       .from("profiles")
       .select("id, email, full_name, phone_number, phone_verified")
-      .or(
-        `phone_number.eq.${normalizedPhone},email.eq.${syntheticEmail}`
-      )
+      .eq("phone_number", normalizedPhone)
       .limit(1);
 
     if (profsErr) {
-      const fallback = await adminClient
+      const fallbackPhone = await adminClient
         .from("profiles")
         .select("id, email, full_name, phone_number")
-        .or(
-          `phone_number.eq.${normalizedPhone},email.eq.${syntheticEmail}`
-        )
+        .eq("phone_number", normalizedPhone)
         .limit(1);
-      existingProfiles = fallback.data;
+      existingProfiles = fallbackPhone.data;
+    } else if (phoneProfs && phoneProfs.length > 0) {
+      existingProfiles = phoneProfs;
     } else {
-      existingProfiles = profs;
+      const { data: synthProfs } = await adminClient
+        .from("profiles")
+        .select("id, email, full_name, phone_number, phone_verified")
+        .eq("email", syntheticEmail)
+        .limit(1);
+      existingProfiles = synthProfs;
     }
 
     let authUserId: string | null = null;
@@ -277,7 +280,6 @@ export async function POST(request: Request) {
       success: true,
       message: `Welcome to Avsaraa, ${displayName}!`,
       user: sessionData.user,
-      session: sessionData.session,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "WhatsApp authentication failed.";

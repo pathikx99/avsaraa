@@ -1,0 +1,136 @@
+export interface DbProductForCheckout {
+  id: string;
+  name: string;
+  price: number | string;
+  image_url?: string | null;
+  stock_count?: number | null;
+  publish_status?: string | null;
+  available_sizes?: string[] | null;
+  color_variants?: Array<{
+    name?: string;
+    stock?: number;
+    sizes?: Array<{ size?: string; stock?: number; price?: number }>;
+  }> | null;
+  specifications?: Record<string, unknown> | null;
+}
+
+export interface VariantValidationResult {
+  valid: boolean;
+  unitPrice: number;
+  availableStock: number | null;
+  error?: string;
+}
+
+/**
+ * Validates publish status, variant/size availability, and canonical pricing
+ * for a requested checkout item against the authoritative database product row.
+ */
+export function validateProductVariantForCheckout(
+  product: DbProductForCheckout,
+  requested: { color?: string; size?: string; quantity: number }
+): VariantValidationResult {
+  if (product.publish_status && product.publish_status !== "published") {
+    return {
+      valid: false,
+      unitPrice: 0,
+      availableStock: 0,
+      error: `"${product.name}" is currently unavailable for purchase.`,
+    };
+  }
+
+  let unitPrice = Number(product.price);
+  const baseStockCount =
+    product.stock_count == null ? null : Math.max(0, Number(product.stock_count));
+
+  const reqColor = (requested.color || "").trim();
+  const reqSize = (requested.size || "").trim();
+
+  const variants = Array.isArray(product.color_variants) ? product.color_variants : [];
+  if (variants.length > 0 && reqColor && reqColor.toLowerCase() !== "default") {
+    const matchedVariant = variants.find(
+      (v) => String(v.name || "").trim().toLowerCase() === reqColor.toLowerCase()
+    );
+    if (!matchedVariant) {
+      return {
+        valid: false,
+        unitPrice: 0,
+        availableStock: 0,
+        error: `Colour "${reqColor}" is not available for "${product.name}".`,
+      };
+    }
+
+    const variantSizes = Array.isArray(matchedVariant.sizes) ? matchedVariant.sizes : [];
+    if (variantSizes.length > 0) {
+      const matchedSize = variantSizes.find(
+        (s) => String(s.size || "").trim().toLowerCase() === reqSize.toLowerCase()
+      );
+      if (!matchedSize && reqSize && reqSize.toLowerCase() !== "standard" && reqSize.toLowerCase() !== "standard size") {
+        return {
+          valid: false,
+          unitPrice: 0,
+          availableStock: 0,
+          error: `Size "${reqSize}" is not available for "${product.name}" (${matchedVariant.name}).`,
+        };
+      }
+      if (matchedSize) {
+        if (typeof matchedSize.price === "number" && matchedSize.price > 0) {
+          unitPrice = matchedSize.price;
+        }
+        const sizeStock = Math.max(0, Number(matchedSize.stock ?? 0));
+        if (sizeStock < requested.quantity) {
+          return {
+            valid: false,
+            unitPrice: 0,
+            availableStock: sizeStock,
+            error: `Insufficient stock for "${product.name}" (${matchedVariant.name} · ${matchedSize.size}). Only ${sizeStock} available.`,
+          };
+        }
+        return { valid: true, unitPrice, availableStock: sizeStock };
+      }
+    }
+
+    if (typeof matchedVariant.stock === "number") {
+      const colorStock = Math.max(0, matchedVariant.stock);
+      if (colorStock < requested.quantity) {
+        return {
+          valid: false,
+          unitPrice: 0,
+          availableStock: colorStock,
+          error: `Insufficient stock for "${product.name}" (${matchedVariant.name}). Only ${colorStock} available.`,
+        };
+      }
+      return { valid: true, unitPrice, availableStock: colorStock };
+    }
+  }
+
+  // Fallback to top-level size_inventory when no matching colour variant size list exists
+  const rawSizeInv = product.specifications?.size_inventory;
+  if (
+    rawSizeInv &&
+    typeof rawSizeInv === "object" &&
+    reqSize &&
+    Object.prototype.hasOwnProperty.call(rawSizeInv, reqSize)
+  ) {
+    const szStock = Math.max(0, Number((rawSizeInv as Record<string, unknown>)[reqSize] ?? 0));
+    if (szStock < requested.quantity) {
+      return {
+        valid: false,
+        unitPrice: 0,
+        availableStock: szStock,
+        error: `Insufficient stock for "${product.name}" (Size ${reqSize}). Only ${szStock} available.`,
+      };
+    }
+    return { valid: true, unitPrice, availableStock: szStock };
+  }
+
+  if (baseStockCount !== null && baseStockCount < requested.quantity) {
+    return {
+      valid: false,
+      unitPrice: 0,
+      availableStock: baseStockCount,
+      error: `Insufficient stock for "${product.name}". Only ${baseStockCount} available.`,
+    };
+  }
+
+  return { valid: true, unitPrice, availableStock: baseStockCount };
+}

@@ -154,7 +154,7 @@ export async function POST(request: Request) {
             updated_at: new Date().toISOString(),
           };
 
-          if (mappedStatus === "Delivered") {
+          if (mappedStatus === "Delivered" && existingOrder.payment_method === "COD") {
             updatePayload.payment_status = "Paid";
           }
 
@@ -170,8 +170,8 @@ export async function POST(request: Request) {
 
           const { data: updatedOrder } = await updateQuery.select("id").maybeSingle();
 
-          // Sync COD/payment settlement row on Delivered webhook
-          if (updatedOrder && mappedStatus === "Delivered") {
+          // Sync COD settlement row on Delivered webhook (COD orders only)
+          if (updatedOrder && mappedStatus === "Delivered" && existingOrder.payment_method === "COD") {
             await adminClient
               .from("payments")
               .update({ status: "Paid" })

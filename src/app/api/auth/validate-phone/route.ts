@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
-import { normalizePhoneNumber, maskEmail, maskPhoneNumber } from "@/lib/phoneUtils";
+import { normalizePhoneNumber, maskPhoneNumber } from "@/lib/phoneUtils";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 export async function POST(request: Request) {
   try {
@@ -17,8 +18,7 @@ export async function POST(request: Request) {
     }
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
 
     // Rate Limiting Protection (10 validations per minute per IP to prevent bulk enumeration)
     const rateCheck = await checkDbRateLimit(`phone-validate:${ip}`, 10, 60);
@@ -62,19 +62,8 @@ export async function POST(request: Request) {
 
     const { normalized, formatted } = validation;
     const digitsOnly = normalized.replace(/\D/g, "");
-    const last10Digits = digitsOnly.slice(-10);
 
     const supabaseAdmin = getAdminSupabaseClient();
-
-    // 2. Query public.profiles using admin client to check for conflicts
-    // We check both exact normalized string, stripped format, and last 10 digits
-    // to catch any legacy or differently formatted records.
-    let query = supabaseAdmin
-      .from("profiles")
-      .select("id, email, full_name, phone_number")
-      .or(
-        `phone_number.eq.${normalized},phone_number.eq.${digitsOnly},phone_number.ilike.%${last10Digits}`
-      );
 
     // Security: Only allow excluding currentUserId if the caller is verified to own that session ID
     let verifiedCurrentUserId: string | null = null;
@@ -84,42 +73,38 @@ export async function POST(request: Request) {
         const { data: authData } = await supabase.auth.getUser();
         if (authData?.user && authData.user.id === currentUserId) {
           verifiedCurrentUserId = authData.user.id;
-          query = query.neq("id", verifiedCurrentUserId);
         }
       } catch {
         // Unauthenticated - do not exclude
       }
     }
 
-    let existingProfiles: Array<{ id: string; email?: string; full_name?: string; phone_number?: string }> | null = null;
+    // 2. Parameterized phone lookup (no PostgREST .or string interpolation)
     let phoneExists = false;
-
-    const { data: queryData, error: queryError } = await query;
-
-    if (!queryError && queryData) {
-      existingProfiles = queryData;
-      phoneExists = queryData.length > 0;
-    } else {
-      // Fallback: Query via SECURITY DEFINER RPC check_phone_exists using verified session ID only
-      try {
-        const { data: rpcExists, error: rpcErr } = await supabaseAdmin.rpc("check_phone_exists", {
-          phone_to_check: digitsOnly,
-          current_user_id: verifiedCurrentUserId,
-        });
-        if (!rpcErr) {
-          phoneExists = Boolean(rpcExists);
-        } else {
-          console.warn("Notice: Phone validation RPC lookup notice:", rpcErr.message);
+    try {
+      const { data: rpcExists, error: rpcErr } = await supabaseAdmin.rpc("check_phone_exists", {
+        phone_to_check: digitsOnly,
+        current_user_id: verifiedCurrentUserId,
+      });
+      if (!rpcErr) {
+        phoneExists = Boolean(rpcExists);
+      } else {
+        let exactQuery = supabaseAdmin
+          .from("profiles")
+          .select("id")
+          .eq("phone_number", normalized);
+        if (verifiedCurrentUserId) {
+          exactQuery = exactQuery.neq("id", verifiedCurrentUserId);
         }
-      } catch (ex) {
-        console.warn("Notice: Phone validation lookup exception:", ex);
+        const { data: exactRows } = await exactQuery.limit(1);
+        phoneExists = Boolean(exactRows && exactRows.length > 0);
       }
+    } catch (ex) {
+      console.warn("Notice: Phone validation lookup exception:", ex);
     }
 
-    // 3. Handle conflict if existing profile found
+    // 3. Handle conflict if existing profile found (do not expose maskedEmail oracle)
     if (phoneExists) {
-      const match = existingProfiles && existingProfiles.length > 0 ? existingProfiles[0] : null;
-      const maskedMail = match?.email ? maskEmail(match.email) : undefined;
       const maskedPhone = maskPhoneNumber(formatted);
 
       return NextResponse.json({
@@ -130,11 +115,10 @@ export async function POST(request: Request) {
         error: `This mobile number (${formatted}) is already linked to another account. A phone number cannot be linked to multiple accounts.`,
         code: "PHONE_ALREADY_LINKED",
         hasAccount: true,
-        maskedEmail: maskedMail,
         maskedPhone,
         recoveryOptions: {
           canLogin: true,
-          canResetPassword: Boolean(match?.email),
+          canResetPassword: true,
           loginUrl: "/login",
           forgotPasswordUrl: "/forgot-password",
         },

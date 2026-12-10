@@ -1,17 +1,40 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { isSuperAdminUser } from "@/lib/adminConstants";
-import { verifyAdminSession } from "@/lib/jwtAdmin";
+import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { deductInventory } from "@/lib/inventory";
+import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
+import { createShiprocketShipment } from "@/lib/shiprocketService";
+import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
+import { sendEmail } from "@/lib/emailService";
+import { escapeHtml } from "@/lib/emailTemplates";
+import type { Order } from "@/types/order";
+
+export const EXCHANGE_REASONS = [
+  "Size too small (Need larger size)",
+  "Size too large (Need smaller size)",
+  "Prefer a different colour",
+  "Received wrong size or colour",
+  "Damaged or defective item received",
+  "Fit or drape not as expected",
+] as const;
+
+function sanitizeOrderSnapshot<T extends { shipping_address_snapshot?: unknown }>(orderRecord: T): T {
+  if (orderRecord.shipping_address_snapshot && typeof orderRecord.shipping_address_snapshot === "object") {
+    const cleaned = { ...(orderRecord.shipping_address_snapshot as Record<string, unknown>) };
+    delete cleaned.verification_tokens;
+    return { ...orderRecord, shipping_address_snapshot: cleaned };
+  }
+  return orderRecord;
+}
 
 export async function POST(
   request: Request,
   props: { params: Promise<{ id: string }> }
 ) {
   try {
-    // CSRF protection for state-changing exchange requests
     const csrfCheck = validateCsrfOrigin(request);
     if (!csrfCheck.allowed) {
       return NextResponse.json(
@@ -21,15 +44,10 @@ export async function POST(
     }
 
     const { id } = await props.params;
-
     if (!id) {
-      return NextResponse.json(
-        { success: false, message: "Order ID is required." },
-        { status: 400 }
-      );
+      return NextResponse.json({ success: false, message: "Order ID is required." }, { status: 400 });
     }
 
-    // Authenticate patron
     const serverClient = await createSupabaseServerClient();
     const {
       data: { user },
@@ -37,12 +55,11 @@ export async function POST(
 
     if (!user) {
       return NextResponse.json(
-        { success: false, message: "Unauthorized. Please sign in to request an exchange." },
+        { success: false, message: "Unauthorized. Please sign in to request a 7-day exchange." },
         { status: 401 }
       );
     }
 
-    // Rate Limiting Protection (5 exchange submissions per 5 minutes per user)
     const rateCheck = await checkDbRateLimit(`order-exchange:${user.id}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -55,40 +72,43 @@ export async function POST(
     if (!body || typeof body !== "object") {
       return NextResponse.json({ success: false, message: "Invalid JSON request body." }, { status: 400 });
     }
-    const { reason, details, requested_replacement } = body;
+
+    const {
+      reason,
+      details,
+      requested_replacement,
+      requested_color,
+      requested_size,
+      item_id,
+    } = body as {
+      reason?: string;
+      details?: string;
+      requested_replacement?: string;
+      requested_color?: string;
+      requested_size?: string;
+      item_id?: string;
+    };
 
     if (!reason || !reason.trim()) {
       return NextResponse.json(
-        { success: false, message: "Please specify a reason for your exchange request." },
+        { success: false, message: "Please select a reason for your exchange request." },
         { status: 400 }
       );
     }
 
     const supabase = getAdminSupabaseClient();
-
-    // Fetch order to verify ownership & status (support both UUID and order_number)
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-    let orderLookup = supabase.from("orders").select("*");
-    if (isUuid) {
-      orderLookup = orderLookup.eq("id", id);
-    } else {
-      orderLookup = orderLookup.eq("order_number", id);
-    }
+    let orderLookup = supabase.from("orders").select("*, order_items (*)");
+    if (isUuid) orderLookup = orderLookup.eq("id", id);
+    else orderLookup = orderLookup.eq("order_number", id);
+
     const { data: order, error: fetchErr } = await orderLookup.maybeSingle();
-
     if (fetchErr || !order) {
-      return NextResponse.json(
-        { success: false, message: "Order not found." },
-        { status: 404 }
-      );
+      return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
-    // Security check: order must belong to user unless admin
-    const adminSession = await verifyAdminSession(request);
-    const isAdmin = Boolean(
-      adminSession.authorized ||
-      (user && isSuperAdminUser(user))
-    );
+    const adminAuth = await authenticateAdminRequest();
+    const isAdmin = Boolean(adminAuth.authorized);
     if (order.user_id !== user.id && !isAdmin) {
       return NextResponse.json(
         { success: false, message: "Unauthorized to request exchange for this order." },
@@ -96,40 +116,109 @@ export async function POST(
       );
     }
 
-    // Check exchange window: within 7 days of delivery
     if (order.order_status !== "Delivered") {
       return NextResponse.json(
-        { success: false, message: `Exchange requests can only be initiated for delivered orders (current status: ${order.order_status}).` },
+        {
+          success: false,
+          message: `Exchanges are only available after delivery (current status: ${order.order_status}). There is no return/refund option.`,
+        },
         { status: 400 }
       );
     }
 
-    const deliveryTimestamp = new Date(order.updated_at || order.created_at).getTime();
+    const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
+    const deliveredAtRaw =
+      (typeof snap.delivered_at === "string" && snap.delivered_at) ||
+      (order as { delivered_at?: string | null }).delivered_at ||
+      order.updated_at ||
+      order.created_at;
+    const deliveryTimestamp = new Date(deliveredAtRaw).getTime();
     const daysSinceDelivery = (Date.now() - deliveryTimestamp) / (1000 * 60 * 60 * 24);
     if (daysSinceDelivery > 7) {
       return NextResponse.json(
-        { success: false, message: "The 7-Day Heritage Exchange window for this order has expired." },
+        { success: false, message: "The 7-day exchange window for this delivered order has expired." },
         { status: 400 }
       );
     }
 
+    const orderItems = Array.isArray(order.order_items) ? order.order_items : [];
+    const targetItem =
+      (item_id ? orderItems.find((i: { id?: string }) => i.id === item_id) : null) || orderItems[0] || null;
+
+    const cleanColor = typeof requested_color === "string" ? requested_color.trim() : "";
+    const cleanSize = typeof requested_size === "string" ? requested_size.trim() : "";
+    const replacementLabel =
+      (typeof requested_replacement === "string" && requested_replacement.trim()) ||
+      [cleanColor, cleanSize].filter(Boolean).join(" · ");
+
+    if (!replacementLabel) {
+      return NextResponse.json(
+        { success: false, message: "Please choose the replacement colour or size you want." },
+        { status: 400 }
+      );
+    }
+
+    // Validate live stock for requested replacement colour/size when product_id exists
+    if (targetItem?.product_id && (cleanColor || cleanSize)) {
+      const { data: prod } = await supabase
+        .from("products")
+        .select("id, name, price, stock_count, publish_status, available_sizes, color_variants, specifications")
+        .eq("id", targetItem.product_id)
+        .maybeSingle();
+
+      if (prod) {
+        const variantCheck = validateProductVariantForCheckout(prod as DbProductForCheckout, {
+          color: cleanColor || targetItem.color || undefined,
+          size: cleanSize || targetItem.size || undefined,
+          quantity: Number(targetItem.quantity || 1),
+        });
+        if (!variantCheck.valid) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: variantCheck.error || "Selected replacement colour or size is currently out of stock.",
+            },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
     const nowIso = new Date().toISOString();
-    const exchangeNote = `\n[Exchange Requested on ${new Date().toLocaleDateString("en-IN")}] Reason: ${reason.trim()}${requested_replacement ? ` | Desired Replacement: ${requested_replacement.trim()}` : ""}${details ? ` | Notes: ${details.trim()}` : ""}`;
+    const exchangeRequestMeta = {
+      status: "Pending Admin Approval",
+      item_id: targetItem?.id || null,
+      product_id: targetItem?.product_id || null,
+      product_name: targetItem?.product_name || "Ordered Item",
+      quantity: Number(targetItem?.quantity || 1),
+      current_color: targetItem?.color || "Default",
+      current_size: targetItem?.size || "Standard",
+      requested_color: cleanColor || targetItem?.color || "Default",
+      requested_size: cleanSize || targetItem?.size || "Standard",
+      requested_replacement: replacementLabel,
+      reason: reason.trim(),
+      details: details?.trim() || null,
+      requested_at: nowIso,
+    };
+
+    const exchangeNote = `\n[7-Day Exchange Requested on ${new Date().toLocaleDateString("en-IN")}] Reason: ${reason.trim()} | Replacement: ${replacementLabel}${details ? ` | Notes: ${details.trim()}` : ""}`;
     const updatedNotes = order.notes ? `${order.notes}${exchangeNote}` : exchangeNote.trim();
 
     const { data: updatedOrder, error: updateErr } = await supabase
       .from("orders")
       .update({
         order_status: "Exchange Requested",
+        shipping_address_snapshot: {
+          ...snap,
+          delivered_at: deliveredAtRaw,
+          exchange_request: exchangeRequestMeta,
+        },
         notes: updatedNotes,
         updated_at: nowIso,
       })
       .eq("id", order.id)
       .eq("order_status", "Delivered")
-      .select(`
-        *,
-        order_items (*)
-      `)
+      .select(`*, order_items (*)`)
       .maybeSingle();
 
     if (updateErr) {
@@ -147,22 +236,11 @@ export async function POST(
       );
     }
 
-    const sanitizedOrder = (() => {
-      if (
-        updatedOrder.shipping_address_snapshot &&
-        typeof updatedOrder.shipping_address_snapshot === "object"
-      ) {
-        const cleaned = { ...(updatedOrder.shipping_address_snapshot as Record<string, unknown>) };
-        delete cleaned.verification_tokens;
-        return { ...updatedOrder, shipping_address_snapshot: cleaned };
-      }
-      return updatedOrder;
-    })();
-
     return NextResponse.json({
       success: true,
-      message: "Your 7-Day Heritage Exchange request has been received. Our concierge team will arrange doorstep pick-up.",
-      order: sanitizedOrder,
+      message:
+        "Your 7-Day Exchange request has been submitted for admin approval. Once approved, your replacement will be processed automatically.",
+      order: sanitizeOrderSnapshot(updatedOrder),
     });
   } catch (err: unknown) {
     console.error("Order exchange error:", err);
@@ -170,3 +248,251 @@ export async function POST(
   }
 }
 
+/**
+ * Admin-only Automated Exchange Approval / Rejection handler.
+ * Approving deducts replacement variant stock, updates order_items, triggers Shiprocket
+ * exchange shipment (when configured), and notifies the customer via Email & WhatsApp.
+ */
+export async function PATCH(
+  request: Request,
+  props: { params: Promise<{ id: string }> }
+) {
+  try {
+    const csrfCheck = validateCsrfOrigin(request);
+    if (!csrfCheck.allowed) {
+      return NextResponse.json(
+        { success: false, error: `CSRF validation failed: ${csrfCheck.reason}` },
+        { status: 403 }
+      );
+    }
+
+    const auth = await authenticateAdminRequest();
+    if (!auth.authorized) {
+      return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
+    }
+
+    const { id } = await props.params;
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid request body." }, { status: 400 });
+    }
+
+    const {
+      action,
+      admin_notes,
+      requested_color,
+      requested_size,
+      create_shiprocket = true,
+    } = body as {
+      action?: "approve" | "reject";
+      admin_notes?: string;
+      requested_color?: string;
+      requested_size?: string;
+      create_shiprocket?: boolean;
+    };
+
+    if (action !== "approve" && action !== "reject") {
+      return NextResponse.json({ success: false, error: "Action must be 'approve' or 'reject'." }, { status: 400 });
+    }
+
+    const supabase = getAdminSupabaseClient();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    let lookup = supabase.from("orders").select("*, order_items (*), payments (*)");
+    lookup = isUuid ? lookup.eq("id", id) : lookup.eq("order_number", id);
+
+    const { data: order, error: fetchErr } = await lookup.maybeSingle();
+    if (fetchErr || !order) {
+      return NextResponse.json({ success: false, error: "Order not found." }, { status: 404 });
+    }
+
+    if (order.order_status !== "Exchange Requested") {
+      return NextResponse.json(
+        { success: false, error: `Order is not awaiting exchange approval (status: ${order.order_status}).` },
+        { status: 409 }
+      );
+    }
+
+    const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
+    const existingReq = (snap.exchange_request || {}) as Record<string, unknown>;
+    const orderItems = Array.isArray(order.order_items) ? order.order_items : [];
+    const targetItem =
+      (existingReq.item_id
+        ? orderItems.find((i: { id?: string }) => i.id === existingReq.item_id)
+        : null) || orderItems[0];
+
+    const nowIso = new Date().toISOString();
+
+    if (action === "reject") {
+      const rejectNote = `\n[Exchange Declined on ${new Date().toLocaleDateString("en-IN")}]${admin_notes ? ` ${admin_notes.trim()}` : ""}`;
+      const { data: updatedOrder, error: rejectErr } = await supabase
+        .from("orders")
+        .update({
+          order_status: "Delivered",
+          shipping_address_snapshot: {
+            ...snap,
+            exchange_request: {
+              ...existingReq,
+              status: "Rejected",
+              reviewed_at: nowIso,
+              admin_notes: admin_notes?.trim() || null,
+            },
+          },
+          notes: order.notes ? `${order.notes}${rejectNote}` : rejectNote.trim(),
+          updated_at: nowIso,
+        })
+        .eq("id", order.id)
+        .eq("order_status", "Exchange Requested")
+        .select("*, order_items (*), payments (*)")
+        .maybeSingle();
+
+      if (rejectErr || !updatedOrder) {
+        return NextResponse.json({ success: false, error: "Could not reject exchange request." }, { status: 409 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: "Exchange request declined and order restored to Delivered.",
+        order: sanitizeOrderSnapshot(updatedOrder),
+      });
+    }
+
+    // APPROVE EXCHANGE (Automated Execution)
+    const nextColor =
+      (typeof requested_color === "string" && requested_color.trim()) ||
+      (typeof existingReq.requested_color === "string" && existingReq.requested_color) ||
+      targetItem?.color ||
+      "Default";
+    const nextSize =
+      (typeof requested_size === "string" && requested_size.trim()) ||
+      (typeof existingReq.requested_size === "string" && existingReq.requested_size) ||
+      targetItem?.size ||
+      "Standard";
+    const qty = Number(existingReq.quantity || targetItem?.quantity || 1);
+
+    // 1. Deduct replacement stock atomically
+    if (targetItem?.product_id) {
+      const invRes = await deductInventory(supabase, [
+        {
+          product_id: targetItem.product_id,
+          quantity: qty,
+          color: nextColor,
+          size: nextSize,
+        },
+      ]);
+      if (!invRes.success) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Cannot approve exchange automatically: replacement variant (${nextColor} · ${nextSize}) is out of stock.`,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    // 2. Update order_items row with new exchanged colour & size
+    if (targetItem?.id) {
+      await supabase
+        .from("order_items")
+        .update({
+          color: nextColor,
+          size: nextSize,
+        })
+        .eq("id", targetItem.id);
+    }
+
+    // 3. Optionally trigger Shiprocket exchange shipment automatically
+    let shiprocketResult: Awaited<ReturnType<typeof createShiprocketShipment>> | null = null;
+    if (create_shiprocket) {
+      shiprocketResult = await createShiprocketShipment(order as Order, {
+        isExchange: true,
+        overrideItems: targetItem
+          ? [
+              {
+                name: `${targetItem.product_name} (${nextColor} · ${nextSize}) [Exchange]`,
+                sku: `${targetItem.product_id || "AVS"}-EXC`,
+                units: qty,
+                price: Number(targetItem.unit_price || 0),
+              },
+            ]
+          : undefined,
+      });
+    }
+
+    const approveNote = `\n[Exchange Approved on ${new Date().toLocaleDateString("en-IN")}] Replacement: ${nextColor} · ${nextSize}${shiprocketResult?.awbCode ? ` | AWB: ${shiprocketResult.awbCode}` : ""}${admin_notes ? ` | ${admin_notes.trim()}` : ""}`;
+
+    const { data: updatedOrder, error: approveErr } = await supabase
+      .from("orders")
+      .update({
+        order_status: "Exchanged",
+        courier_partner: shiprocketResult?.courierName || order.courier_partner,
+        tracking_number: shiprocketResult?.awbCode || order.tracking_number,
+        shipping_address_snapshot: {
+          ...snap,
+          exchange_request: {
+            ...existingReq,
+            status: "Approved",
+            approved_color: nextColor,
+            approved_size: nextSize,
+            approved_at: nowIso,
+            admin_notes: admin_notes?.trim() || null,
+            shiprocket_shipment_id: shiprocketResult?.shipmentId || null,
+            shiprocket_awb: shiprocketResult?.awbCode || null,
+            shiprocket_label_url: shiprocketResult?.labelUrl || null,
+          },
+        },
+        notes: order.notes ? `${order.notes}${approveNote}` : approveNote.trim(),
+        updated_at: nowIso,
+      })
+      .eq("id", order.id)
+      .eq("order_status", "Exchange Requested")
+      .select("*, order_items (*), payments (*)")
+      .maybeSingle();
+
+    if (approveErr || !updatedOrder) {
+      return NextResponse.json({ success: false, error: "Order status changed concurrently." }, { status: 409 });
+    }
+
+    // 4. Notify customer via Email & WhatsApp
+    const customerEmail = typeof snap.email === "string" ? snap.email.trim() : "";
+    const customerPhone = typeof snap.phone_number === "string" ? snap.phone_number.trim() : "";
+    const customerName = typeof snap.recipient_name === "string" ? snap.recipient_name.trim() : "Patron";
+
+    if (customerEmail && customerEmail.includes("@")) {
+      const safeOrder = escapeHtml(order.order_number);
+      const safeRepl = escapeHtml(`${nextColor} · ${nextSize}`);
+      const safeName = escapeHtml(customerName);
+      sendEmail({
+        to: customerEmail,
+        subject: `Exchange Approved: #${order.order_number} · AVSARAA`,
+        html: `<div style="font-family:Georgia,serif;color:#261B13;max-width:600px;margin:0 auto;padding:24px;background:#FAF7F2;border:1px solid #E8DED3;border-radius:12px;">
+          <h2 style="margin:0 0 12px;">7-Day Exchange Approved</h2>
+          <p>Namaste ${safeName},</p>
+          <p>Your exchange request for order <strong>#${safeOrder}</strong> has been approved and processed automatically.</p>
+          <p><strong>Replacement Selected:</strong> ${safeRepl}</p>
+          ${shiprocketResult?.awbCode ? `<p><strong>Tracking Number:</strong> ${escapeHtml(shiprocketResult.awbCode)} (${escapeHtml(shiprocketResult.courierName || "Express Courier")})</p>` : "<p>Our courier partner will arrange doorstep pickup and dispatch your replacement shortly.</p>"}
+          <p style="margin-top:20px;font-size:12px;color:#866951;">AVSARAA · Exchanges Only Policy</p>
+        </div>`,
+      }).catch(() => {});
+    }
+
+    if (customerPhone) {
+      sendWhatsAppOrderUpdate({
+        to: customerPhone,
+        orderNumber: order.order_number,
+        statusLabel: "Exchange Approved",
+        messageText: `Namaste ${customerName}! Your 7-day exchange for Avsaraa order #${order.order_number} (${nextColor} · ${nextSize}) is approved${shiprocketResult?.awbCode ? ` with tracking ${shiprocketResult.awbCode}` : ""}. Pickup & replacement dispatch are underway.`,
+      }).catch(() => {});
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: `Exchange approved (${nextColor} · ${nextSize})${shiprocketResult?.awbCode ? ` & Shiprocket AWB ${shiprocketResult.awbCode} generated` : ""}.`,
+      shiprocket: shiprocketResult,
+      order: sanitizeOrderSnapshot(updatedOrder),
+    });
+  } catch (err: unknown) {
+    console.error("Admin exchange PATCH error:", err);
+    return NextResponse.json({ success: false, error: "Failed to process exchange approval." }, { status: 500 });
+  }
+}

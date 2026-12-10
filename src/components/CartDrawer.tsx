@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useRef, useMemo } from "react";
+import React, { useState, useRef, useMemo, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useCart } from "@/context/CartContext";
+import { Product } from "@/types/product";
 import { getCartItemKey, parseCartItemDisplay } from "@/lib/cartUtils";
 import { ShoppingBagIcon, CloseIcon, CheckIcon, SpinnerIcon, SparkleStarIcon } from "./Icons";
 import { resolveProductImage } from "@/lib/productUtils";
@@ -17,6 +18,7 @@ export default function CartDrawer() {
     cartItems,
     totalItems,
     subtotal,
+    addToCart,
     removeFromCart,
     updateQuantity,
     clearCart,
@@ -29,9 +31,34 @@ export default function CartDrawer() {
 
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [promoInput, setPromoInput] = useState("");
+  const [upsellCatalog, setUpsellCatalog] = useState<Product[]>([]);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useAccessibleDialog(isCartOpen, closeCart, panelRef);
+
+  useEffect(() => {
+    if (!isCartOpen || upsellCatalog.length > 0) return;
+    let active = true;
+    fetch("/api/products?limit=8")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json?.products || !Array.isArray(json.products)) return;
+        setUpsellCatalog(json.products);
+      })
+      .catch(() => {
+        // non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCartOpen, upsellCatalog.length]);
+
+  const upsellRecommendations = useMemo(() => {
+    const inBagIds = new Set(cartItems.map((i) => i.product.id));
+    return upsellCatalog
+      .filter((p) => !inBagIds.has(p.id) && (p.stock_count === undefined || p.stock_count > 0))
+      .slice(0, 3);
+  }, [upsellCatalog, cartItems]);
 
   const isFreeShippingCoupon = appliedCoupon?.discount_type === "free_shipping";
 
@@ -514,6 +541,94 @@ export default function CartDrawer() {
                 <p style={{ margin: 0, fontSize: "12px", color: "#6A584B", lineHeight: 1.5 }}>
                   Complete your ensemble with artisanal silk drapes, handloom suit sets, and festive edits.
                 </p>
+
+                {upsellRecommendations.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    {upsellRecommendations.map((item) => {
+                      const img = resolveProductImage(item.image_url);
+                      const firstColor = item.color_variants?.[0];
+                      const firstSize =
+                        firstColor?.sizes?.find((s) => s.stock > 0)?.size ||
+                        item.available_sizes?.[0];
+                      return (
+                        <div
+                          key={item.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "10px",
+                            padding: "8px",
+                            borderRadius: "10px",
+                            border: "1px solid #ECE2D8",
+                            backgroundColor: "#FAF7F2",
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: "42px",
+                              height: "54px",
+                              borderRadius: "6px",
+                              overflow: "hidden",
+                              position: "relative",
+                              flexShrink: 0,
+                              backgroundColor: "#EFE6DC",
+                            }}
+                          >
+                            <Image src={img} alt={item.name} fill sizes="42px" style={{ objectFit: "cover" }} />
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <Link
+                              href={`/products/${item.id}`}
+                              onClick={closeCart}
+                              style={{
+                                display: "block",
+                                fontSize: "12px",
+                                fontWeight: 600,
+                                color: "#261B13",
+                                textDecoration: "none",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {item.name}
+                            </Link>
+                            <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", marginTop: "2px" }}>
+                              ₹{Number(item.price).toLocaleString("en-IN")}
+                              {firstSize ? ` · ${firstSize}` : ""}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const productWithSelection = {
+                                ...item,
+                                selectedSize: firstSize,
+                                selectedColor: firstColor?.name,
+                                selectedColorHex: firstColor?.hex,
+                              } as Product;
+                              addToCart(productWithSelection, 1, { openCartDrawer: true });
+                            }}
+                            style={{
+                              padding: "6px 10px",
+                              borderRadius: "999px",
+                              border: "1px solid #261B13",
+                              backgroundColor: "#261B13",
+                              color: "#FAF7F2",
+                              fontSize: "11px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              flexShrink: 0,
+                            }}
+                          >
+                            + Add
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                   {[
                     { label: "Sarees", href: "/products?category=Sarees" },

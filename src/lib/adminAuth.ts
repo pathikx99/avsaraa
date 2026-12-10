@@ -61,15 +61,14 @@ export async function authenticateAdminRequest(): Promise<AdminAuthResult> {
     const headerList = await headers();
     const adminKeyHeader = headerList.get("x-admin-key");
 
-    // 1. Direct Secret / API Key bypass (for server-to-server or secure automation)
-    const secretKey =
-      process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+    // 1. Direct Secret / API Key bypass (dedicated ADMIN_API_KEY only — do not reuse DB service key over HTTP)
+    const dedicatedApiKey = process.env.ADMIN_API_KEY?.trim();
     if (
       adminKeyHeader &&
-      secretKey &&
-      !secretKey.includes("•") &&
-      secretKey.length > 20 &&
-      safeTimingCompare(adminKeyHeader, secretKey)
+      dedicatedApiKey &&
+      !dedicatedApiKey.includes("•") &&
+      dedicatedApiKey.length > 20 &&
+      safeTimingCompare(adminKeyHeader, dedicatedApiKey)
     ) {
       return { authorized: true, status: 200 };
     }
@@ -113,14 +112,12 @@ export async function authenticateAdminRequest(): Promise<AdminAuthResult> {
       const userEmail = user.email?.toLowerCase().trim() || "";
       const adminClient = getAdminSupabaseClient();
 
-      // Check admin_users table for active Super Admin (separate parameterized lookups avoid injection)
+      // Check admin_users table first without status filter so suspended/inactive admins cannot fall back to isSuperAdminUser
       let adminRecord: AdminUser | null = null;
       const { data: byUserId } = await adminClient
         .from("admin_users")
         .select("*")
         .eq("user_id", user.id)
-        .eq("status", "Active")
-        .eq("role", "Super Admin")
         .maybeSingle();
 
       if (byUserId) {
@@ -130,8 +127,6 @@ export async function authenticateAdminRequest(): Promise<AdminAuthResult> {
           .from("admin_users")
           .select("*")
           .eq("email", userEmail)
-          .eq("status", "Active")
-          .eq("role", "Super Admin")
           .maybeSingle();
         if (byEmail) {
           adminRecord = byEmail as AdminUser;
@@ -139,6 +134,13 @@ export async function authenticateAdminRequest(): Promise<AdminAuthResult> {
       }
 
       if (adminRecord) {
+        if (adminRecord.status !== "Active" || adminRecord.role !== "Super Admin") {
+          return {
+            authorized: false,
+            status: 403,
+            error: "Forbidden: Administrator account is inactive or suspended.",
+          };
+        }
         return {
           authorized: true,
           status: 200,

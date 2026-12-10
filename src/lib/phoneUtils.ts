@@ -51,8 +51,18 @@ export function normalizePhoneNumber(
     fullE164 = `${prefix}${cleaned}`;
   }
 
+  // Strictly reject any non-digit characters after the leading '+' (prevents filter/query injection)
+  if (!/^\+\d{10,15}$/.test(fullE164)) {
+    return {
+      isValid: false,
+      normalized: "",
+      formatted: "",
+      error: "Phone number must contain 10 to 15 digits with no special characters.",
+    };
+  }
+
   // Extract digits only
-  const digitsOnly = fullE164.replace(/\D/g, "");
+  const digitsOnly = fullE164.slice(1);
 
   // Validation checks:
   // 1. Min 10 digits, max 15 digits (ITU-T E.164 standard)

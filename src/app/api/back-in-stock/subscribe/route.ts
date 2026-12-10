@@ -4,7 +4,7 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { sendEmail } from "@/lib/emailService";
 import { escapeHtml } from "@/lib/emailTemplates";
 import { validateCsrfOrigin } from "@/lib/csrf";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { normalizePhoneNumber } from "@/lib/phoneUtils";
 import { buildSyntheticWhatsAppEmail, isSyntheticWhatsAppEmail } from "@/lib/backInStockNotifier";
 
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
 
     const cleanEmail = hasValidEmail ? rawEmail : buildSyntheticWhatsAppEmail(normalizedPhone!);
     const rateKey = hasValidEmail ? cleanEmail : normalizedPhone!;
-    const rateCheck = checkRateLimit(`back-in-stock:${rateKey}`, 5, 300);
+    const rateCheck = await checkDbRateLimit(`back-in-stock:${rateKey}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {

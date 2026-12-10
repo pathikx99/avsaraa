@@ -83,6 +83,17 @@ export default function CheckoutPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [mobileSummaryExpanded, setMobileSummaryExpanded] = useState(false);
 
+  // Reward Points & Gift Card / Store Credit State
+  const [availableRewardPoints, setAvailableRewardPoints] = useState<number>(0);
+  const [redeemPointsEnabled, setRedeemPointsEnabled] = useState<boolean>(false);
+  const [giftCardInput, setGiftCardInput] = useState<string>("");
+  const [appliedGiftCard, setAppliedGiftCard] = useState<{
+    code: string;
+    availableBalance: number;
+  } | null>(null);
+  const [validatingGiftCard, setValidatingGiftCard] = useState<boolean>(false);
+  const [giftCardError, setGiftCardError] = useState<string | null>(null);
+
   // Dual-Contact Verification State (WhatsApp OTP / Email verification)
   const [phoneProofToken, setPhoneProofToken] = useState<string | null>(null);
   const [emailProofToken, setEmailProofToken] = useState<string | null>(null);
@@ -177,12 +188,21 @@ export default function CheckoutPage() {
             .eq("id", data.user.id)
             .maybeSingle();
 
-          if (profData?.phone_number) {
-            const profileRecord = profData as { phone_number?: string | null; phone_verified?: boolean | null };
-            const hasVerifiedFlag = Boolean(profileRecord.phone_verified);
-            const isUserPhoneConfirmed = Boolean(data.user.phone_confirmed_at);
-            if (hasVerifiedFlag || isUserPhoneConfirmed) {
-              setVerifiedProfilePhone(profData.phone_number);
+          if (profData) {
+            const profileRecord = profData as {
+              phone_number?: string | null;
+              phone_verified?: boolean | null;
+              reward_points?: number | null;
+            };
+            if (typeof profileRecord.reward_points === "number" && profileRecord.reward_points > 0) {
+              setAvailableRewardPoints(Math.floor(profileRecord.reward_points));
+            }
+            if (profileRecord.phone_number) {
+              const hasVerifiedFlag = Boolean(profileRecord.phone_verified);
+              const isUserPhoneConfirmed = Boolean(data.user.phone_confirmed_at);
+              if (hasVerifiedFlag || isUserPhoneConfirmed) {
+                setVerifiedProfilePhone(profileRecord.phone_number);
+              }
             }
           }
         } catch {
@@ -380,17 +400,73 @@ export default function CheckoutPage() {
     return appliedCoupon.discount_amount;
   }, [appliedCoupon, subtotal]);
 
+  const payableAfterCoupon = Math.max(0, subtotal - discountAmount);
+  const maxRedeemablePoints = useMemo(() => {
+    if (!user || availableRewardPoints <= 0) return 0;
+    const fiftyPercentCap = Math.floor(payableAfterCoupon * 0.5);
+    return Math.min(availableRewardPoints, fiftyPercentCap);
+  }, [user, availableRewardPoints, payableAfterCoupon]);
+
+  const appliedRewardDiscount = redeemPointsEnabled ? maxRedeemablePoints : 0;
+
   // Comprehensive financials: Dynamic courier fee, ₹500 free threshold, ₹20 COD surcharge, 5% GST
-  const financials = useMemo(() => {
+  const preCreditFinancials = useMemo(() => {
     return calculateOrderTotals({
       subtotal,
-      discountAmount,
+      discountAmount: discountAmount + appliedRewardDiscount,
       paymentMethod,
       customShippingFee: isFreeDeliveryCoupon ? 0 : undefined,
     });
-  }, [subtotal, discountAmount, paymentMethod, isFreeDeliveryCoupon]);
+  }, [subtotal, discountAmount, appliedRewardDiscount, paymentMethod, isFreeDeliveryCoupon]);
+
+  const appliedGiftCardAmount = useMemo(() => {
+    if (!appliedGiftCard) return 0;
+    return Math.min(appliedGiftCard.availableBalance, preCreditFinancials.totalAmount);
+  }, [appliedGiftCard, preCreditFinancials.totalAmount]);
+
+  const financials = useMemo(() => {
+    return {
+      ...preCreditFinancials,
+      discountAmount: preCreditFinancials.discountAmount + appliedGiftCardAmount,
+      totalAmount: Math.max(0, preCreditFinancials.totalAmount - appliedGiftCardAmount),
+    };
+  }, [preCreditFinancials, appliedGiftCardAmount]);
 
   const grandTotal = financials.totalAmount;
+
+  const handleApplyGiftCard = async () => {
+    const code = giftCardInput.trim().toUpperCase();
+    if (!code) {
+      setGiftCardError("Enter a gift card or store credit code.");
+      return;
+    }
+    setValidatingGiftCard(true);
+    setGiftCardError(null);
+    try {
+      const res = await fetch("/api/gift-cards/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code,
+          payableTotal: preCreditFinancials.totalAmount,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.valid) {
+        setGiftCardError(json.message || "Invalid or expired gift card code.");
+        return;
+      }
+      setAppliedGiftCard({
+        code: json.code || code,
+        availableBalance: Number(json.availableBalance || 0),
+      });
+      setGiftCardInput("");
+    } catch {
+      setGiftCardError("Unable to verify gift card code right now.");
+    } finally {
+      setValidatingGiftCard(false);
+    }
+  };
 
   // Selected Address Snapshot
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId);
@@ -847,6 +923,8 @@ export default function CheckoutPage() {
         shipping_address_snapshot: addressSnapshot,
         items: orderItemsPayload,
         coupon_code: appliedCoupon ? appliedCoupon.code : undefined,
+        redeem_points: appliedRewardDiscount > 0 ? appliedRewardDiscount : undefined,
+        gift_card_code: appliedGiftCard?.code || undefined,
         payment_method: paymentMethod,
         notes: orderNotes.trim() || undefined,
         verification_tokens: (finalPhoneToken || finalEmailToken) ? {
@@ -2300,6 +2378,130 @@ export default function CheckoutPage() {
                     <span>−{formatINR(discountAmount)}</span>
                   </div>
                 )}
+
+                {appliedRewardDiscount > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: "#1E5E3A", fontWeight: 600 }}>
+                    <span>Reward Points Redeemed ({appliedRewardDiscount} pts)</span>
+                    <span>−{formatINR(appliedRewardDiscount)}</span>
+                  </div>
+                )}
+
+                {appliedGiftCard && appliedGiftCardAmount > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: "#1E5E3A", fontWeight: 600 }}>
+                    <span>Gift Card ({appliedGiftCard.code})</span>
+                    <span>−{formatINR(appliedGiftCardAmount)}</span>
+                  </div>
+                )}
+
+                {user && availableRewardPoints > 0 && maxRedeemablePoints > 0 && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      backgroundColor: "#FAF7F2",
+                      border: "1px solid #E6DACF",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: "12px", fontWeight: 700, color: "#261B13" }}>
+                        ✦ Avsaraa Reward Points ({availableRewardPoints.toLocaleString("en-IN")} pts)
+                      </div>
+                      <div style={{ fontSize: "11px", color: "#6A584B" }}>
+                        Use up to {maxRedeemablePoints.toLocaleString("en-IN")} pts to save {formatINR(maxRedeemablePoints)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRedeemPointsEnabled((prev) => !prev)}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: "8px",
+                        border: "1px solid #261B13",
+                        backgroundColor: redeemPointsEnabled ? "#261B13" : "#FFFFFF",
+                        color: redeemPointsEnabled ? "#FAF7F2" : "#261B13",
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {redeemPointsEnabled ? "✓ Applied" : "Redeem"}
+                    </button>
+                  </div>
+                )}
+
+                {/* Gift Card / Store Credit Input */}
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "10px",
+                    backgroundColor: "#FAF7F2",
+                    border: "1px solid #E6DACF",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                  }}
+                >
+                  <span style={{ fontSize: "11px", fontWeight: 700, color: "#5A4535", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    Gift Card / Store Credit
+                  </span>
+                  {appliedGiftCard ? (
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#1E5E3A", fontWeight: 600 }}>
+                      <span>
+                        ✓ {appliedGiftCard.code} (Bal: {formatINR(appliedGiftCard.availableBalance)})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAppliedGiftCard(null)}
+                        style={{ background: "none", border: "none", color: "#866951", textDecoration: "underline", fontSize: "11px", cursor: "pointer" }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <input
+                        type="text"
+                        value={giftCardInput}
+                        onChange={(e) => setGiftCardInput(e.target.value.toUpperCase())}
+                        placeholder="AVS-GIFT-XXXXXX"
+                        style={{
+                          flex: 1,
+                          padding: "7px 10px",
+                          borderRadius: "7px",
+                          border: "1px solid #CFBEAD",
+                          backgroundColor: "#FFFFFF",
+                          fontSize: "12px",
+                          color: "#261B13",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={validatingGiftCard}
+                        onClick={handleApplyGiftCard}
+                        style={{
+                          padding: "7px 12px",
+                          borderRadius: "7px",
+                          border: "none",
+                          backgroundColor: "#261B13",
+                          color: "#FAF7F2",
+                          fontSize: "11.5px",
+                          fontWeight: 700,
+                          cursor: validatingGiftCard ? "wait" : "pointer",
+                        }}
+                      >
+                        {validatingGiftCard ? "..." : "Apply"}
+                      </button>
+                    </div>
+                  )}
+                  {giftCardError && (
+                    <span style={{ fontSize: "11px", color: "#B91C1C" }}>{giftCardError}</span>
+                  )}
+                </div>
 
                 {!appliedCoupon && (
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>

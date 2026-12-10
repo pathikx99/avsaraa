@@ -26,8 +26,10 @@ export function validateCsrfOrigin(
 
   const originHeader = request.headers.get("origin");
   const refererHeader = request.headers.get("referer");
-  const hostHeader = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  const hostHeader = request.headers.get("host");
+  const forwardedHostHeader = request.headers.get("x-forwarded-host");
   const secFetchSite = request.headers.get("sec-fetch-site");
+  const isProduction = process.env.NODE_ENV === "production";
 
   // Explicitly block browser-declared cross-site requests unless allowlisted
   if (secFetchSite === "cross-site") {
@@ -37,19 +39,33 @@ export function validateCsrfOrigin(
     return { allowed: false, reason: "Cross-site request blocked by Sec-Fetch-Site policy" };
   }
 
-  // No Origin header: could be a same-origin request from a non-browser client
-  // (e.g., curl, mobile app, server-to-server). Allow for API/test automation compatibility.
+  // Require Origin or Referer in production unless authenticated via non-cookie API key
   if (!originHeader && !refererHeader) {
-    return { allowed: true, reason: "No Origin/Referer header (non-browser client)" };
+    const hasApiKey = Boolean(request.headers.get("x-admin-key") || request.headers.get("authorization"));
+    if (isProduction && !hasApiKey) {
+      return { allowed: false, reason: "Missing Origin/Referer header in production" };
+    }
+    return { allowed: true, reason: "No Origin/Referer header (non-production or API key client)" };
   }
 
   const origin = originHeader || refererHeader;
 
-  // Same-origin check: Origin protocol + host must match request Host
-  if (hostHeader && origin) {
+  // Build trusted expected origins from Host, configured NEXT_PUBLIC_SITE_URL, and optional forwarded host
+  const trustedOrigins = new Set<string>(allowedOrigins);
+  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (configuredSiteUrl) {
+    try {
+      trustedOrigins.add(new URL(configuredSiteUrl).origin);
+    } catch {
+      // ignore invalid env
+    }
+  }
+
+  const rawHost = hostHeader || (!isProduction ? forwardedHostHeader : null) || forwardedHostHeader;
+  if (rawHost && origin) {
     try {
       const originUrl = new URL(origin);
-      const cleanHost = hostHeader.split(",")[0].trim();
+      const cleanHost = rawHost.split(",")[0].trim();
       const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0].trim();
       let urlProtocol = "https";
       try {
@@ -60,13 +76,8 @@ export function validateCsrfOrigin(
       const requestProtocol = forwardedProto || urlProtocol;
       const expectedOrigin = `${requestProtocol}://${cleanHost}`;
 
-      if (originUrl.origin === expectedOrigin) {
-        return { allowed: true, reason: "Same-origin request" };
-      }
-
-      // Check explicit allowlist
-      if (allowedOrigins.includes(originUrl.origin)) {
-        return { allowed: true, reason: "Allowlisted origin" };
+      if (originUrl.origin === expectedOrigin || trustedOrigins.has(originUrl.origin)) {
+        return { allowed: true, reason: "Same-origin or allowlisted request" };
       }
 
       return {
@@ -78,8 +89,10 @@ export function validateCsrfOrigin(
     }
   }
 
-  // Fallback: if we can't determine same-origin, allow but log
-  return { allowed: true, reason: "Unable to determine origin (permissive fallback)" };
+  if (isProduction) {
+    return { allowed: false, reason: "Unable to verify request origin in production" };
+  }
+  return { allowed: true, reason: "Unable to determine origin (non-production fallback)" };
 }
 
 export { validateCsrfOrigin as csrfProtect };

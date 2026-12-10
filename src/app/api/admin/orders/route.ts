@@ -4,6 +4,7 @@ import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { OrderStatus } from "@/types/order";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
+import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 
 const VALID_STATUSES: OrderStatus[] = [
   "Pending",
@@ -98,9 +99,20 @@ export async function PATCH(request: Request) {
       }
       updatePayload.order_status = order_status;
 
-      // If status changed to Delivered, mark payment as Paid
+      // If status changed to Delivered, mark COD payment as Paid and stamp delivered_at for 7-day exchange window
       if (order_status === "Delivered") {
         updatePayload.payment_status = "Paid";
+        const { data: existingOrderSnap } = await supabaseAdmin
+          .from("orders")
+          .select("shipping_address_snapshot")
+          .eq("id", id)
+          .maybeSingle();
+        if (existingOrderSnap?.shipping_address_snapshot && typeof existingOrderSnap.shipping_address_snapshot === "object") {
+          updatePayload.shipping_address_snapshot = {
+            ...(existingOrderSnap.shipping_address_snapshot as Record<string, unknown>),
+            delivered_at: new Date().toISOString(),
+          };
+        }
       }
     }
 
@@ -169,6 +181,23 @@ export async function PATCH(request: Request) {
         }
       } catch (invErr) {
         console.warn("Notice: Admin cancellation inventory increment warning:", invErr);
+      }
+    }
+
+    // Dispatch automated WhatsApp status alert for key fulfillment milestones
+    if (order_status && ["Dispatched", "Out for Delivery", "Delivered"].includes(order_status)) {
+      const snap = (updatedOrder.shipping_address_snapshot || {}) as {
+        phone_number?: string;
+        recipient_name?: string;
+      };
+      if (snap?.phone_number) {
+        const trackingTxt = updatedOrder.tracking_number ? ` Tracking: ${updatedOrder.tracking_number}.` : "";
+        sendWhatsAppOrderUpdate({
+          to: snap.phone_number,
+          orderNumber: updatedOrder.order_number,
+          statusLabel: order_status,
+          messageText: `Namaste ${snap.recipient_name || "Patron"}! Your Avsaraa order #${updatedOrder.order_number} is now "${order_status}".${trackingTxt}`,
+        }).catch(() => {});
       }
     }
 

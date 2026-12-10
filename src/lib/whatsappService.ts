@@ -196,8 +196,15 @@ export async function sendWhatsAppOtp(
   const twilioAuth = process.env.TWILIO_AUTH_TOKEN?.trim();
   const twilioFrom = process.env.TWILIO_WHATSAPP_FROM?.trim() || "whatsapp:+14155238886";
 
-  // Simulation mode in development, testing, or before API credentials are provided
+  // Simulation mode only in non-production environments when credentials are absent
   if (!metaToken && !twilioSid) {
+    if (process.env.NODE_ENV === "production") {
+      console.error("[WhatsAppService:Error] WhatsApp API credentials are not configured in production.");
+      return {
+        success: false,
+        error: "WhatsApp verification service is currently unavailable.",
+      };
+    }
     console.info(
       `[WhatsAppService:Simulated] Would send WhatsApp OTP "${otp}" to: ${cleanE164}`
     );
@@ -354,4 +361,100 @@ export async function sendWhatsAppOtp(
   }
 
   return { success: false, error: "No configured WhatsApp provider found." };
+}
+
+export interface SendWhatsAppOrderUpdatePayload {
+  to: string;
+  orderNumber: string;
+  statusLabel: string;
+  messageText: string;
+}
+
+/**
+ * Dispatches automated WhatsApp order lifecycle alerts (Confirmed, Dispatched, Delivered, Exchange Approved).
+ * Uses configured Meta Cloud API or Twilio WhatsApp API when credentials exist; non-blocking in dev.
+ */
+export async function sendWhatsAppOrderUpdate(
+  payload: SendWhatsAppOrderUpdatePayload
+): Promise<WhatsAppDispatchResult> {
+  const recipient = validateWhatsAppRecipient(payload.to);
+  if (!recipient.ok) {
+    return { success: false, error: recipient.error };
+  }
+
+  const { cleanE164, digitsOnly } = recipient;
+  const metaToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+  const metaPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const twilioSid = process.env.TWILIO_ACCOUNT_SID?.trim();
+  const twilioAuth = process.env.TWILIO_AUTH_TOKEN?.trim();
+  const twilioFrom = process.env.TWILIO_WHATSAPP_FROM?.trim() || "whatsapp:+14155238886";
+
+  if (!metaToken && !twilioSid) {
+    if (process.env.NODE_ENV !== "production") {
+      console.info(
+        `[WhatsAppOrderUpdate:Simulated] Order #${payload.orderNumber} (${payload.statusLabel}) -> ${cleanE164}: ${payload.messageText}`
+      );
+      return {
+        success: true,
+        simulated: true,
+        messageId: `wa_order_sim_${Date.now()}`,
+      };
+    }
+    return { success: false, error: "WhatsApp credentials not configured." };
+  }
+
+  if (metaToken && metaPhoneId) {
+    try {
+      const res = await fetch(`https://graph.facebook.com/v20.0/${metaPhoneId}/messages`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${metaToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          recipient_type: "individual",
+          to: digitsOnly,
+          type: "text",
+          text: { body: payload.messageText },
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.error) {
+        return { success: false, error: data?.error?.message || `Meta API HTTP ${res.status}` };
+      }
+      return { success: true, messageId: data?.messages?.[0]?.id || `wa_order_${Date.now()}` };
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : "WhatsApp order dispatch error" };
+    }
+  }
+
+  if (twilioSid && twilioAuth) {
+    try {
+      const params = new URLSearchParams();
+      params.append("To", `whatsapp:${cleanE164}`);
+      params.append("From", twilioFrom.startsWith("whatsapp:") ? twilioFrom : `whatsapp:${twilioFrom}`);
+      params.append("Body", payload.messageText);
+
+      const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`, {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${twilioSid}:${twilioAuth}`).toString("base64")}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: params.toString(),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.error_code) {
+        return { success: false, error: data?.message || `Twilio HTTP ${res.status}` };
+      }
+      return { success: true, messageId: data?.sid };
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : "Twilio order dispatch error" };
+    }
+  }
+
+  return { success: false, error: "No WhatsApp provider available." };
 }

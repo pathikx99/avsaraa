@@ -30,7 +30,9 @@ export async function POST(request: Request) {
     }
 
     const webhookSecret =
-      process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+      process.env.NODE_ENV === "production"
+        ? process.env.RAZORPAY_WEBHOOK_SECRET?.trim()
+        : (process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET)?.trim();
 
     if (!webhookSecret) {
       if (process.env.NODE_ENV === "production") {
@@ -128,15 +130,21 @@ export async function POST(request: Request) {
       if (orderId) {
         const actualOrderId = await resolveOrderUuid(orderId);
 
-        // Order-payment binding & amount validation
-        const webhookRzpOrderId = paymentEntity?.order_id ? String(paymentEntity.order_id) : null;
+        // Order-payment binding & amount validation (require razorpay_order_id binding on capture events)
+        const webhookRzpOrderId = paymentEntity?.order_id ? String(paymentEntity.order_id).trim() : null;
+        if (!webhookRzpOrderId) {
+          return NextResponse.json(
+            { success: false, error: "Webhook event missing payment.entity.order_id binding." },
+            { status: 400 }
+          );
+        }
         const { data: existingOrder } = await adminClient
           .from("orders")
           .select("id, total_amount, payment_status, shipping_address_snapshot")
           .eq("id", actualOrderId)
           .maybeSingle();
 
-        if (webhookRzpOrderId) {
+        {
           const { data: orderPayments } = await adminClient
             .from("payments")
             .select("id, transaction_id, raw_payload")
@@ -247,42 +255,46 @@ export async function POST(request: Request) {
             });
           }
 
-          // Deduct inventory stock upon verified payment (AVS-004)
-          try {
-            const itemsToDeduct = (updatedOrder.order_items || []) as OrderItem[];
-            const invResult = await deductInventory(adminClient, itemsToDeduct);
-            if (!invResult.success) {
-              console.error(
-                `[RazorpayWebhook:StockConflict] Order ${actualOrderId} paid but stock deduction failed:`,
-                invResult.failedProducts
-              );
-              const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
-              for (const item of itemsToDeduct) {
-                if (item.product_id && !failedIds.has(item.product_id)) {
-                  await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+          const snapshot = updatedOrder.shipping_address_snapshot as {
+            stock_reserved?: boolean;
+            verification_tokens?: { phone_token?: string; email_token?: string };
+          } | null;
+
+          // Deduct inventory stock only if not already reserved during create-order
+          if (!snapshot?.stock_reserved) {
+            try {
+              const itemsToDeduct = (updatedOrder.order_items || []) as OrderItem[];
+              const invResult = await deductInventory(adminClient, itemsToDeduct);
+              if (!invResult.success) {
+                console.error(
+                  `[RazorpayWebhook:StockConflict] Order ${actualOrderId} paid but stock deduction failed:`,
+                  invResult.failedProducts
+                );
+                const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
+                for (const item of itemsToDeduct) {
+                  if (item.product_id && !failedIds.has(item.product_id)) {
+                    await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+                  }
                 }
+                const conflictNote = `[STOCK CONFLICT] Out-of-stock at webhook capture for: ${invResult.failedProducts.map((f) => f.productId).join(", ")}`;
+                await adminClient
+                  .from("orders")
+                  .update({
+                    notes: updatedOrder.notes ? `${updatedOrder.notes}\n${conflictNote}` : conflictNote,
+                  })
+                  .eq("id", actualOrderId);
               }
-              const conflictNote = `[STOCK CONFLICT] Out-of-stock at webhook capture for: ${invResult.failedProducts.map((f) => f.productId).join(", ")}`;
-              await adminClient
-                .from("orders")
-                .update({
-                  notes: updatedOrder.notes ? `${updatedOrder.notes}\n${conflictNote}` : conflictNote,
-                })
-                .eq("id", actualOrderId);
+            } catch (invErr) {
+              console.warn("Notice: Razorpay webhook inventory deduction notice:", invErr);
             }
-          } catch (invErr) {
-            console.warn("Notice: Razorpay webhook inventory deduction notice:", invErr);
-          }
 
-          // Concurrency-guarded coupon usage increment (AVS-006)
-          if (updatedOrder.coupon_code) {
-            await incrementCouponUsage(adminClient, updatedOrder.coupon_code);
-          }
+            if (updatedOrder.coupon_code) {
+              await incrementCouponUsage(adminClient, updatedOrder.coupon_code);
+            }
 
-          // Single-use proof token deduplication: consume tokens in Redis now that payment is confirmed
-          const snapshot = updatedOrder.shipping_address_snapshot as { verification_tokens?: { phone_token?: string; email_token?: string } } | null;
-          if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
-            await consumeContactProofTokens(snapshot.verification_tokens);
+            if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
+              await consumeContactProofTokens(snapshot.verification_tokens);
+            }
           }
 
           // Asynchronous email dispatch (Customer GST Tax Invoice + Admin Alert)
@@ -298,14 +310,34 @@ export async function POST(request: Request) {
       if (orderId) {
         try {
           const actualOrderId = await resolveOrderUuid(orderId);
-          await adminClient
+          const { data: failedOrder } = await adminClient
             .from("orders")
             .update({
               payment_status: "Failed",
               updated_at: new Date().toISOString(),
             })
             .eq("id", actualOrderId)
-            .neq("payment_status", "Paid");
+            .eq("order_status", "Pending")
+            .neq("payment_status", "Paid")
+            .select("id, shipping_address_snapshot, order_items (product_id, quantity)")
+            .maybeSingle();
+
+          const snap = failedOrder?.shipping_address_snapshot as Record<string, unknown> | null;
+          if (failedOrder && snap?.stock_reserved) {
+            const items = (failedOrder.order_items || []) as Array<{ product_id?: string | null; quantity: number }>;
+            for (const item of items) {
+              if (item.product_id) {
+                await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
+              }
+            }
+            await adminClient
+              .from("orders")
+              .update({
+                shipping_address_snapshot: { ...snap, stock_reserved: false },
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", actualOrderId);
+          }
         } catch {
           // Ignore
         }

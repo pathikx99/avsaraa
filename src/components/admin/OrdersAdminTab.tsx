@@ -4,6 +4,7 @@ import React, { useState, useMemo } from "react";
 import Image from "next/image";
 import { Order, OrderStatus } from "@/types/order";
 import { formatINR, resolveProductImage } from "@/lib/productUtils";
+import { computeInclusiveGst } from "@/lib/financials";
 import {
   ShoppingBagIcon,
   DeliveryVanIcon,
@@ -36,6 +37,12 @@ export default function OrdersAdminTab({
   const [trackingNumberInput, setTrackingNumberInput] = useState("");
   const [orderNotesInput, setOrderNotesInput] = useState("");
   const [savingCourier, setSavingCourier] = useState(false);
+
+  // Operational action states
+  const [processingExchangeId, setProcessingExchangeId] = useState<string | null>(null);
+  const [creatingShipmentId, setCreatingShipmentId] = useState<string | null>(null);
+  const [resendingInvoiceId, setResendingInvoiceId] = useState<string | null>(null);
+  const [refundingOrderId, setRefundingOrderId] = useState<string | null>(null);
 
   // KPI Calculations
   const totalRevenue = useMemo(() => {
@@ -136,6 +143,201 @@ export default function OrdersAdminTab({
       showToast(msg, "error");
     } finally {
       setSavingCourier(false);
+    }
+  };
+
+  const handleExportOrdersCsv = () => {
+    const headers = [
+      "Order Number",
+      "Date",
+      "Customer",
+      "Phone",
+      "Email",
+      "City",
+      "State",
+      "PIN",
+      "Payment Method",
+      "Payment Status",
+      "Order Status",
+      "Subtotal",
+      "Discount",
+      "Shipping",
+      "Taxable Value",
+      "Inclusive 5% GST",
+      "Total Amount",
+      "Coupon",
+      "Courier",
+      "AWB Tracking",
+    ];
+    const escapeCell = (val: unknown) => {
+      const str = String(val ?? "");
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const rows = filteredOrders.map((o) => {
+      const snap = o.shipping_address_snapshot;
+      const gst = computeInclusiveGst(Number(o.total_amount || 0), 5);
+      return [
+        o.order_number,
+        new Date(o.created_at).toISOString().slice(0, 10),
+        snap?.recipient_name || "",
+        snap?.phone_number || "",
+        snap?.email || "",
+        snap?.city || "",
+        snap?.state || "",
+        snap?.postal_code || "",
+        o.payment_method,
+        o.payment_status,
+        o.order_status,
+        o.subtotal,
+        o.discount_amount,
+        o.shipping_fee,
+        gst.taxableAmount,
+        gst.gstAmount,
+        o.total_amount,
+        o.coupon_code || "",
+        o.courier_partner || "",
+        o.tracking_number || "",
+      ]
+        .map(escapeCell)
+        .join(",");
+    });
+    const csv = [headers.map(escapeCell).join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `avsaraa-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${filteredOrders.length} order(s) to CSV.`, "success");
+  };
+
+  const handleProcessExchange = async (order: Order, action: "approve" | "reject") => {
+    setProcessingExchangeId(order.id);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/orders/${order.id}/exchange`, {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || `Failed to ${action} exchange.`);
+      }
+      showToast(json.message || `Exchange ${action}d.`, "success");
+      if (json.order) setSelectedOrderDetails(json.order as Order);
+      await onRefresh();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Exchange action failed.", "error");
+    } finally {
+      setProcessingExchangeId(null);
+    }
+  };
+
+  const handleCreateShiprocketShipment = async (order: Order) => {
+    setCreatingShipmentId(order.id);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/admin/shiprocket/create-shipment", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Shiprocket shipment creation failed.");
+      }
+      showToast(json.message || "Shiprocket shipment created.", "success");
+      if (json.order) setSelectedOrderDetails(json.order as Order);
+      await onRefresh();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Shiprocket error.", "error");
+    } finally {
+      setCreatingShipmentId(null);
+    }
+  };
+
+  const handleResendInvoice = async (order: Order) => {
+    setResendingInvoiceId(order.id);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/email/send-invoice", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Could not resend invoice email.");
+      }
+      showToast("GST Tax Invoice email re-dispatched.", "success");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to resend invoice.", "error");
+    } finally {
+      setResendingInvoiceId(null);
+    }
+  };
+
+  const handlePrintPackingSlip = (order: Order) => {
+    const snap = order.shipping_address_snapshot;
+    const win = window.open("", "_blank", "width=760,height=900");
+    if (!win) {
+      showToast("Please allow pop-ups to print the packing slip.", "info");
+      return;
+    }
+    const itemsRows = (order.order_items || [])
+      .map(
+        (it) => `<tr>
+          <td style="padding:8px;border-bottom:1px solid #ddd;">${it.product_name}</td>
+          <td style="padding:8px;border-bottom:1px solid #ddd;">${it.color || "Default"} / ${it.size || "Standard"}</td>
+          <td style="padding:8px;border-bottom:1px solid #ddd;text-align:right;">${it.quantity}</td>
+        </tr>`
+      )
+      .join("");
+    win.document.write(`<!doctype html><html><head><title>Packing Slip - ${order.order_number}</title></head>
+      <body style="font-family:system-ui,sans-serif;padding:32px;color:#261B13;">
+        <h2 style="margin:0 0 4px;">AVSARAA · PACKING SLIP</h2>
+        <p style="margin:0 0 18px;color:#6E5B4E;">Order #${order.order_number} · ${new Date(order.created_at).toLocaleDateString("en-IN")}</p>
+        <div style="padding:14px;border:1px solid #ccc;border-radius:8px;margin-bottom:20px;">
+          <strong>Ship To:</strong><br/>
+          ${snap?.recipient_name || ""}<br/>
+          ${snap?.address_line1 || ""}${snap?.address_line2 ? `, ${snap.address_line2}` : ""}<br/>
+          ${snap?.city || ""}, ${snap?.state || ""} - ${snap?.postal_code || ""}<br/>
+          Phone: ${snap?.phone_number || ""}
+        </div>
+        <table style="width:100%;border-collapse:collapse;">
+          <thead><tr style="background:#FAF7F2;"><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;text-align:left;">Variant</th><th style="padding:8px;text-align:right;">Qty</th></tr></thead>
+          <tbody>${itemsRows}</tbody>
+        </table>
+        <p style="margin-top:24px;font-size:12px;color:#6E5B4E;">Courier: ${order.courier_partner || "Express"} · Tracking: ${order.tracking_number || "Pending"} · Payment: ${order.payment_method} (${order.payment_status})</p>
+        <script>window.print();</script>
+      </body></html>`);
+    win.document.close();
+  };
+
+  const handleCancelRefund = async (order: Order, mode: "razorpay" | "store_credit") => {
+    setRefundingOrderId(order.id);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/admin/orders/refund", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id, mode }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Could not process refund/credit.");
+      }
+      showToast(json.message || "Processed successfully.", "success");
+      if (json.order) setSelectedOrderDetails(json.order as Order);
+      await onRefresh();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Refund failed.", "error");
+    } finally {
+      setRefundingOrderId(null);
     }
   };
 
@@ -289,6 +491,23 @@ export default function OrdersAdminTab({
             <option value="Exchanged">Exchanged</option>
             <option value="Cancelled">Cancelled</option>
           </select>
+
+          <button
+            type="button"
+            onClick={handleExportOrdersCsv}
+            style={{
+              backgroundColor: "#FAF7F2",
+              border: "1px solid #CFBEAD",
+              borderRadius: "8px",
+              padding: "8px 12px",
+              fontSize: "12px",
+              fontWeight: 600,
+              color: "#261B13",
+              cursor: "pointer",
+            }}
+          >
+            📥 Export CSV
+          </button>
 
           <button
             type="button"
@@ -782,6 +1001,209 @@ export default function OrdersAdminTab({
                 </span>
               </div>
             </div>
+
+            {/* Automated Exchange Request Approval Card */}
+            {selectedOrderDetails.order_status === "Exchange Requested" && (() => {
+              const snap = (selectedOrderDetails.shipping_address_snapshot || {}) as unknown as Record<string, unknown>;
+              const exc = (snap.exchange_request || {}) as Record<string, unknown>;
+              return (
+                <div style={{ padding: "14px 16px", backgroundColor: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: "12px", marginBottom: "18px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                    <span style={{ fontSize: "12px", fontWeight: 700, color: "#92400E", textTransform: "uppercase" }}>
+                      7-Day Exchange Request · Action Required
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "13px", color: "#543E2E", lineHeight: 1.5, marginBottom: "12px" }}>
+                    {typeof exc.requested_replacement === "string" && (
+                      <div><strong>Requested Replacement:</strong> {exc.requested_replacement}</div>
+                    )}
+                    {typeof exc.reason === "string" && (
+                      <div><strong>Reason:</strong> {exc.reason}</div>
+                    )}
+                    {typeof exc.details === "string" && exc.details && (
+                      <div><strong>Customer Note:</strong> {exc.details}</div>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      disabled={processingExchangeId === selectedOrderDetails.id}
+                      onClick={() => void handleProcessExchange(selectedOrderDetails, "approve")}
+                      style={{
+                        padding: "8px 14px",
+                        borderRadius: "8px",
+                        border: "none",
+                        backgroundColor: "#0F7A50",
+                        color: "#FFFFFF",
+                        fontSize: "12.5px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {processingExchangeId === selectedOrderDetails.id
+                        ? "Processing Exchange..."
+                        : "✓ Approve & Auto-Process Exchange"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={processingExchangeId === selectedOrderDetails.id}
+                      onClick={() => void handleProcessExchange(selectedOrderDetails, "reject")}
+                      style={{
+                        padding: "8px 14px",
+                        borderRadius: "8px",
+                        border: "1px solid #FCA5A5",
+                        backgroundColor: "#FFF5F5",
+                        color: "#B91C1C",
+                        fontSize: "12.5px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Decline Exchange
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Quick Fulfillment, Invoice & Shiprocket Toolbar */}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "18px" }}>
+              <a
+                href={`/order-success/${selectedOrderDetails.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  padding: "7px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #CFBEAD",
+                  backgroundColor: "#FAF7F2",
+                  color: "#261B13",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  textDecoration: "none",
+                }}
+              >
+                🧾 Print GST Invoice
+              </a>
+              <button
+                type="button"
+                onClick={() => handlePrintPackingSlip(selectedOrderDetails)}
+                style={{
+                  padding: "7px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #CFBEAD",
+                  backgroundColor: "#FFFFFF",
+                  color: "#261B13",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                📦 Packing Slip
+              </button>
+              <button
+                type="button"
+                disabled={resendingInvoiceId === selectedOrderDetails.id}
+                onClick={() => void handleResendInvoice(selectedOrderDetails)}
+                style={{
+                  padding: "7px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #CFBEAD",
+                  backgroundColor: "#FFFFFF",
+                  color: "#543E2E",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {resendingInvoiceId === selectedOrderDetails.id ? "Sending..." : "✉️ Resend Invoice Email"}
+              </button>
+              {selectedOrderDetails.order_status !== "Cancelled" && (
+                <button
+                  type="button"
+                  disabled={creatingShipmentId === selectedOrderDetails.id}
+                  onClick={() => void handleCreateShiprocketShipment(selectedOrderDetails)}
+                  style={{
+                    padding: "7px 12px",
+                    borderRadius: "8px",
+                    border: "1px solid #261B13",
+                    backgroundColor: "#261B13",
+                    color: "#FAF7F2",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {creatingShipmentId === selectedOrderDetails.id
+                    ? "Creating Shipment..."
+                    : "🚚 Create Shiprocket Shipment"}
+                </button>
+              )}
+              {typeof (selectedOrderDetails.shipping_address_snapshot as unknown as Record<string, unknown>)?.shiprocket_label_url === "string" && (
+                <a
+                  href={String((selectedOrderDetails.shipping_address_snapshot as unknown as Record<string, unknown>).shiprocket_label_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    padding: "7px 12px",
+                    borderRadius: "8px",
+                    border: "1px solid #0F7A50",
+                    backgroundColor: "#EBF8F2",
+                    color: "#0F7A50",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    textDecoration: "none",
+                  }}
+                >
+                  🏷️ Download Label PDF
+                </a>
+              )}
+            </div>
+
+            {/* Admin Cancellation Refund / Store Credit (Strictly for Cancelled Prepaid Orders) */}
+            {selectedOrderDetails.order_status === "Cancelled" && selectedOrderDetails.payment_status === "Paid" && (
+              <div style={{ padding: "12px 14px", backgroundColor: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: "10px", marginBottom: "18px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                <div style={{ fontSize: "12.5px", color: "#991B1B" }}>
+                  <strong>Cancelled Prepaid Order:</strong> Issue Store Credit or Razorpay Refund.
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    disabled={refundingOrderId === selectedOrderDetails.id}
+                    onClick={() => void handleCancelRefund(selectedOrderDetails, "store_credit")}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "6px",
+                      border: "1px solid #866951",
+                      backgroundColor: "#FAF7F2",
+                      color: "#261B13",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Issue Store Credit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={refundingOrderId === selectedOrderDetails.id}
+                    onClick={() => void handleCancelRefund(selectedOrderDetails, "razorpay")}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "6px",
+                      border: "none",
+                      backgroundColor: "#B91C1C",
+                      color: "#FFFFFF",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {refundingOrderId === selectedOrderDetails.id ? "Processing..." : "Razorpay Refund"}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Purchased Items List */}
             <h4 style={{ fontSize: "13px", textTransform: "uppercase", letterSpacing: "0.06em", color: "#866951", margin: "0 0 10px" }}>

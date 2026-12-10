@@ -5,6 +5,7 @@ import { verifyAndConsumeOtpCode, deleteOtpCode } from "@/lib/otpStore";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { normalizePhoneNumber } from "@/lib/phoneUtils";
 import { issueContactProofToken, ContactPurpose } from "@/lib/contactVerification";
+import { getClientIp } from "@/lib/requestIp";
 
 export async function POST(request: Request) {
   try {
@@ -24,8 +25,7 @@ export async function POST(request: Request) {
     const { contact, otp, purpose } = body;
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
     const ipRateCheck = await checkDbRateLimit(`otp-verify-ip:${ip}`, 25, 300);
     if (!ipRateCheck.allowed) {
       return NextResponse.json(

@@ -1,0 +1,156 @@
+import { NextResponse } from "next/server";
+import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
+import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { sendEmail } from "@/lib/emailService";
+import { escapeHtml } from "@/lib/emailTemplates";
+import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
+import { isSyntheticWhatsAppEmail } from "@/lib/backInStockNotifier";
+
+async function authorizeCronOrAdmin(request: Request): Promise<boolean> {
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  const authHeader = request.headers.get("authorization");
+  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    return true;
+  }
+  const adminAuth = await authenticateAdminRequest();
+  return adminAuth.authorized;
+}
+
+async function runAbandonedCartRecovery() {
+  const supabase = getAdminSupabaseClient();
+  const now = Date.now();
+  const twoHoursAgoIso = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+  const twentyFourHoursAgoIso = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+
+  // Fetch profiles with non-empty server cart_items
+  const { data: profiles, error } = await supabase
+    .from("profiles")
+    .select("id, full_name, email, phone_number, cart_items, updated_at")
+    .not("cart_items", "is", null)
+    .lte("updated_at", twoHoursAgoIso)
+    .gte("updated_at", twentyFourHoursAgoIso);
+
+  if (error || !profiles || profiles.length === 0) {
+    return { checked: 0, remindersSent: 0, emailSent: 0, whatsappSent: 0 };
+  }
+
+  let remindersSent = 0;
+  let emailSent = 0;
+  let whatsappSent = 0;
+
+  for (const prof of profiles) {
+    const items = Array.isArray(prof.cart_items) ? prof.cart_items : [];
+    if (items.length === 0) continue;
+
+    // Skip if customer placed an order within last 24h
+    const { data: recentOrder } = await supabase
+      .from("orders")
+      .select("id")
+      .eq("user_id", prof.id)
+      .gte("created_at", twentyFourHoursAgoIso)
+      .limit(1)
+      .maybeSingle();
+
+    if (recentOrder) continue;
+
+    // Skip if reminder already sent within last 24h
+    const { data: existingReminder } = await supabase
+      .from("abandoned_cart_reminders")
+      .select("id")
+      .eq("user_id", prof.id)
+      .gte("sent_at", twentyFourHoursAgoIso)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingReminder) continue;
+
+    const total = items.reduce((sum: number, entry: unknown) => {
+      const e = entry as { product?: { price?: number }; quantity?: number };
+      return sum + Number(e?.product?.price || 0) * Number(e?.quantity || 1);
+    }, 0);
+
+    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in").replace(/\/+$/, "");
+    const customerName = prof.full_name || "Patron";
+    let dispatchedChannel: "email" | "whatsapp" | null = null;
+
+    if (prof.email && !isSyntheticWhatsAppEmail(prof.email)) {
+      const itemsHtml = items
+        .slice(0, 4)
+        .map((entry: unknown) => {
+          const e = entry as { product?: { name?: string; price?: number }; quantity?: number };
+          return `<li><strong>${escapeHtml(String(e?.product?.name || "Handloom Piece"))}</strong> × ${Number(e?.quantity || 1)}</li>`;
+        })
+        .join("");
+
+      const mailRes = await sendEmail({
+        to: prof.email,
+        subject: "Your selected AVSARAA pieces are waiting in your bag",
+        html: `<div style="font-family:Georgia,serif;color:#261B13;max-width:600px;margin:0 auto;padding:24px;background:#FAF7F2;border:1px solid #E8DED3;border-radius:12px;">
+          <h2 style="margin:0 0 12px;">Complete Your AVSARAA Order</h2>
+          <p>Namaste ${escapeHtml(customerName)},</p>
+          <p>You left handcrafted pieces worth <strong>₹${total.toLocaleString("en-IN")}</strong> in your shopping bag:</p>
+          <ul>${itemsHtml}</ul>
+          <p><a href="${siteUrl}/checkout" style="display:inline-block;padding:10px 20px;background:#261B13;color:#FAF7F2;text-decoration:none;border-radius:8px;">Return to Checkout</a></p>
+        </div>`,
+      });
+      if (mailRes.success) {
+        emailSent += 1;
+        dispatchedChannel = "email";
+      }
+    }
+
+    if (prof.phone_number) {
+      const waRes = await sendWhatsAppOrderUpdate({
+        to: prof.phone_number,
+        orderNumber: "BAG",
+        statusLabel: "Cart Reminder",
+        messageText: `Namaste ${customerName}! Your selected AVSARAA pieces (₹${total.toLocaleString("en-IN")}) are waiting in your bag. Complete checkout here: ${siteUrl}/checkout`,
+      });
+      if (waRes.success) {
+        whatsappSent += 1;
+        dispatchedChannel = dispatchedChannel || "whatsapp";
+      }
+    }
+
+    if (dispatchedChannel) {
+      remindersSent += 1;
+      await supabase
+        .from("abandoned_cart_reminders")
+        .insert({
+          user_id: prof.id,
+          email: prof.email && !isSyntheticWhatsAppEmail(prof.email) ? prof.email : null,
+          phone_number: prof.phone_number || null,
+          cart_snapshot: items,
+          cart_total: total,
+          channel: dispatchedChannel,
+          status: "sent",
+        })
+        .then(() => {});
+    }
+  }
+
+  return {
+    checked: profiles.length,
+    remindersSent,
+    emailSent,
+    whatsappSent,
+  };
+}
+
+export async function GET(request: Request) {
+  const authorized = await authorizeCronOrAdmin(request);
+  if (!authorized) {
+    return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  }
+  const summary = await runAbandonedCartRecovery();
+  return NextResponse.json({ success: true, ...summary });
+}
+
+export async function POST(request: Request) {
+  const authorized = await authorizeCronOrAdmin(request);
+  if (!authorized) {
+    return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  }
+  const summary = await runAbandonedCartRecovery();
+  return NextResponse.json({ success: true, ...summary });
+}

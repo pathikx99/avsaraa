@@ -6,6 +6,7 @@ import { ADMIN_EMAIL } from "@/lib/adminConstants";
 import { checkDbRateLimit, resetDbRateLimit } from "@/lib/dbRateLimit";
 import { signAdminToken, verifyAdminSession, ADMIN_COOKIE_NAME } from "@/lib/jwtAdmin";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { getClientIp } from "@/lib/requestIp";
 
 function safeTimingCompare(a: string, b: string): boolean {
   const hashA = crypto.createHash("sha256").update(a, "utf-8").digest();
@@ -49,8 +50,7 @@ export async function POST(request: Request) {
     }
 
     const headerList = await headers();
-    const forwardedFor = headerList.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : "unknown-ip";
+    const ip = getClientIp(headerList);
     const rateLimitKey = `admin-auth:${ip}`;
 
     // 1. Rate Limiting Check (Maximum 10 attempts per 15 minutes) - database-backed

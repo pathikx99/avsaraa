@@ -312,6 +312,19 @@ export async function incrementCouponUsage(
   if (!couponCode || !couponCode.trim()) return false;
   try {
     const cleanCode = couponCode.trim();
+    // Prefer atomic PostgreSQL RPC when installed (prevents concurrent over-redemption)
+    try {
+      const { data: rpcOk, error: rpcErr } = await adminClient.rpc(
+        "increment_coupon_usage_atomic",
+        { p_code: cleanCode }
+      );
+      if (!rpcErr) {
+        return Boolean(rpcOk);
+      }
+    } catch {
+      // Fallback to optimistic compare-and-swap loop if RPC not yet migrated
+    }
+
     for (let attempt = 0; attempt < 3; attempt++) {
       const { data: coupRow } = await adminClient
         .from("coupons")

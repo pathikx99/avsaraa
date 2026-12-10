@@ -1,16 +1,17 @@
 -- ==============================================================================
 -- AVSARAA · WEAR THE MOMENT
--- SCRIPT 2: FRESH DATABASE SETUP & STORAGE INITIALIZATION
+-- UNIFIED DATABASE SCHEMA, STORAGE, RLS & ATOMIC RPC SETUP
 -- ==============================================================================
 -- Paste and run this script in your Supabase Dashboard -> SQL Editor
--- (after running 01_delete_full_database.sql).
+-- (run supabase/delete.sql first if rebuilding from scratch).
 -- It creates:
 --   - Storage buckets ('items', 'avatars') with public CDN access
---   - 13 active durable tables: admin_users, profiles, addresses, products,
+--   - 15 active durable tables: admin_users, profiles, addresses, products,
 --     contact_inquiries, subscriptions, wishlists, product_reviews,
---     coupons, orders, order_items, payments, processed_webhooks
+--     coupons, gift_cards, orders, order_items, payments,
+--     processed_webhooks, abandoned_cart_reminders
 --   - Row Level Security (RLS) policies & Super Admin authority model
---   - Atomic stock deduction & restoration RPCs (OTPs & rate limits use Upstash Redis)
+--   - Sequential order numbers & SKUs, inventory/coupon/reward/gift-card atomic RPCs
 -- ==============================================================================
 
 -- ------------------------------------------------------------------------------
@@ -24,7 +25,7 @@ CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 -- 2. SUPABASE STORAGE BUCKETS (FOLDERS FOR USER UPLOADS & ATELIER ASSETS)
 -- ------------------------------------------------------------------------------
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES 
+VALUES
     (
         'items',
         'items',
@@ -84,7 +85,7 @@ CREATE POLICY "Service and User Avatar Delete"
 -- ------------------------------------------------------------------------------
 -- 3. SUPER ADMIN USERS (Single Master Authority Model)
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.admin_users (
+CREATE TABLE IF NOT EXISTS public.admin_users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     full_name TEXT NOT NULL,
@@ -122,22 +123,25 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER STABLE SET search_path = public, pg_temp;
 
-CREATE POLICY "Super admin can view admin users" 
-    ON public.admin_users FOR SELECT 
+DROP POLICY IF EXISTS "Super admin can view admin users" ON public.admin_users;
+CREATE POLICY "Super admin can view admin users"
+    ON public.admin_users FOR SELECT
     USING (public.is_admin());
 
-CREATE POLICY "Super admin can insert admin users" 
-    ON public.admin_users FOR INSERT 
+DROP POLICY IF EXISTS "Super admin can insert admin users" ON public.admin_users;
+CREATE POLICY "Super admin can insert admin users"
+    ON public.admin_users FOR INSERT
     WITH CHECK (public.is_admin());
 
-CREATE POLICY "Super admin can update admin users" 
-    ON public.admin_users FOR UPDATE 
+DROP POLICY IF EXISTS "Super admin can update admin users" ON public.admin_users;
+CREATE POLICY "Super admin can update admin users"
+    ON public.admin_users FOR UPDATE
     USING (public.is_admin());
 
 -- ------------------------------------------------------------------------------
 -- 4. USER PROFILES (Patrons, CRM Accounts & Concierge Notes)
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.profiles (
+CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     full_name TEXT NOT NULL,
     phone_number TEXT,
@@ -158,27 +162,31 @@ CREATE TABLE public.profiles (
 
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
-CREATE UNIQUE INDEX idx_profiles_phone_number_unique 
-    ON public.profiles (phone_number) 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_phone_number_unique
+    ON public.profiles (phone_number)
     WHERE phone_number IS NOT NULL AND phone_number <> '';
 
-CREATE INDEX IF NOT EXISTS idx_profiles_phone_verification 
+CREATE INDEX IF NOT EXISTS idx_profiles_phone_verification
     ON public.profiles (phone_number, phone_verified);
 
-CREATE POLICY "Users can view their own profile or admin can view all" 
-    ON public.profiles FOR SELECT 
+DROP POLICY IF EXISTS "Users can view their own profile or admin can view all" ON public.profiles;
+CREATE POLICY "Users can view their own profile or admin can view all"
+    ON public.profiles FOR SELECT
     USING (auth.uid() = id OR public.is_admin());
 
-CREATE POLICY "Users can update their own profile" 
-    ON public.profiles FOR UPDATE 
+DROP POLICY IF EXISTS "Users can update their own profile" ON public.profiles;
+CREATE POLICY "Users can update their own profile"
+    ON public.profiles FOR UPDATE
     USING (auth.uid() = id OR public.is_admin());
 
-CREATE POLICY "Users can insert their own profile" 
-    ON public.profiles FOR INSERT 
+DROP POLICY IF EXISTS "Users can insert their own profile" ON public.profiles;
+CREATE POLICY "Users can insert their own profile"
+    ON public.profiles FOR INSERT
     WITH CHECK (auth.uid() = id OR public.is_admin());
 
-CREATE POLICY "Super admin can delete profiles" 
-    ON public.profiles FOR DELETE 
+DROP POLICY IF EXISTS "Super admin can delete profiles" ON public.profiles;
+CREATE POLICY "Super admin can delete profiles"
+    ON public.profiles FOR DELETE
     USING (public.is_admin());
 
 -- Automatic Profile Creation Trigger on Auth Sign-Up
@@ -209,10 +217,10 @@ BEGIN
     );
 
     INSERT INTO public.profiles (
-        id, 
-        full_name, 
-        email, 
-        phone_number, 
+        id,
+        full_name,
+        email,
+        phone_number,
         avatar_url,
         status,
         membership_tier,
@@ -233,10 +241,10 @@ BEGIN
         NOW()
     )
     ON CONFLICT (id) DO UPDATE SET
-        full_name = CASE 
-            WHEN public.profiles.full_name = 'Avsaraa Member' OR public.profiles.full_name IS NULL 
-            THEN EXCLUDED.full_name 
-            ELSE public.profiles.full_name 
+        full_name = CASE
+            WHEN public.profiles.full_name = 'Avsaraa Member' OR public.profiles.full_name IS NULL
+            THEN EXCLUDED.full_name
+            ELSE public.profiles.full_name
         END,
         email = COALESCE(EXCLUDED.email, public.profiles.email),
         avatar_url = COALESCE(public.profiles.avatar_url, EXCLUDED.avatar_url),
@@ -314,7 +322,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER STABLE SET search_path = public, pg_temp;
 -- ------------------------------------------------------------------------------
 -- 5. USER ADDRESSES (Delivery Locations)
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.addresses (
+CREATE TABLE IF NOT EXISTS public.addresses (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     address_type TEXT DEFAULT 'Home' CHECK (address_type IN ('Home', 'Work', 'Studio', 'Other')),
@@ -334,26 +342,30 @@ CREATE TABLE public.addresses (
 
 ALTER TABLE public.addresses ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users can view their own addresses" 
-    ON public.addresses FOR SELECT 
+DROP POLICY IF EXISTS "Users can view their own addresses" ON public.addresses;
+CREATE POLICY "Users can view their own addresses"
+    ON public.addresses FOR SELECT
     USING (auth.uid() = user_id OR public.is_admin());
 
-CREATE POLICY "Users can insert their own addresses" 
-    ON public.addresses FOR INSERT 
+DROP POLICY IF EXISTS "Users can insert their own addresses" ON public.addresses;
+CREATE POLICY "Users can insert their own addresses"
+    ON public.addresses FOR INSERT
     WITH CHECK (auth.uid() = user_id OR public.is_admin());
 
-CREATE POLICY "Users can update their own addresses" 
-    ON public.addresses FOR UPDATE 
+DROP POLICY IF EXISTS "Users can update their own addresses" ON public.addresses;
+CREATE POLICY "Users can update their own addresses"
+    ON public.addresses FOR UPDATE
     USING (auth.uid() = user_id OR public.is_admin());
 
-CREATE POLICY "Users can delete their own addresses" 
-    ON public.addresses FOR DELETE 
+DROP POLICY IF EXISTS "Users can delete their own addresses" ON public.addresses;
+CREATE POLICY "Users can delete their own addresses"
+    ON public.addresses FOR DELETE
     USING (auth.uid() = user_id OR public.is_admin());
 
 -- ------------------------------------------------------------------------------
 -- 6. PRODUCTS (Luxury Catalog · Cloudflare Images / R2 CDN Compatible)
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.products (
+CREATE TABLE IF NOT EXISTS public.products (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     sku TEXT UNIQUE,
     name TEXT NOT NULL,
@@ -394,26 +406,30 @@ CREATE TABLE public.products (
 
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Anyone can view products" 
-    ON public.products FOR SELECT 
+DROP POLICY IF EXISTS "Anyone can view products" ON public.products;
+CREATE POLICY "Anyone can view products"
+    ON public.products FOR SELECT
     USING (publish_status IS NULL OR publish_status = 'published' OR public.is_admin());
 
-CREATE POLICY "Only super admin can add products" 
-    ON public.products FOR INSERT 
+DROP POLICY IF EXISTS "Only super admin can add products" ON public.products;
+CREATE POLICY "Only super admin can add products"
+    ON public.products FOR INSERT
     WITH CHECK (public.is_admin());
 
-CREATE POLICY "Only super admin can update products" 
-    ON public.products FOR UPDATE 
+DROP POLICY IF EXISTS "Only super admin can update products" ON public.products;
+CREATE POLICY "Only super admin can update products"
+    ON public.products FOR UPDATE
     USING (public.is_admin());
 
-CREATE POLICY "Only super admin can delete products" 
-    ON public.products FOR DELETE 
+DROP POLICY IF EXISTS "Only super admin can delete products" ON public.products;
+CREATE POLICY "Only super admin can delete products"
+    ON public.products FOR DELETE
     USING (public.is_admin());
 
 -- ------------------------------------------------------------------------------
 -- 7. CONTACT & CONCIERGE INQUIRIES
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.contact_inquiries (
+CREATE TABLE IF NOT EXISTS public.contact_inquiries (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     full_name TEXT NOT NULL,
@@ -427,26 +443,30 @@ CREATE TABLE public.contact_inquiries (
 
 ALTER TABLE public.contact_inquiries ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Anyone can submit a contact inquiry" 
-    ON public.contact_inquiries FOR INSERT 
+DROP POLICY IF EXISTS "Anyone can submit a contact inquiry" ON public.contact_inquiries;
+CREATE POLICY "Anyone can submit a contact inquiry"
+    ON public.contact_inquiries FOR INSERT
     WITH CHECK (true);
 
-CREATE POLICY "Users can view their own contact inquiries" 
-    ON public.contact_inquiries FOR SELECT 
+DROP POLICY IF EXISTS "Users can view their own contact inquiries" ON public.contact_inquiries;
+CREATE POLICY "Users can view their own contact inquiries"
+    ON public.contact_inquiries FOR SELECT
     USING (auth.uid() = user_id OR public.is_admin());
 
-CREATE POLICY "Super admin can update contact inquiries" 
-    ON public.contact_inquiries FOR UPDATE 
+DROP POLICY IF EXISTS "Super admin can update contact inquiries" ON public.contact_inquiries;
+CREATE POLICY "Super admin can update contact inquiries"
+    ON public.contact_inquiries FOR UPDATE
     USING (public.is_admin());
 
-CREATE POLICY "Super admin can delete contact inquiries" 
-    ON public.contact_inquiries FOR DELETE 
+DROP POLICY IF EXISTS "Super admin can delete contact inquiries" ON public.contact_inquiries;
+CREATE POLICY "Super admin can delete contact inquiries"
+    ON public.contact_inquiries FOR DELETE
     USING (public.is_admin());
 
 -- ------------------------------------------------------------------------------
 -- 8. SUBSCRIPTIONS (Newsletter & Back-in-Stock Restock Alerts)
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.subscriptions (
+CREATE TABLE IF NOT EXISTS public.subscriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     subscription_type TEXT NOT NULL CHECK (subscription_type IN ('newsletter', 'back_in_stock')),
     email TEXT NOT NULL,
@@ -462,23 +482,26 @@ CREATE TABLE public.subscriptions (
     created_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW()) NOT NULL
 );
 
-CREATE UNIQUE INDEX idx_subscriptions_newsletter_email_unique
+CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_newsletter_email_unique
     ON public.subscriptions (LOWER(email))
     WHERE subscription_type = 'newsletter';
 
-CREATE INDEX idx_subscriptions_type_product
+CREATE INDEX IF NOT EXISTS idx_subscriptions_type_product
     ON public.subscriptions (subscription_type, product_id);
 
 ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Anyone can subscribe" ON public.subscriptions;
 CREATE POLICY "Anyone can subscribe"
     ON public.subscriptions FOR INSERT
     WITH CHECK (true);
 
+DROP POLICY IF EXISTS "Users can view own subscriptions or admin views all" ON public.subscriptions;
 CREATE POLICY "Users can view own subscriptions or admin views all"
     ON public.subscriptions FOR SELECT
     USING (auth.uid() = user_id OR public.is_admin());
 
+DROP POLICY IF EXISTS "Super admin manages subscriptions" ON public.subscriptions;
 CREATE POLICY "Super admin manages subscriptions"
     ON public.subscriptions FOR ALL
     USING (public.is_admin());
@@ -486,7 +509,7 @@ CREATE POLICY "Super admin manages subscriptions"
 -- ------------------------------------------------------------------------------
 -- 9. WISHLISTS
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.wishlists (
+CREATE TABLE IF NOT EXISTS public.wishlists (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     product_id TEXT NOT NULL,
@@ -497,22 +520,25 @@ CREATE TABLE public.wishlists (
 
 ALTER TABLE public.wishlists ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users can view their own wishlist" 
-    ON public.wishlists FOR SELECT 
+DROP POLICY IF EXISTS "Users can view their own wishlist" ON public.wishlists;
+CREATE POLICY "Users can view their own wishlist"
+    ON public.wishlists FOR SELECT
     USING (auth.uid() = user_id OR public.is_admin());
 
-CREATE POLICY "Users can insert their own wishlist" 
-    ON public.wishlists FOR INSERT 
+DROP POLICY IF EXISTS "Users can insert their own wishlist" ON public.wishlists;
+CREATE POLICY "Users can insert their own wishlist"
+    ON public.wishlists FOR INSERT
     WITH CHECK (auth.uid() = user_id OR public.is_admin());
 
-CREATE POLICY "Users can delete their own wishlist" 
-    ON public.wishlists FOR DELETE 
+DROP POLICY IF EXISTS "Users can delete their own wishlist" ON public.wishlists;
+CREATE POLICY "Users can delete their own wishlist"
+    ON public.wishlists FOR DELETE
     USING (auth.uid() = user_id OR public.is_admin());
 
 -- ------------------------------------------------------------------------------
 -- 10. PRODUCT REVIEWS & TESTIMONIALS
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.product_reviews (
+CREATE TABLE IF NOT EXISTS public.product_reviews (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     product_id TEXT NOT NULL,
     product_name TEXT,
@@ -533,20 +559,24 @@ CREATE TABLE public.product_reviews (
 
 ALTER TABLE public.product_reviews ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Anyone can view published reviews" 
-    ON public.product_reviews FOR SELECT 
+DROP POLICY IF EXISTS "Anyone can view published reviews" ON public.product_reviews;
+CREATE POLICY "Anyone can view published reviews"
+    ON public.product_reviews FOR SELECT
     USING (status = 'published' OR public.is_admin());
 
-CREATE POLICY "Anyone can submit a review" 
-    ON public.product_reviews FOR INSERT 
+DROP POLICY IF EXISTS "Anyone can submit a review" ON public.product_reviews;
+CREATE POLICY "Anyone can submit a review"
+    ON public.product_reviews FOR INSERT
     WITH CHECK (true);
 
-CREATE POLICY "Super admin can update reviews" 
-    ON public.product_reviews FOR UPDATE 
+DROP POLICY IF EXISTS "Super admin can update reviews" ON public.product_reviews;
+CREATE POLICY "Super admin can update reviews"
+    ON public.product_reviews FOR UPDATE
     USING (public.is_admin());
 
-CREATE POLICY "Super admin can delete reviews" 
-    ON public.product_reviews FOR DELETE 
+DROP POLICY IF EXISTS "Super admin can delete reviews" ON public.product_reviews;
+CREATE POLICY "Super admin can delete reviews"
+    ON public.product_reviews FOR DELETE
     USING (public.is_admin());
 
 CREATE OR REPLACE FUNCTION public.protect_review_fields()
@@ -567,7 +597,7 @@ CREATE OR REPLACE TRIGGER protect_review_fields_trigger
 -- ------------------------------------------------------------------------------
 -- 11. COUPONS & PROMOTIONAL OFFERS
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.coupons (
+CREATE TABLE IF NOT EXISTS public.coupons (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     code TEXT UNIQUE NOT NULL,
     discount_type TEXT NOT NULL CHECK (discount_type IN ('percentage', 'fixed', 'free_shipping')),
@@ -583,28 +613,33 @@ CREATE TABLE public.coupons (
     created_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW()) NOT NULL
 );
 
+ALTER TABLE public.coupons ADD COLUMN IF NOT EXISTS per_user_limit INTEGER DEFAULT 1;
 ALTER TABLE public.coupons ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Active coupons are viewable by admins only" 
-    ON public.coupons FOR SELECT 
+DROP POLICY IF EXISTS "Active coupons are viewable by admins only" ON public.coupons;
+CREATE POLICY "Active coupons are viewable by admins only"
+    ON public.coupons FOR SELECT
     USING (public.is_admin());
 
-CREATE POLICY "Super admin can insert coupons" 
-    ON public.coupons FOR INSERT 
+DROP POLICY IF EXISTS "Super admin can insert coupons" ON public.coupons;
+CREATE POLICY "Super admin can insert coupons"
+    ON public.coupons FOR INSERT
     WITH CHECK (public.is_admin());
 
-CREATE POLICY "Super admin can update coupons" 
-    ON public.coupons FOR UPDATE 
+DROP POLICY IF EXISTS "Super admin can update coupons" ON public.coupons;
+CREATE POLICY "Super admin can update coupons"
+    ON public.coupons FOR UPDATE
     USING (public.is_admin());
 
-CREATE POLICY "Super admin can delete coupons" 
-    ON public.coupons FOR DELETE 
+DROP POLICY IF EXISTS "Super admin can delete coupons" ON public.coupons;
+CREATE POLICY "Super admin can delete coupons"
+    ON public.coupons FOR DELETE
     USING (public.is_admin());
 
 -- ------------------------------------------------------------------------------
--- 12. ORDERS, ORDER ITEMS & PAYMENTS
+-- 12. ORDERS, ORDER ITEMS & PAYMENTS (Includes 7-Day Exchange & Reward/Gift Card Columns)
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.orders (
+CREATE TABLE IF NOT EXISTS public.orders (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     shipping_address_id UUID REFERENCES public.addresses(id) ON DELETE SET NULL,
@@ -638,30 +673,63 @@ CREATE TABLE public.orders (
     tracking_number TEXT,
     courier_partner TEXT,
     estimated_delivery TIMESTAMPTZ,
+    delivered_at TIMESTAMPTZ,
+    exchange_request JSONB,
+    reward_points_used INTEGER DEFAULT 0 CHECK (reward_points_used >= 0),
+    reward_discount_amount NUMERIC(10, 2) DEFAULT 0 CHECK (reward_discount_amount >= 0),
+    gift_card_code TEXT,
+    gift_card_amount NUMERIC(10, 2) DEFAULT 0 CHECK (gift_card_amount >= 0),
+    gift_wrap BOOLEAN DEFAULT false,
+    gift_wrap_fee_cents INTEGER DEFAULT 0 CHECK (gift_wrap_fee_cents >= 0),
+    gift_message TEXT,
+    shipping_zone TEXT DEFAULT 'gujarat' CHECK (shipping_zone IN ('gujarat', 'india', 'international')),
+    currency TEXT DEFAULT 'INR',
+    exchange_source_order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
+    exchange_replacement_order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
     edit_history JSONB DEFAULT '[]'::jsonb NOT NULL,
     created_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW()) NOT NULL
 );
 
+-- Ensure columns also exist if running against a pre-existing orders table
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS gift_wrap BOOLEAN DEFAULT false,
+  ADD COLUMN IF NOT EXISTS gift_wrap_fee_cents INTEGER DEFAULT 0 CHECK (gift_wrap_fee_cents >= 0),
+  ADD COLUMN IF NOT EXISTS gift_message TEXT,
+  ADD COLUMN IF NOT EXISTS shipping_zone TEXT DEFAULT 'gujarat',
+  ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'INR',
+  ADD COLUMN IF NOT EXISTS exchange_source_order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS exchange_replacement_order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS exchange_request JSONB,
+  ADD COLUMN IF NOT EXISTS reward_points_used INTEGER DEFAULT 0 CHECK (reward_points_used >= 0),
+  ADD COLUMN IF NOT EXISTS reward_discount_amount NUMERIC(10, 2) DEFAULT 0 CHECK (reward_discount_amount >= 0),
+  ADD COLUMN IF NOT EXISTS gift_card_code TEXT,
+  ADD COLUMN IF NOT EXISTS gift_card_amount NUMERIC(10, 2) DEFAULT 0 CHECK (gift_card_amount >= 0);
+
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users can view their own orders or admin can view all" 
-    ON public.orders FOR SELECT 
+DROP POLICY IF EXISTS "Users can view their own orders or admin can view all" ON public.orders;
+CREATE POLICY "Users can view their own orders or admin can view all"
+    ON public.orders FOR SELECT
     USING (auth.uid() = user_id OR public.is_admin());
 
-CREATE POLICY "Super admin can insert orders" 
-    ON public.orders FOR INSERT 
+DROP POLICY IF EXISTS "Super admin can insert orders" ON public.orders;
+CREATE POLICY "Super admin can insert orders"
+    ON public.orders FOR INSERT
     WITH CHECK (public.is_admin());
 
-CREATE POLICY "Super admin can update any order" 
-    ON public.orders FOR UPDATE 
+DROP POLICY IF EXISTS "Super admin can update any order" ON public.orders;
+CREATE POLICY "Super admin can update any order"
+    ON public.orders FOR UPDATE
     USING (public.is_admin());
 
-CREATE POLICY "Super admin can delete orders" 
-    ON public.orders FOR DELETE 
+DROP POLICY IF EXISTS "Super admin can delete orders" ON public.orders;
+CREATE POLICY "Super admin can delete orders"
+    ON public.orders FOR DELETE
     USING (public.is_admin());
 
-CREATE TABLE public.order_items (
+CREATE TABLE IF NOT EXISTS public.order_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     order_id UUID NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
     product_id UUID REFERENCES public.products(id) ON DELETE SET NULL,
@@ -678,21 +746,23 @@ CREATE TABLE public.order_items (
 
 ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users can view their own order items or admin can view all" 
-    ON public.order_items FOR SELECT 
+DROP POLICY IF EXISTS "Users can view their own order items or admin can view all" ON public.order_items;
+CREATE POLICY "Users can view their own order items or admin can view all"
+    ON public.order_items FOR SELECT
     USING (
         EXISTS (
-            SELECT 1 FROM public.orders 
-            WHERE orders.id = order_items.order_id 
+            SELECT 1 FROM public.orders
+            WHERE orders.id = order_items.order_id
               AND (orders.user_id = auth.uid() OR public.is_admin())
         )
     );
 
-CREATE POLICY "Super admin can manage order items" 
-    ON public.order_items FOR ALL 
+DROP POLICY IF EXISTS "Super admin can manage order items" ON public.order_items;
+CREATE POLICY "Super admin can manage order items"
+    ON public.order_items FOR ALL
     USING (public.is_admin());
 
-CREATE TABLE public.payments (
+CREATE TABLE IF NOT EXISTS public.payments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     order_id UUID NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
     gateway TEXT NOT NULL,
@@ -706,24 +776,75 @@ CREATE TABLE public.payments (
 
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users can view their order payments or admin can view all" 
-    ON public.payments FOR SELECT 
+DROP POLICY IF EXISTS "Users can view their order payments or admin can view all" ON public.payments;
+CREATE POLICY "Users can view their order payments or admin can view all"
+    ON public.payments FOR SELECT
     USING (
         EXISTS (
-            SELECT 1 FROM public.orders 
-            WHERE orders.id = payments.order_id 
+            SELECT 1 FROM public.orders
+            WHERE orders.id = payments.order_id
               AND (orders.user_id = auth.uid() OR public.is_admin())
         )
     );
 
-CREATE POLICY "Super admin can manage payments" 
-    ON public.payments FOR ALL 
+DROP POLICY IF EXISTS "Super admin can manage payments" ON public.payments;
+CREATE POLICY "Super admin can manage payments"
+    ON public.payments FOR ALL
     USING (public.is_admin());
 
 -- ------------------------------------------------------------------------------
--- 13. WEBHOOK DEDUPLICATION
+-- 13. DIGITAL GIFT CARDS & STORE CREDIT
 -- ------------------------------------------------------------------------------
-CREATE TABLE public.processed_webhooks (
+CREATE TABLE IF NOT EXISTS public.gift_cards (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code TEXT NOT NULL UNIQUE,
+    initial_balance NUMERIC(10, 2) NOT NULL CHECK (initial_balance > 0),
+    balance NUMERIC(10, 2) NOT NULL CHECK (balance >= 0),
+    recipient_email TEXT,
+    recipient_name TEXT,
+    issued_for_order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    expires_at TIMESTAMPTZ,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.gift_cards ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admins manage gift cards" ON public.gift_cards;
+CREATE POLICY "Admins manage gift cards"
+    ON public.gift_cards FOR ALL
+    USING (public.is_admin() OR auth.role() = 'service_role')
+    WITH CHECK (public.is_admin() OR auth.role() = 'service_role');
+
+-- ------------------------------------------------------------------------------
+-- 14. ABANDONED CART REMINDERS
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.abandoned_cart_reminders (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+    email TEXT,
+    phone_number TEXT,
+    cart_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+    cart_total NUMERIC(10, 2) DEFAULT 0,
+    channel TEXT NOT NULL DEFAULT 'email',
+    status TEXT NOT NULL DEFAULT 'sent',
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.abandoned_cart_reminders ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admins manage abandoned cart reminders" ON public.abandoned_cart_reminders;
+CREATE POLICY "Admins manage abandoned cart reminders"
+    ON public.abandoned_cart_reminders FOR ALL
+    USING (public.is_admin() OR auth.role() = 'service_role')
+    WITH CHECK (public.is_admin() OR auth.role() = 'service_role');
+
+-- ------------------------------------------------------------------------------
+-- 15. WEBHOOK DEDUPLICATION
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.processed_webhooks (
     webhook_id TEXT PRIMARY KEY,
     source TEXT NOT NULL,
     payload JSONB DEFAULT '{}'::jsonb,
@@ -732,50 +853,41 @@ CREATE TABLE public.processed_webhooks (
 
 ALTER TABLE public.processed_webhooks ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Service role and admin can manage webhooks" 
-    ON public.processed_webhooks FOR ALL 
+DROP POLICY IF EXISTS "Service role and admin can manage webhooks" ON public.processed_webhooks;
+CREATE POLICY "Service role and admin can manage webhooks"
+    ON public.processed_webhooks FOR ALL
     USING (public.is_admin());
 
 -- ------------------------------------------------------------------------------
--- 14. PERFORMANCE INDEXES
+-- 16. PERFORMANCE INDEXES
 -- ------------------------------------------------------------------------------
-CREATE INDEX idx_admin_users_email ON public.admin_users(email);
-CREATE INDEX idx_addresses_user ON public.addresses(user_id);
-CREATE INDEX idx_inquiries_email ON public.contact_inquiries(email);
-CREATE INDEX idx_products_sku ON public.products(sku);
-CREATE INDEX idx_products_category ON public.products(category);
-CREATE INDEX idx_products_category_created ON public.products(category, created_at DESC);
-CREATE INDEX idx_products_price ON public.products(price);
-CREATE INDEX idx_products_stock_count ON public.products(stock_count);
-CREATE INDEX idx_products_occasion_tags ON public.products USING GIN (occasion_tags);
-CREATE INDEX idx_products_available_sizes ON public.products USING GIN (available_sizes);
-CREATE INDEX idx_products_name_trgm ON public.products USING GIN (name gin_trgm_ops);
-CREATE INDEX idx_wishlists_user ON public.wishlists(user_id);
-CREATE INDEX idx_reviews_product ON public.product_reviews(product_id);
-CREATE INDEX idx_reviews_status ON public.product_reviews(status);
-CREATE INDEX idx_orders_user_id ON public.orders(user_id);
-CREATE INDEX idx_orders_order_number ON public.orders(order_number);
-CREATE INDEX idx_orders_status ON public.orders(order_status);
-CREATE INDEX idx_orders_created_at ON public.orders(created_at DESC);
-CREATE INDEX idx_order_items_order_id ON public.order_items(order_id);
-CREATE INDEX idx_payments_order_id ON public.payments(order_id);
-CREATE INDEX idx_coupons_code ON public.coupons(code);
-CREATE INDEX idx_processed_webhooks_processed_at ON public.processed_webhooks(processed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_users_email ON public.admin_users(email);
+CREATE INDEX IF NOT EXISTS idx_addresses_user ON public.addresses(user_id);
+CREATE INDEX IF NOT EXISTS idx_inquiries_email ON public.contact_inquiries(email);
+CREATE INDEX IF NOT EXISTS idx_products_sku ON public.products(sku);
+CREATE INDEX IF NOT EXISTS idx_products_category ON public.products(category);
+CREATE INDEX IF NOT EXISTS idx_products_category_created ON public.products(category, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_products_price ON public.products(price);
+CREATE INDEX IF NOT EXISTS idx_products_stock_count ON public.products(stock_count);
+CREATE INDEX IF NOT EXISTS idx_products_occasion_tags ON public.products USING GIN (occasion_tags);
+CREATE INDEX IF NOT EXISTS idx_products_available_sizes ON public.products USING GIN (available_sizes);
+CREATE INDEX IF NOT EXISTS idx_products_name_trgm ON public.products USING GIN (name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_wishlists_user ON public.wishlists(user_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_product ON public.product_reviews(product_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_status ON public.product_reviews(status);
+CREATE INDEX IF NOT EXISTS idx_orders_user_id ON public.orders(user_id);
+CREATE INDEX IF NOT EXISTS idx_orders_order_number ON public.orders(order_number);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON public.orders(order_status);
+CREATE INDEX IF NOT EXISTS idx_orders_created_at ON public.orders(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON public.order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_payments_order_id ON public.payments(order_id);
+CREATE INDEX IF NOT EXISTS idx_coupons_code ON public.coupons(code);
+CREATE INDEX IF NOT EXISTS idx_gift_cards_code ON public.gift_cards(code);
+CREATE INDEX IF NOT EXISTS idx_abandoned_cart_user_sent ON public.abandoned_cart_reminders(user_id, sent_at DESC);
+CREATE INDEX IF NOT EXISTS idx_processed_webhooks_processed_at ON public.processed_webhooks(processed_at DESC);
 
 -- ------------------------------------------------------------------------------
--- 15. ORDER EXTENSIONS: gift wrap, gift message, exchange tracking
--- ------------------------------------------------------------------------------
-ALTER TABLE public.orders
-  ADD COLUMN IF NOT EXISTS gift_wrap BOOLEAN DEFAULT false,
-  ADD COLUMN IF NOT EXISTS gift_wrap_fee_cents INTEGER DEFAULT 0 CHECK (gift_wrap_fee_cents >= 0),
-  ADD COLUMN IF NOT EXISTS gift_message TEXT,
-  ADD COLUMN IF NOT EXISTS shipping_zone TEXT DEFAULT 'gujarat' CHECK (shipping_zone IN ('gujarat', 'india', 'international')),
-  ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'INR',
-  ADD COLUMN IF NOT EXISTS exchange_source_order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS exchange_replacement_order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL;
-
--- ------------------------------------------------------------------------------
--- 16. INVENTORY RESTORE RPC (used when cancelling orders)
+-- 17. INVENTORY, ORDER NUMBER, SKU, COUPON, REWARD & GIFT CARD ATOMIC RPCs
 -- ------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.increment_stock(
     p_id UUID,
@@ -793,10 +905,7 @@ BEGIN
 END;
 $$;
 
--- ------------------------------------------------------------------------------
--- 29. ATOMIC STOCK DEDUCTION RPC (prevents overselling under concurrency)
--- Uses FOR UPDATE row locking to ensure serializable stock deduction.
--- ------------------------------------------------------------------------------
+-- Atomic stock deduction RPC (prevents overselling under concurrency)
 CREATE OR REPLACE FUNCTION public.deduct_stock_atomic(
     p_product_id UUID,
     p_quantity INTEGER
@@ -809,7 +918,6 @@ AS $$
 DECLARE
     v_current_stock INTEGER;
 BEGIN
-    -- Lock the product row for the duration of this transaction
     SELECT stock_count INTO v_current_stock
     FROM public.products
     WHERE id = p_product_id
@@ -831,9 +939,7 @@ BEGIN
 END;
 $$;
 
--- ------------------------------------------------------------------------------
--- 29b. SYSTEMATIC, SEQUENTIAL & CHRONOLOGICAL ORDER NUMBERS & PRODUCT SKUS
--- ------------------------------------------------------------------------------
+-- Sequential Order Numbers & Product SKUs
 CREATE SEQUENCE IF NOT EXISTS public.order_number_seq START 1;
 CREATE SEQUENCE IF NOT EXISTS public.product_sku_seq START 1;
 
@@ -919,8 +1025,109 @@ CREATE OR REPLACE TRIGGER assign_product_sku_trigger
     BEFORE INSERT ON public.products
     FOR EACH ROW EXECUTE FUNCTION public.assign_product_sku();
 
+-- Atomic Coupon Redemption RPC
+CREATE OR REPLACE FUNCTION public.increment_coupon_usage_atomic(p_code TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_updated_id UUID;
+BEGIN
+    UPDATE public.coupons
+    SET used_count = COALESCE(used_count, 0) + 1
+    WHERE LOWER(code) = LOWER(TRIM(p_code))
+      AND is_active = true
+      AND (valid_until IS NULL OR valid_until >= NOW())
+      AND (usage_limit IS NULL OR COALESCE(used_count, 0) < usage_limit)
+    RETURNING id INTO v_updated_id;
+
+    RETURN v_updated_id IS NOT NULL;
+END;
+$$;
+
+-- Atomic Reward Points Deduction & Credit RPCs
+CREATE OR REPLACE FUNCTION public.deduct_reward_points_atomic(p_user_id UUID, p_points INTEGER)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_id UUID;
+BEGIN
+    IF p_points IS NULL OR p_points <= 0 THEN
+        RETURN false;
+    END IF;
+
+    UPDATE public.profiles
+    SET reward_points = reward_points - p_points,
+        updated_at = NOW()
+    WHERE id = p_user_id
+      AND COALESCE(reward_points, 0) >= p_points
+    RETURNING id INTO v_id;
+
+    RETURN v_id IS NOT NULL;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.credit_reward_points_atomic(p_user_id UUID, p_points INTEGER)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_id UUID;
+BEGIN
+    IF p_points IS NULL OR p_points <= 0 THEN
+        RETURN false;
+    END IF;
+
+    UPDATE public.profiles
+    SET reward_points = COALESCE(reward_points, 0) + p_points,
+        updated_at = NOW()
+    WHERE id = p_user_id
+    RETURNING id INTO v_id;
+
+    RETURN v_id IS NOT NULL;
+END;
+$$;
+
+-- Atomic Gift Card Redemption RPC
+CREATE OR REPLACE FUNCTION public.redeem_gift_card_atomic(p_code TEXT, p_amount NUMERIC)
+RETURNS NUMERIC
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_new_balance NUMERIC;
+BEGIN
+    IF p_amount IS NULL OR p_amount <= 0 THEN
+        RETURN -1;
+    END IF;
+
+    UPDATE public.gift_cards
+    SET balance = balance - p_amount,
+        updated_at = NOW()
+    WHERE UPPER(TRIM(code)) = UPPER(TRIM(p_code))
+      AND is_active = true
+      AND (expires_at IS NULL OR expires_at >= NOW())
+      AND balance >= p_amount
+    RETURNING balance INTO v_new_balance;
+
+    IF v_new_balance IS NULL THEN
+        RETURN -1;
+    END IF;
+
+    RETURN v_new_balance;
+END;
+$$;
+
 -- ------------------------------------------------------------------------------
--- 30. GUEST CHECKOUT PATRON SEED (satisfies FK constraints for guest orders)
+-- 18. GUEST CHECKOUT PATRON SEED (satisfies FK constraints for guest orders)
 -- ------------------------------------------------------------------------------
 DO $$
 BEGIN
@@ -974,10 +1181,8 @@ BEGIN
 END $$;
 
 -- ------------------------------------------------------------------------------
--- 31. POSTGRES TABLE & SEQUENCE PRIVILEGES (ESSENTIAL FOR POSTGREST & RLS)
+-- 19. POSTGRES TABLE, SEQUENCE & FUNCTION PRIVILEGES (POSTGREST & RLS)
 -- ------------------------------------------------------------------------------
--- Grants table and sequence access to Supabase system roles so RLS policies
--- are evaluated properly instead of failing with PostgreSQL 42501 (permission denied).
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, anon, authenticated, service_role;
@@ -990,8 +1195,14 @@ REVOKE ALL ON FUNCTION public.check_phone_exists(TEXT, UUID) FROM PUBLIC, anon, 
 REVOKE ALL ON FUNCTION public.check_email_exists(TEXT, UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.check_phone_exists(TEXT, UUID) TO service_role;
 GRANT EXECUTE ON FUNCTION public.check_email_exists(TEXT, UUID) TO service_role;
+GRANT EXECUTE ON FUNCTION public.increment_stock(UUID, INTEGER) TO service_role;
+GRANT EXECUTE ON FUNCTION public.deduct_stock_atomic(UUID, INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION public.next_order_number() TO service_role;
 GRANT EXECUTE ON FUNCTION public.next_product_sku(TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.increment_coupon_usage_atomic(TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.deduct_reward_points_atomic(UUID, INTEGER) TO service_role;
+GRANT EXECUTE ON FUNCTION public.credit_reward_points_atomic(UUID, INTEGER) TO service_role;
+GRANT EXECUTE ON FUNCTION public.redeem_gift_card_atomic(TEXT, NUMERIC) TO service_role;
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO postgres, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres, anon, authenticated, service_role;
