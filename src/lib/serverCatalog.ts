@@ -2,7 +2,7 @@ import { unstable_cache } from "next/cache";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { normalizeProducts } from "@/lib/productUtils";
 import { Product } from "@/types/product";
-import { sortProductsByShowcase } from "@/lib/showcaseOrderManager";
+import { sortProductsByShowcase, getShowcaseOrderedIdsFromDb } from "@/lib/showcaseOrderManager";
 
 async function fetchPublishedCatalogRaw(): Promise<Product[]> {
   try {
@@ -53,7 +53,8 @@ export async function getHomeShowcaseSlices(): Promise<{
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     .slice(0, 8);
 
-  const bestsellers = sortProductsByShowcase([...all])
+  const orderedIds = await getShowcaseOrderedIdsFromDb();
+  const bestsellers = sortProductsByShowcase([...all], orderedIds)
     .sort((a, b) => (b.sales_count || 0) - (a.sales_count || 0))
     .slice(0, 8);
 

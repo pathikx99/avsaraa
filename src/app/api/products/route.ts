@@ -3,7 +3,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { productMatchesCategory, productMatchesOccasion } from "@/lib/productUtils";
 import { getPublishedCatalog } from "@/lib/serverCatalog";
 import { Product } from "@/types/product";
-import { sortProductsByShowcase } from "@/lib/showcaseOrderManager";
+import { sortProductsByShowcase, getShowcaseOrderedIdsFromDb } from "@/lib/showcaseOrderManager";
 
 export function invalidateProductsCache() {
   try {
@@ -61,7 +61,8 @@ export async function GET(request: Request) {
       filtered.sort((a, b) => b.price - a.price);
     } else {
       // Default / Featured: Showcase Ordering curated by Super Admin
-      filtered = sortProductsByShowcase(filtered);
+      const orderedIds = await getShowcaseOrderedIdsFromDb();
+      filtered = sortProductsByShowcase(filtered, orderedIds);
     }
 
     // Apply Limit

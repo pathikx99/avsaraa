@@ -312,12 +312,33 @@ export async function validateCouponEngine({
  */
 export async function incrementCouponUsage(
   adminClient: ReturnType<typeof getAdminSupabaseClient>,
-  couponCode: string
+  couponCode: string,
+  options?: { userId?: string | null; contact?: string | null; perUserLimit?: number }
 ): Promise<boolean> {
   if (!couponCode || !couponCode.trim()) return false;
   try {
     const cleanCode = couponCode.trim();
-    // Prefer atomic PostgreSQL RPC when installed (prevents concurrent over-redemption)
+    // 1. Prefer atomic user+global RPC when installed (prevents concurrent per_user_limit races)
+    if (options?.userId || options?.contact) {
+      try {
+        const { data: userRpcOk, error: userRpcErr } = await adminClient.rpc(
+          "increment_coupon_usage_for_user_atomic",
+          {
+            p_code: cleanCode,
+            p_user_id: options.userId || null,
+            p_per_user_limit: options.perUserLimit || 1,
+            p_contact: options.contact || null,
+          }
+        );
+        if (!userRpcErr) {
+          return Boolean(userRpcOk);
+        }
+      } catch {
+        // Fallback to increment_coupon_usage_atomic if user-aware RPC not yet installed
+      }
+    }
+
+    // 2. Atomic PostgreSQL RPC when installed (prevents concurrent over-redemption)
     try {
       const { data: rpcOk, error: rpcErr } = await adminClient.rpc(
         "increment_coupon_usage_atomic",

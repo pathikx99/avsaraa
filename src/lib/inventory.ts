@@ -57,7 +57,34 @@ export async function deductInventory(
   const sortedEntries = Array.from(productQtyMap.entries()).sort(([a], [b]) => a.localeCompare(b));
 
   for (const [productId, { totalQty, sizeQty, colorSizeQty }] of sortedEntries) {
-    // Atomic stock deduction with row-level locking via PostgreSQL RPC
+    // 1. Prefer full row-locked variant+stock RPC when a single variant entry is deducted
+    if (colorSizeQty.length === 1) {
+      const target = colorSizeQty[0];
+      try {
+        const { data: vDeducted, error: vErr } = await adminClient
+          .rpc("deduct_variant_stock_atomic", {
+            p_product_id: productId,
+            p_quantity: totalQty,
+            p_size: target.size || null,
+            p_color: target.color || null,
+          })
+          .single();
+        if (!vErr) {
+          if (!vDeducted) {
+            failedProducts.push({
+              productId,
+              requested: totalQty,
+              reason: `Insufficient stock for ${target.color || "item"} · ${target.size || "Standard"}`,
+            });
+          }
+          continue;
+        }
+      } catch {
+        // Fall through cleanly if deduct_variant_stock_atomic RPC is not yet installed
+      }
+    }
+
+    // 2. Fallback: Atomic aggregate stock deduction with row-level locking via PostgreSQL RPC + CAS variant update
     const { data: deducted, error: deductErr } = await adminClient
       .rpc("deduct_stock_atomic", { p_product_id: productId, p_quantity: totalQty })
       .single();

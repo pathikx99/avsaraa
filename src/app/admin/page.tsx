@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import AvsaraaLogo from "@/components/AvsaraaLogo";
 import { supabase } from "@/lib/supabaseClient";
 import type { User } from "@supabase/supabase-js";
@@ -36,18 +37,22 @@ import {
   HSN_CODE_PRESETS,
 } from "@/types/product";
 import { Order } from "@/types/order";
-import OrdersAdminTab from "@/components/admin/OrdersAdminTab";
-import CouponsAdminTab from "@/components/admin/CouponsAdminTab";
-import AnalyticsAdminTab from "@/components/admin/AnalyticsAdminTab";
-import ProductsAdminTab from "@/components/admin/ProductsAdminTab";
-import CustomersAdminTab from "@/components/admin/CustomersAdminTab";
-import AuditLogsAdminTab from "@/components/admin/AuditLogsAdminTab";
-import AdminWaitlistModal, { type WaitlistRow, type WaitlistSummaryItem } from "@/components/admin/AdminWaitlistModal";
-import AdminCommandPalette, { type AdminTabKey } from "@/components/admin/AdminCommandPalette";
-import VariantBuilderSection, { AdminColorVariant } from "@/components/admin/VariantBuilderSection";
+import type { WaitlistRow, WaitlistSummaryItem } from "@/components/admin/AdminWaitlistModal";
+import type { AdminTabKey } from "@/components/admin/AdminCommandPalette";
+import type { AdminColorVariant } from "@/components/admin/VariantBuilderSection";
 import { isSuperAdminUser } from "@/lib/adminConstants";
 import { extractTrailingSequence, formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
 import { getProductCategories, normalizeProduct, productMatchesCategory } from "@/lib/productUtils";
+
+const OrdersAdminTab = dynamic(() => import("@/components/admin/OrdersAdminTab"), { ssr: false });
+const CouponsAdminTab = dynamic(() => import("@/components/admin/CouponsAdminTab"), { ssr: false });
+const AnalyticsAdminTab = dynamic(() => import("@/components/admin/AnalyticsAdminTab"), { ssr: false });
+const ProductsAdminTab = dynamic(() => import("@/components/admin/ProductsAdminTab"), { ssr: false });
+const CustomersAdminTab = dynamic(() => import("@/components/admin/CustomersAdminTab"), { ssr: false });
+const AuditLogsAdminTab = dynamic(() => import("@/components/admin/AuditLogsAdminTab"), { ssr: false });
+const AdminWaitlistModal = dynamic(() => import("@/components/admin/AdminWaitlistModal"), { ssr: false });
+const AdminCommandPalette = dynamic(() => import("@/components/admin/AdminCommandPalette"), { ssr: false });
+const VariantBuilderSection = dynamic(() => import("@/components/admin/VariantBuilderSection"), { ssr: false });
 
 // Single Super Admin Default
 const DEFAULT_SUPER_ADMIN: AdminUser = {
@@ -7382,28 +7387,32 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
-      <AdminWaitlistModal
-        isOpen={showWaitlistModal}
-        loading={waitlistLoading}
-        summary={waitlistSummary}
-        rows={waitlistRows}
-        notifyingWaitlistId={notifyingWaitlistId}
-        onClose={() => setShowWaitlistModal(false)}
-        onNotify={handleNotifyWaitlist}
-      />
+      {showWaitlistModal && (
+        <AdminWaitlistModal
+          isOpen={showWaitlistModal}
+          loading={waitlistLoading}
+          summary={waitlistSummary}
+          rows={waitlistRows}
+          notifyingWaitlistId={notifyingWaitlistId}
+          onClose={() => setShowWaitlistModal(false)}
+          onNotify={handleNotifyWaitlist}
+        />
+      )}
 
-      <AdminCommandPalette
-        isOpen={showCommandPalette}
-        query={commandQuery}
-        onQueryChange={setCommandQuery}
-        onClose={() => setShowCommandPalette(false)}
-        products={products}
-        orders={adminOrders}
-        customers={customerProfiles}
-        onSelectTab={setActiveTab}
-        onSelectProduct={openEditProductModal}
-        onSetSearchQuery={setSearchQuery}
-      />
+      {showCommandPalette && (
+        <AdminCommandPalette
+          isOpen={showCommandPalette}
+          query={commandQuery}
+          onQueryChange={setCommandQuery}
+          onClose={() => setShowCommandPalette(false)}
+          products={products}
+          orders={adminOrders}
+          customers={customerProfiles}
+          onSelectTab={setActiveTab}
+          onSelectProduct={openEditProductModal}
+          onSetSearchQuery={setSearchQuery}
+        />
+      )}
     </div>
   );
 }

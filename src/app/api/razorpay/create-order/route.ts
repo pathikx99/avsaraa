@@ -326,6 +326,7 @@ export async function POST(request: Request) {
     // 2. Validate Coupon Code (enforce guest per-contact limit using checkout contact)
     let discountAmount = 0;
     let validatedCoupon: string | null = null;
+    let validatedCouponPerUserLimit = 1;
     let isFreeShippingCoupon = false;
 
     if (coupon_code && coupon_code.trim()) {
@@ -348,6 +349,7 @@ export async function POST(request: Request) {
 
       discountAmount = coupValidation.discountAmount || 0;
       validatedCoupon = coupValidation.coupon?.code || coupon_code.trim().toUpperCase();
+      validatedCouponPerUserLimit = Number(coupValidation.coupon?.per_user_limit || 1);
       if (coupValidation.coupon?.discount_type === "free_shipping") {
         isFreeShippingCoupon = true;
       }
@@ -580,7 +582,11 @@ export async function POST(request: Request) {
     }
 
     if (validatedCoupon) {
-      couponReserved = await incrementCouponUsage(adminClient, validatedCoupon);
+      couponReserved = await incrementCouponUsage(adminClient, validatedCoupon, {
+        userId: isGuest ? null : currentUserId,
+        contact: shipping_address_snapshot?.email || shipping_address_snapshot?.phone_number || null,
+        perUserLimit: validatedCouponPerUserLimit,
+      });
       if (!couponReserved) {
         await rollbackAllReservations();
         return NextResponse.json(

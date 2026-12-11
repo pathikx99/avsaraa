@@ -3,7 +3,7 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
 import { ensureColorwayImagesForProduct } from "@/lib/colorwayGenerator";
 import { invalidateProductsCache } from "@/app/api/products/route";
-import { sortProductsByShowcase, saveShowcaseOrderedIds } from "@/lib/showcaseOrderManager";
+import { sortProductsByShowcase, saveShowcaseOrderedIds, getShowcaseOrderedIdsFromDb } from "@/lib/showcaseOrderManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import {
   extractTrailingSequence,
@@ -85,7 +85,8 @@ export async function GET() {
       });
     }
 
-    const sortedData = sortProductsByShowcase(data);
+    const orderedIds = await getShowcaseOrderedIdsFromDb();
+    const sortedData = sortProductsByShowcase(data, orderedIds);
     return NextResponse.json({
       success: true,
       products: normalizeProducts(sortedData),

@@ -1243,6 +1243,208 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres, an
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO postgres, service_role;
 
 -- ------------------------------------------------------------------------------
+-- 21. STORE SETTINGS KEY-VALUE STORE (Showcase Order & Global Metadata)
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.store_settings (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW()) NOT NULL
+);
+
+ALTER TABLE public.store_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public can view store settings" ON public.store_settings;
+CREATE POLICY "Public can view store settings"
+    ON public.store_settings FOR SELECT
+    USING (true);
+
+DROP POLICY IF EXISTS "Super admin manages store settings" ON public.store_settings;
+CREATE POLICY "Super admin manages store settings"
+    ON public.store_settings FOR ALL
+    USING (public.is_admin() OR auth.role() = 'service_role')
+    WITH CHECK (public.is_admin() OR auth.role() = 'service_role');
+
+-- ------------------------------------------------------------------------------
+-- 22. ATOMIC VARIANT INVENTORY & PER-USER COUPON LIMIT RPCs
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.deduct_variant_stock_atomic(
+    p_product_id UUID,
+    p_quantity INTEGER,
+    p_size TEXT DEFAULT NULL,
+    p_color TEXT DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_stock INTEGER;
+    v_specs JSONB;
+    v_variants JSONB;
+    v_clean_size TEXT := NULLIF(BTRIM(COALESCE(p_size, '')), '');
+    v_clean_color TEXT := NULLIF(BTRIM(COALESCE(p_color, '')), '');
+    v_size_stock INTEGER;
+    v_new_variants JSONB := '[]'::jsonb;
+    v_var JSONB;
+    v_var_found BOOLEAN := false;
+    v_sizes JSONB;
+    v_new_sizes JSONB;
+    v_sz JSONB;
+    v_sz_found BOOLEAN := false;
+    v_sz_stock INTEGER;
+BEGIN
+    IF p_quantity IS NULL OR p_quantity <= 0 THEN
+        RETURN false;
+    END IF;
+
+    SELECT stock_count, specifications, color_variants
+    INTO v_stock, v_specs, v_variants
+    FROM public.products
+    WHERE id = p_product_id
+    FOR UPDATE;
+
+    IF v_stock IS NULL OR v_stock < p_quantity THEN
+        RETURN false;
+    END IF;
+
+    -- 1. Check and update specifications.size_inventory if key exists
+    IF v_clean_size IS NOT NULL AND v_specs IS NOT NULL AND jsonb_typeof(v_specs->'size_inventory') = 'object' AND (v_specs->'size_inventory') ? v_clean_size THEN
+        v_size_stock := COALESCE((v_specs->'size_inventory'->>v_clean_size)::integer, 0);
+        IF v_size_stock < p_quantity THEN
+            RETURN false;
+        END IF;
+        v_specs := jsonb_set(v_specs, ARRAY['size_inventory', v_clean_size], to_jsonb(v_size_stock - p_quantity), true);
+    END IF;
+
+    -- 2. Check and update color_variants JSONB if matching color exists
+    IF v_clean_color IS NOT NULL AND v_variants IS NOT NULL AND jsonb_typeof(v_variants) = 'array' AND jsonb_array_length(v_variants) > 0 THEN
+        FOR v_var IN SELECT value FROM jsonb_array_elements(v_variants) LOOP
+            IF LOWER(BTRIM(COALESCE(v_var->>'name', ''))) = LOWER(v_clean_color) THEN
+                v_var_found := true;
+                IF v_clean_size IS NOT NULL AND jsonb_typeof(v_var->'sizes') = 'array' THEN
+                    v_new_sizes := '[]'::jsonb;
+                    v_sz_found := false;
+                    FOR v_sz IN SELECT value FROM jsonb_array_elements(v_var->'sizes') LOOP
+                        IF LOWER(BTRIM(COALESCE(v_sz->>'size', ''))) = LOWER(v_clean_size) THEN
+                            v_sz_found := true;
+                            v_sz_stock := COALESCE((v_sz->>'stock')::integer, 0);
+                            IF v_sz_stock < p_quantity THEN
+                                RETURN false;
+                            END IF;
+                            v_sz := jsonb_set(v_sz, '{stock}', to_jsonb(v_sz_stock - p_quantity), true);
+                        END IF;
+                        v_new_sizes := v_new_sizes || jsonb_build_array(v_sz);
+                    END LOOP;
+                    v_var := jsonb_set(v_var, '{sizes}', v_new_sizes, true);
+                    v_var := jsonb_set(
+                        v_var,
+                        '{stock}',
+                        to_jsonb(COALESCE((SELECT SUM(GREATEST(0, COALESCE((el->>'stock')::integer, 0))) FROM jsonb_array_elements(v_new_sizes) el), 0)),
+                        true
+                    );
+                ELSIF (v_var ? 'stock') THEN
+                    v_sz_stock := COALESCE((v_var->>'stock')::integer, 0);
+                    IF v_sz_stock < p_quantity THEN
+                        RETURN false;
+                    END IF;
+                    v_var := jsonb_set(v_var, '{stock}', to_jsonb(v_sz_stock - p_quantity), true);
+                END IF;
+            END IF;
+            v_new_variants := v_new_variants || jsonb_build_array(v_var);
+        END LOOP;
+        IF v_var_found THEN
+            v_variants := v_new_variants;
+        END IF;
+    END IF;
+
+    UPDATE public.products
+    SET stock_count = v_stock - p_quantity,
+        specifications = v_specs,
+        color_variants = v_variants,
+        updated_at = NOW()
+    WHERE id = p_product_id;
+
+    RETURN true;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.increment_coupon_usage_for_user_atomic(
+    p_code TEXT,
+    p_user_id UUID DEFAULT NULL,
+    p_per_user_limit INTEGER DEFAULT 1,
+    p_contact TEXT DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_coupon RECORD;
+    v_user_count INTEGER := 0;
+    v_clean_contact TEXT := LOWER(BTRIM(COALESCE(p_contact, '')));
+    v_digits TEXT := RIGHT(REGEXP_REPLACE(COALESCE(p_contact, ''), '[^0-9]', '', 'g'), 10);
+    v_guest_uid UUID := '7a3b2e24-820f-4706-8cc3-4218b42b0da3';
+BEGIN
+    SELECT id, code, is_active, valid_until, usage_limit, used_count, COALESCE(per_user_limit, p_per_user_limit, 1) AS user_cap
+    INTO v_coupon
+    FROM public.coupons
+    WHERE LOWER(code) = LOWER(BTRIM(p_code))
+    FOR UPDATE;
+
+    IF v_coupon.id IS NULL OR v_coupon.is_active IS NOT TRUE THEN
+        RETURN false;
+    END IF;
+    IF v_coupon.valid_until IS NOT NULL AND v_coupon.valid_until < NOW() THEN
+        RETURN false;
+    END IF;
+    IF v_coupon.usage_limit IS NOT NULL AND COALESCE(v_coupon.used_count, 0) >= v_coupon.usage_limit THEN
+        RETURN false;
+    END IF;
+
+    IF p_user_id IS NOT NULL AND p_user_id <> v_guest_uid THEN
+        SELECT COUNT(*) INTO v_user_count
+        FROM public.orders
+        WHERE user_id = p_user_id
+          AND LOWER(coupon_code) = LOWER(v_coupon.code)
+          AND order_status <> 'Cancelled';
+        IF v_user_count >= v_coupon.user_cap THEN
+            RETURN false;
+        END IF;
+    ELSIF v_clean_contact <> '' THEN
+        IF POSITION('@' IN v_clean_contact) > 0 THEN
+            SELECT COUNT(*) INTO v_user_count
+            FROM public.orders
+            WHERE LOWER(coupon_code) = LOWER(v_coupon.code)
+              AND order_status <> 'Cancelled'
+              AND LOWER(BTRIM(COALESCE(shipping_address_snapshot->>'email', ''))) = v_clean_contact;
+        ELSIF LENGTH(v_digits) = 10 THEN
+            SELECT COUNT(*) INTO v_user_count
+            FROM public.orders
+            WHERE LOWER(coupon_code) = LOWER(v_coupon.code)
+              AND order_status <> 'Cancelled'
+              AND RIGHT(REGEXP_REPLACE(COALESCE(shipping_address_snapshot->>'phone_number', ''), '[^0-9]', '', 'g'), 10) = v_digits;
+        END IF;
+        IF v_user_count >= v_coupon.user_cap THEN
+            RETURN false;
+        END IF;
+    END IF;
+
+    UPDATE public.coupons
+    SET used_count = COALESCE(used_count, 0) + 1
+    WHERE id = v_coupon.id;
+
+    RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.deduct_variant_stock_atomic(UUID, INTEGER, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.deduct_variant_stock_atomic(UUID, INTEGER, TEXT, TEXT) TO service_role;
+REVOKE ALL ON FUNCTION public.increment_coupon_usage_for_user_atomic(TEXT, UUID, INTEGER, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.increment_coupon_usage_for_user_atomic(TEXT, UUID, INTEGER, TEXT) TO service_role;
+
+-- ------------------------------------------------------------------------------
 -- 20. PERFORMANCE & FOREIGN-KEY INDEXES
 -- ------------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_profiles_email_lower ON public.profiles (LOWER(email));

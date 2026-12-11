@@ -27,13 +27,48 @@ export function getShowcaseOrderedIds(): string[] {
   return [];
 }
 
+export async function getShowcaseOrderedIdsFromDb(): Promise<string[]> {
+  try {
+    const { getAdminSupabaseClient } = await import("./supabaseAdmin.ts");
+    const supabaseAdmin = getAdminSupabaseClient();
+    const { data, error } = await supabaseAdmin
+      .from("store_settings")
+      .select("value")
+      .eq("key", "catalog_showcase_order")
+      .maybeSingle();
+    if (!error && data?.value && Array.isArray((data.value as { orderedIds?: unknown[] }).orderedIds)) {
+      return ((data.value as { orderedIds: unknown[] }).orderedIds).map(String);
+    }
+  } catch {
+    // Fallback cleanly if store_settings table is not yet migrated
+  }
+  return getShowcaseOrderedIds();
+}
+
 /**
  * Sorts any list of products according to the showcase order.
  */
-export function sortProductsByShowcase(products: Product[]): Product[] {
-  const orderedIds = getShowcaseOrderedIds();
+export function sortProductsByShowcase(products: Product[], dbOrderedIds?: string[]): Product[] {
+  const orderedIds = dbOrderedIds && dbOrderedIds.length > 0 ? dbOrderedIds : getShowcaseOrderedIds();
   if (!orderedIds || orderedIds.length === 0) {
-    return [...products];
+    return [...products].sort((a, b) => {
+      const rankA =
+        typeof a.display_order === "number"
+          ? a.display_order
+          : typeof (a.specifications as Record<string, unknown> | undefined)?.display_order === "number"
+          ? ((a.specifications as Record<string, unknown>).display_order as number)
+          : 99999;
+      const rankB =
+        typeof b.display_order === "number"
+          ? b.display_order
+          : typeof (b.specifications as Record<string, unknown> | undefined)?.display_order === "number"
+          ? ((b.specifications as Record<string, unknown>).display_order as number)
+          : 99999;
+      if (rankA !== rankB) return rankA - rankB;
+      const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
+      return dateB - dateA;
+    });
   }
 
   const orderMap = new Map<string, number>();
@@ -120,6 +155,21 @@ export async function saveShowcaseOrderedIds(orderedIds: string[]): Promise<bool
 
     const results = await Promise.allSettled(updatePromises);
     remoteSaved = results.some((r) => r.status === "fulfilled");
+
+    // Persist global orderedIds cleanly in store_settings so serverless instances stay synchronized
+    try {
+      await supabaseAdmin.from("store_settings").upsert(
+        {
+          key: "catalog_showcase_order",
+          value: { orderedIds, updatedAt: new Date().toISOString() },
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
+      remoteSaved = true;
+    } catch {
+      // Non-blocking if store_settings is not yet applied
+    }
   } catch (err) {
     console.warn("Notice: Unable to sync showcase ordering to Supabase:", err);
   }

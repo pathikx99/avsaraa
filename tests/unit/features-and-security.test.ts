@@ -6,6 +6,7 @@ import { validateProductVariantForCheckout } from "../../src/lib/variantValidati
 import { normalizePhoneNumber } from "../../src/lib/phoneUtils.ts";
 import { getClientIp } from "../../src/lib/requestIp.ts";
 import { claimWebhookEventDb, clearProcessedWebhooks } from "../../src/lib/webhooks.ts";
+import { signAdminToken, verifyAdminToken, revokeAdminToken } from "../../src/lib/jwtAdmin.ts";
 
 describe("Features & Security Unit Regression Suite", () => {
   describe("1. Variant & Publish Status Checkout Validation", () => {
@@ -289,6 +290,49 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.match(catalogSrc, /tags:\s*\["products"\]/);
       assert.match(shipSrc, /inFlightAuthPromise/);
       assert.match(shipSrc, /fetchShiprocketWithTokenRetry/);
+    });
+
+    test("Admin JWT jti revocation, image optimization, dynamic admin code-splitting, atomic RPCs, and CI gate are active", async () => {
+      const prevSecret = process.env.ADMIN_JWT_SECRET;
+      process.env.ADMIN_JWT_SECRET = "unit-test-secret-0123456789abcdef0123456789";
+      try {
+        const token = await signAdminToken({ email: "admin@avsaraa.in", role: "admin" });
+        const validSession = await verifyAdminToken(token);
+        assert.equal(validSession.valid, true);
+        assert.equal(validSession.payload?.email, "admin@avsaraa.in");
+        assert.ok(typeof validSession.payload?.jti === "string" && validSession.payload.jti.length >= 16);
+
+        await revokeAdminToken(token);
+        const revokedSession = await verifyAdminToken(token);
+        assert.equal(revokedSession.valid, false);
+        assert.match(revokedSession.error || "", /revoked/i);
+      } finally {
+        if (prevSecret === undefined) delete process.env.ADMIN_JWT_SECRET;
+        else process.env.ADMIN_JWT_SECRET = prevSecret;
+      }
+
+      const logoSrc = fs.readFileSync(path.resolve("src/components/AvsaraaLogo.tsx"), "utf-8");
+      const nextCfgSrc = fs.readFileSync(path.resolve("next.config.ts"), "utf-8");
+      const adminPageSrc = fs.readFileSync(path.resolve("src/app/admin/page.tsx"), "utf-8");
+      const schemaSrc = fs.readFileSync(path.resolve("supabase/schema.sql"), "utf-8");
+      const ordersRouteSrc = fs.readFileSync(path.resolve("src/app/api/orders/route.ts"), "utf-8");
+      const rzpCreateSrc = fs.readFileSync(path.resolve("src/app/api/razorpay/create-order/route.ts"), "utf-8");
+      const vercelCfg = JSON.parse(fs.readFileSync(path.resolve("vercel.json"), "utf-8"));
+
+      assert.doesNotMatch(logoSrc, /\bunoptimized\b/);
+      assert.match(nextCfgSrc, /upgrade-insecure-requests;/);
+      assert.match(adminPageSrc, /from "next\/dynamic"/);
+      assert.match(adminPageSrc, /const OrdersAdminTab = dynamic\(/);
+      assert.match(schemaSrc, /CREATE TABLE IF NOT EXISTS public\.store_settings/);
+      assert.match(schemaSrc, /CREATE OR REPLACE FUNCTION public\.deduct_variant_stock_atomic/);
+      assert.match(schemaSrc, /CREATE OR REPLACE FUNCTION public\.increment_coupon_usage_for_user_atomic/);
+      assert.match(ordersRouteSrc, /perUserLimit:\s*validatedCouponPerUserLimit/);
+      assert.match(rzpCreateSrc, /perUserLimit:\s*validatedCouponPerUserLimit/);
+      assert.equal(fs.existsSync(path.resolve(".github/workflows/ci.yml")), true);
+      assert.ok(
+        Array.isArray(vercelCfg.crons) &&
+          vercelCfg.crons.some((c: { path?: string }) => c.path === "/api/cron/abandoned-carts")
+      );
     });
   });
 });

@@ -4,7 +4,12 @@ import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { ADMIN_EMAIL } from "@/lib/adminConstants";
 import { checkDbRateLimit, resetDbRateLimit } from "@/lib/dbRateLimit";
-import { signAdminToken, verifyAdminSession, ADMIN_COOKIE_NAME } from "@/lib/jwtAdmin";
+import {
+  signAdminToken,
+  verifyAdminSession,
+  revokeAdminToken,
+  ADMIN_COOKIE_NAME,
+} from "@/lib/jwtAdmin";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { getClientIp } from "@/lib/requestIp";
 
@@ -183,6 +188,7 @@ export async function POST(request: Request) {
 
       const response = NextResponse.json({
         success: true,
+        admin: { email: configuredEmail, role: "admin" },
         message: "Admin credentials verified against cryptographic authority.",
       });
 
@@ -223,6 +229,11 @@ export async function DELETE(request: Request) {
       { success: false, error: `CSRF validation failed: ${csrfCheck.reason}` },
       { status: 403 }
     );
+  }
+
+  const session = await verifyAdminSession(request);
+  if (session.token) {
+    await revokeAdminToken(session.token);
   }
 
   const response = NextResponse.json({
