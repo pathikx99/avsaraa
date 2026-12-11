@@ -286,12 +286,24 @@ export default function Footer() {
             </h3>
             <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: "10px", fontSize: "13.5px", color: "#4A3525" }}>
               <li><Link href="/" className="luxury-nav-link">Home</Link></li>
-              <li><Link href="/products" className="luxury-nav-link">Products</Link></li>
+              <li><Link href="/products" className="luxury-nav-link">Women&apos;s Apparel</Link></li>
               <li><Link href="/products?maxPrice=1299" className="luxury-nav-link">The ₹1,299 Edit</Link></li>
               <li><Link href="/about" className="luxury-nav-link">About Us</Link></li>
               <li><Link href="/contact" className="luxury-nav-link">Contact Us</Link></li>
               <li><Link href="/wishlist" className="luxury-nav-link">Wishlist</Link></li>
               {user && <li><Link href="/account" className="luxury-nav-link">My Account</Link></li>}
+            </ul>
+          </div>
+
+          {/* SECTIONS Column */}
+          <div>
+            <h3 style={{ fontSize: "11.5px", letterSpacing: "0.14em", textTransform: "uppercase", color: "#5A4535", marginBottom: "16px", fontFamily: "var(--font-sans)", fontWeight: 600 }}>
+              OTHER SECTIONS
+            </h3>
+            <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: "10px", fontSize: "13.5px", color: "#4A3525" }}>
+              <li><Link href="/mens" className="luxury-nav-link">Men&apos;s Section</Link></li>
+              <li><Link href="/perfumes" className="luxury-nav-link">Perfumes &amp; Attars</Link></li>
+              <li><Link href="/jewelry" className="luxury-nav-link">Heritage Jewelry</Link></li>
             </ul>
           </div>
 

@@ -7,6 +7,8 @@ import {
   isValidIndianPincode,
   isValidGujaratPincode,
   calculateOrderTotals,
+  resolveProductGstRate,
+  type GstLineItem,
 } from "@/lib/financials";
 import { validateCouponEngine, incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
@@ -229,17 +231,17 @@ export async function POST(request: Request) {
     );
 
     // Fetch verified prices, publish_status, and variant/size stock from database
-    const productMap = new Map<string, DbProductForCheckout>();
+    const productMap = new Map<string, DbProductForCheckout & { category?: string | null }>();
     if (productIds.length > 0) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, name, price, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
+          .select("id, name, category, price, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
           .in("id", productIds);
 
         if (dbProducts) {
           for (const p of dbProducts) {
-            productMap.set(p.id, p as DbProductForCheckout);
+            productMap.set(p.id, p as DbProductForCheckout & { category?: string | null });
           }
         }
       } catch (err) {
@@ -251,6 +253,7 @@ export async function POST(request: Request) {
     const requestedQtyByProduct = new Map<string, number>();
     const requestedQtyByVariant = new Map<string, number>();
     const sanitizedItems: OrderItem[] = [];
+    const gstItems: GstLineItem[] = [];
 
     for (const item of items) {
       if (!item.product_id || !productMap.has(item.product_id)) {
@@ -322,6 +325,13 @@ export async function POST(request: Request) {
 
       const totalPrice = verifiedPrice * quantity;
       rawSubtotal += totalPrice;
+      gstItems.push({
+        lineTotal: totalPrice,
+        gstRate: resolveProductGstRate({
+          category: dbProduct.category,
+          specifications: dbProduct.specifications as Record<string, unknown> | null,
+        }),
+      });
 
       const safeClientName =
         typeof item.product_name === "string" ? item.product_name.replace(/[<>]/g, "").trim().slice(0, 200) : "";
@@ -405,12 +415,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // 6. Comprehensive Financial Breakdown (Courier fee, COD surcharge, 5% GST inclusive)
+    // 6. Comprehensive Financial Breakdown (Courier fee, COD surcharge, category-aware inclusive GST)
     const preCreditFinancials = calculateOrderTotals({
       subtotal: rawSubtotal,
       discountAmount: discountAmount + rewardCheck.discountAmount,
       paymentMethod: resolvedPaymentMethod,
       customShippingFee: isFreeShippingCoupon ? 0 : undefined,
+      gstItems,
     });
 
     let giftCardApplied = 0;
@@ -711,7 +722,7 @@ export async function POST(request: Request) {
       message: "Order placed successfully!",
       financials: {
         ...financials,
-        inclusive_gst_rate: "5%",
+        inclusive_gst_rate: financials.effectiveGstLabel || "5%",
       },
       order: responseOrder,
     });

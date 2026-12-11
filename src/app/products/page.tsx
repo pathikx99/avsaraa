@@ -1,22 +1,32 @@
 "use client";
 
-import React, { Suspense } from "react";
+import React, { Suspense, useEffect } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import ProductsSection from "@/components/ProductsSection";
-import { getOccasionTitleBySlug } from "@/lib/productUtils";
+import { getCategoryRouteHref, getOccasionTitleBySlug } from "@/lib/productUtils";
+import { SECONDARY_SECTION_ROUTES } from "@/types/product";
 
 function ProductsContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const occasion = searchParams?.get("occasion");
   const maxPrice = searchParams?.get("maxPrice");
   const category = searchParams?.get("category");
 
-  let bannerTitle = "The Complete Collection";
-  let bannerSubtitle = "Explore handloom sarees, designer silhouettes, and curated festive ensembles.";
-  let badgeText = "✦ ALL PIECES ✦";
+  const secondaryRedirectTarget = useMemoRouteRedirect(category);
+
+  useEffect(() => {
+    if (secondaryRedirectTarget) {
+      router.replace(secondaryRedirectTarget);
+    }
+  }, [secondaryRedirectTarget, router]);
+
+  let bannerTitle = "Women's Apparel Collection";
+  let bannerSubtitle = "Explore handloom sarees, designer silhouettes, co-ords, and curated festive ensembles.";
+  let badgeText = "✦ WOMEN'S APPAREL ✦";
 
   if ((maxPrice && Number(maxPrice) <= 1299) || category?.toLowerCase().includes("1299") || category?.toLowerCase().includes("under")) {
     bannerTitle = "The Up to ₹1,299 Edit";
@@ -127,12 +137,24 @@ function ProductsContent() {
         </section>
 
         {/* The Catalog with Category Filters and Gated Add to Bag */}
-        <ProductsSection showHeader={false} />
+        <ProductsSection sectionScope="women" showHeader={false} />
       </main>
 
       <Footer />
     </div>
   );
+}
+
+function useMemoRouteRedirect(category: string | null): string | null {
+  if (!category) return null;
+  const lower = category.trim().toLowerCase();
+  if (lower.includes("men")) return SECONDARY_SECTION_ROUTES["Men's Wear"];
+  if (lower.includes("perfume") || lower.includes("attar") || lower.includes("fragrance")) {
+    return SECONDARY_SECTION_ROUTES.Perfumes;
+  }
+  if (lower.includes("jewel")) return SECONDARY_SECTION_ROUTES.Jewelry;
+  const direct = getCategoryRouteHref(category);
+  return direct.startsWith("/products") ? null : direct;
 }
 
 export default function ProductsPage() {

@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { sortProductsByShowcase } from "../../src/lib/showcaseOrderManager.ts";
 import { OCCASIONS_LIST, type Product } from "../../src/types/product.ts";
 import {
+  getCategoryRouteHref,
   getOccasionTitleBySlug,
   getProductCategories,
+  isWomenApparelProduct,
   normalizeOccasionSlug,
   normalizeProduct,
   productMatchesCategory,
@@ -201,13 +203,42 @@ describe("UX Features Unit Tests", () => {
       assert.equal(normalized.gst_rate, 12);
     });
 
-    it("computes inclusive GST accurately for 0% (No GST), 2.5%, 5%, 9%, and 18%", () => {
+    it("computes inclusive GST accurately for 0% (No GST), 2.5%, 3%, 5%, 9%, 12%, and 18%", () => {
       assert.equal(computeInclusiveGst(1000, 0).gstAmount, 0);
       assert.equal(computeInclusiveGst(1000, 0).taxableAmount, 1000);
       assert.equal(computeInclusiveGst(1025, 2.5).gstAmount, 25);
+      assert.equal(computeInclusiveGst(1030, 3).gstAmount, 30);
       assert.equal(computeInclusiveGst(1050, 5).gstAmount, 50);
       assert.equal(computeInclusiveGst(1090, 9).gstAmount, 90);
+      assert.equal(computeInclusiveGst(1120, 12).gstAmount, 120);
       assert.equal(computeInclusiveGst(1180, 18).gstAmount, 180);
+    });
+
+    it("scopes /products strictly to Women's Apparel and routes secondary sections cleanly", () => {
+      assert.equal(
+        isWomenApparelProduct({ category: "Sarees", categories: ["Sarees", "Occasion Wear"] }),
+        true
+      );
+      assert.equal(
+        isWomenApparelProduct({ category: "Dresses" }),
+        true
+      );
+      assert.equal(
+        isWomenApparelProduct({ category: "Men's Wear", categories: ["Men's Wear", "Occasion Wear"] }),
+        false
+      );
+      assert.equal(
+        isWomenApparelProduct({ category: "Perfumes", categories: ["Perfumes", "New Arrivals"] }),
+        false
+      );
+      assert.equal(
+        isWomenApparelProduct({ category: "Jewelry" }),
+        false
+      );
+      assert.equal(getCategoryRouteHref("Men's Wear"), "/mens");
+      assert.equal(getCategoryRouteHref("Perfumes"), "/perfumes");
+      assert.equal(getCategoryRouteHref("Jewelry"), "/jewelry");
+      assert.equal(getCategoryRouteHref("Sarees"), "/products?category=Sarees");
     });
   });
 });

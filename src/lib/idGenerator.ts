@@ -13,6 +13,8 @@ export const CATEGORY_SKU_CODES: Record<string, string> = {
   Dresses: "DRS",
   "Co-ords": "CRD",
   "Men's Wear": "MEN",
+  Perfumes: "PRF",
+  Jewelry: "JWL",
   "New Arrivals": "NEW",
   "Occasion Wear": "OCC",
 };

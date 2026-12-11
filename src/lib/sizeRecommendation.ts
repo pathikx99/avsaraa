@@ -42,11 +42,19 @@ function mapToClosestAvailableSize(targetSize: string, availableSizes: string[])
   const targetIdx = STANDARD_LADDER.indexOf(targetSize as (typeof STANDARD_LADDER)[number]);
   if (targetIdx === -1) return availableSizes[0];
 
+  // Match Men's numeric kurta labels like "38 (S)", "40 (M)", "42 (L)", "44 (XL)", "46 (XXL)"
+  const parenLadderMatch = availableSizes.find((avail) => {
+    const m = avail.match(/\(([^)]+)\)/);
+    return m && m[1].trim().toUpperCase() === targetSize.toUpperCase();
+  });
+  if (parenLadderMatch) return parenLadderMatch;
+
   let best = availableSizes[0];
   let bestDist = 999;
 
   for (const avail of availableSizes) {
-    const clean = avail.trim().toUpperCase().replace(/\s+SIZE$/, "");
+    const parenMatch = avail.match(/\(([^)]+)\)/);
+    const clean = (parenMatch ? parenMatch[1] : avail).trim().toUpperCase().replace(/\s+SIZE$/, "");
     const availIdx = STANDARD_LADDER.indexOf(clean as (typeof STANDARD_LADDER)[number]);
     if (availIdx !== -1) {
       const dist = Math.abs(availIdx - targetIdx);
@@ -68,8 +76,18 @@ export function recommendSizeForProduct(
   availableSizes: string[] = ["XS", "S", "M", "L", "XL", "XXL"],
   category?: string
 ): SizeRecommendation {
+  if (category === "Perfumes") {
+    return {
+      recommendedSize: availableSizes[0] || "50 ml",
+      matchedAvailableSize: availableSizes[0] || "50 ml",
+      confidence: "free_size",
+      summary: "Fragrance bottles are selected by volume (30 ml travel · 50 ml signature · 100 ml collector).",
+    };
+  }
+
   const isSingleFreeSize =
-    availableSizes.length === 1 && availableSizes[0].toLowerCase().includes("free");
+    availableSizes.length === 1 &&
+    (availableSizes[0].toLowerCase().includes("free") || availableSizes[0].toLowerCase().includes("adjust"));
 
   let recommendedIndex = -1;
   let confidence: SizeRecommendation["confidence"] = "measurement";

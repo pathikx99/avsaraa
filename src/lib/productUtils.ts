@@ -1,5 +1,10 @@
 import type { Product, ProductCategory, ColorVariant, ProductType } from "../types/product.ts";
-import { OCCASIONS_LIST, PRODUCT_CATEGORIES } from "../types/product.ts";
+import {
+  OCCASIONS_LIST,
+  PRODUCT_CATEGORIES,
+  SECONDARY_SECTION_CATEGORIES,
+  SECONDARY_SECTION_ROUTES,
+} from "../types/product.ts";
 
 interface ExtractedMeta {
   occasion_tags?: string[];
@@ -43,6 +48,9 @@ const LOCAL_IMAGE_FILES = new Set([
   "memorial_white_anarkali.jpg",
   "memorial_white_linen_dress.jpg",
   "saree_model_hero.jpg",
+  "section_mens.jpg",
+  "section_perfumes.jpg",
+  "section_jewelry.jpg",
 ]);
 
 /**
@@ -102,6 +110,32 @@ export function getProductCategories(
     }
   }
   return unique.length > 0 ? unique : product.category ? [product.category] : [];
+}
+
+const SECONDARY_SECTION_SET = new Set<string>(SECONDARY_SECTION_CATEGORIES);
+
+/**
+ * Returns true if the product belongs to the main Women's Apparel catalog (/products).
+ * Products whose primary category is a secondary section (Men's Wear, Perfumes, Jewelry)
+ * are excluded so /products stays strictly scoped to Women's Apparel.
+ */
+export function isWomenApparelProduct(
+  product: Pick<Product, "category" | "categories" | "specifications">
+): boolean {
+  const cats = getProductCategories(product);
+  if (cats.length === 0) return true;
+  if (SECONDARY_SECTION_SET.has(cats[0])) {
+    return false;
+  }
+  return cats.some((c) => !SECONDARY_SECTION_SET.has(c));
+}
+
+/**
+ * Returns the canonical collection route for a product's primary category.
+ */
+export function getCategoryRouteHref(category?: string | null): string {
+  if (!category) return "/products";
+  return SECONDARY_SECTION_ROUTES[category] || `/products?category=${encodeURIComponent(category)}`;
 }
 
 /**

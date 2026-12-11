@@ -162,6 +162,8 @@ export default function ReturnsPolicyPage() {
             <li>The product must be unused, unwashed and unworn, other than reasonable inspection or try-on.</li>
             <li>Original tags, labels, packaging and accessories should be intact and included.</li>
             <li>The product must not show stains, damage, alterations, perfume or signs of use.</li>
+            <li><strong>Perfumes &amp; Attars:</strong> Unsealed fragrances cannot be exchanged for scent preference due to hygiene &amp; safety standards. Transit leakage or breakage is eligible for a free replacement if reported within 48 hours with an unboxing video.</li>
+            <li><strong>Jewelry:</strong> Pierced earrings and ear ornaments are non-exchangeable once the hygiene seal is opened. Necklaces, bangles, and non-pierced pieces are eligible for a 7-day size/design exchange when unworn with original velvet box &amp; tags intact.</li>
             <li>The requested replacement size or design must be available.</li>
             <li>The customer must obtain approval and reverse-pickup instructions from AVSARAA before sending the product back for exchange.</li>
           </ul>

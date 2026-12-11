@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Product } from "@/types/product";
-import { productMatchesCategory } from "@/lib/productUtils";
+import { isWomenApparelProduct, productMatchesCategory } from "@/lib/productUtils";
 
 // Module-level in-memory cache shared across all components
 interface CatalogCache {
@@ -69,6 +69,7 @@ export function useProductsCatalog(options?: {
   maxPrice?: number;
   sort?: "bestselling" | "newest" | "price-asc" | "price-desc";
   limit?: number;
+  womenOnly?: boolean;
 }) {
   const [allProducts, setAllProducts] = useState<Product[]>(() => memoryCache?.products || []);
   const [loading, setLoading] = useState<boolean>(() => !memoryCache);
@@ -95,7 +96,9 @@ export function useProductsCatalog(options?: {
   }, []);
 
   // Filter and sort in memory instantly
-  let displayed = [...allProducts];
+  let displayed = options?.womenOnly
+    ? allProducts.filter((p) => isWomenApparelProduct(p))
+    : [...allProducts];
 
   if (options?.category && options.category !== "ALL" && options.category !== "All") {
     if (

@@ -9,9 +9,12 @@ import {
   computeVolumetricWeight,
   computeChargeableWeight,
   calculateOrderTotals,
+  calculateMixedCartInclusiveGst,
+  resolveProductGstRate,
   STANDARD_COURIER_FEE,
   COD_SURCHARGE,
 } from "../../src/lib/financials.ts";
+import { getShiprocketServiceability } from "../../src/lib/shipping.ts";
 
 describe("E-Commerce Financials & Calculations Unit Tests", () => {
   test("Inclusive 5% GST calculation accurately computes Tax = (Amount * 0.05) / 1.05", () => {
@@ -125,5 +128,42 @@ describe("E-Commerce Financials & Calculations Unit Tests", () => {
     assert.strictEqual(ord3.shippingFee, 0);
     assert.strictEqual(ord3.codSurcharge, 0);
     assert.strictEqual(ord3.totalAmount, 2499);
+  });
+
+  test("Resolves category GST defaults and computes mixed-rate inclusive GST across Sarees (5%), Perfumes (18%), and Jewelry (3%)", () => {
+    assert.strictEqual(resolveProductGstRate({ category: "Sarees" }), 5);
+    assert.strictEqual(resolveProductGstRate({ category: "Perfumes" }), 18);
+    assert.strictEqual(resolveProductGstRate({ category: "Jewelry" }), 3);
+    assert.strictEqual(resolveProductGstRate({ category: "Jewelry", gst_rate: 12 }), 12);
+
+    const mixed = calculateMixedCartInclusiveGst([
+      { lineTotal: 1050, gstRate: 5 },  // GST ₹50
+      { lineTotal: 1180, gstRate: 18 }, // GST ₹180
+      { lineTotal: 1030, gstRate: 3 },  // GST ₹30
+    ]);
+    assert.strictEqual(mixed.gstAmount, 260);
+    assert.strictEqual(mixed.taxableAmount, 3000);
+    assert.strictEqual(mixed.effectiveRateLabel, "Mixed (Category GST)");
+
+    const totals = calculateOrderTotals({
+      subtotal: 3260,
+      discountAmount: 0,
+      paymentMethod: "Razorpay",
+      customShippingFee: 0,
+      gstItems: [
+        { lineTotal: 1050, gstRate: 5 },
+        { lineTotal: 1180, gstRate: 18 },
+        { lineTotal: 1030, gstRate: 3 },
+      ],
+    });
+    assert.strictEqual(totals.gstAmount, 260);
+    assert.strictEqual(totals.effectiveGstLabel, "Mixed (Category GST)");
+  });
+
+  test("Perfumes route via surface cargo courier with extended transit window", async () => {
+    const res = await getShiprocketServiceability("110001", { category: "Perfumes", surfaceOnly: true });
+    assert.strictEqual(res.serviceable, true);
+    assert.strictEqual(res.courierPartner, "Shiprocket Surface Cargo");
+    assert.strictEqual(res.estimatedDeliveryDays, 5);
   });
 });

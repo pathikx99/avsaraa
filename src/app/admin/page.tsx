@@ -31,7 +31,8 @@ import { AdminUser, CustomerProfile, ContactInquiry, NewsletterSubscriber, Produ
 import {
   Product,
   ProductCategory,
-  PRODUCT_CATEGORIES,
+  WOMEN_APPAREL_CATEGORIES,
+  SECONDARY_SECTION_CATEGORIES,
   OCCASIONS_LIST,
   GST_RATE_OPTIONS,
   HSN_CODE_PRESETS,
@@ -198,6 +199,20 @@ export default function AdminDashboardPage() {
     hsn_code: string;
     gst_rate: string;
     cluster_origin: string;
+    extra_specs: {
+      fragrance_family: string;
+      concentration: string;
+      top_notes: string;
+      heart_notes: string;
+      base_notes: string;
+      longevity: string;
+      surface_only: boolean;
+      base_metal: string;
+      plating: string;
+      stone_type: string;
+      closure_type: string;
+      pierced_hygiene: boolean;
+    };
   }>({
     name: "",
     category: "Sarees",
@@ -221,6 +236,20 @@ export default function AdminDashboardPage() {
     gst_rate: "5",
     cluster_origin: "",
     publish_status: "published",
+    extra_specs: {
+      fragrance_family: "",
+      concentration: "",
+      top_notes: "",
+      heart_notes: "",
+      base_notes: "",
+      longevity: "",
+      surface_only: false,
+      base_metal: "",
+      plating: "",
+      stone_type: "",
+      closure_type: "",
+      pierced_hygiene: false,
+    },
   });
 
   const [uploadingColorVariantIdx, setUploadingColorVariantIdx] = useState<number | null>(null);
@@ -741,6 +770,20 @@ export default function AdminDashboardPage() {
       hsn_code: "5007",
       gst_rate: "5",
       cluster_origin: "",
+      extra_specs: {
+        fragrance_family: "",
+        concentration: "",
+        top_notes: "",
+        heart_notes: "",
+        base_notes: "",
+        longevity: "",
+        surface_only: false,
+        base_metal: "",
+        plating: "",
+        stone_type: "",
+        closure_type: "",
+        pierced_hygiene: false,
+      },
     });
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
@@ -825,6 +868,20 @@ export default function AdminDashboardPage() {
       hsn_code: product.hsn_code || (typeof product.specifications?.hsn_code === "string" ? product.specifications.hsn_code : ""),
       gst_rate: String(existingGst),
       cluster_origin: product.cluster_origin || (typeof product.specifications?.cluster_origin === "string" ? product.specifications.cluster_origin : ""),
+      extra_specs: {
+        fragrance_family: typeof product.specifications?.fragrance_family === "string" ? product.specifications.fragrance_family : "",
+        concentration: typeof product.specifications?.concentration === "string" ? product.specifications.concentration : "",
+        top_notes: typeof product.specifications?.top_notes === "string" ? product.specifications.top_notes : "",
+        heart_notes: typeof product.specifications?.heart_notes === "string" ? product.specifications.heart_notes : "",
+        base_notes: typeof product.specifications?.base_notes === "string" ? product.specifications.base_notes : "",
+        longevity: typeof product.specifications?.longevity === "string" ? product.specifications.longevity : "",
+        surface_only: Boolean(product.specifications?.surface_only),
+        base_metal: typeof product.specifications?.base_metal === "string" ? product.specifications.base_metal : "",
+        plating: typeof product.specifications?.plating === "string" ? product.specifications.plating : "",
+        stone_type: typeof product.specifications?.stone_type === "string" ? product.specifications.stone_type : "",
+        closure_type: typeof product.specifications?.closure_type === "string" ? product.specifications.closure_type : "",
+        pierced_hygiene: Boolean(product.specifications?.pierced_hygiene),
+      },
     });
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
@@ -923,12 +980,37 @@ export default function AdminDashboardPage() {
       size_inventory: derivedSizeInventory,
       color_variants: cleanColors,
       description: productForm.description,
-      fabric: productForm.fabric?.trim() || undefined,
-      weave: productForm.weave?.trim() || undefined,
+      fabric: primaryCat === "Perfumes" || primaryCat === "Jewelry" ? undefined : productForm.fabric?.trim() || undefined,
+      weave: primaryCat === "Perfumes" || primaryCat === "Jewelry" ? undefined : productForm.weave?.trim() || undefined,
       sku: productForm.sku?.trim() || undefined,
       hsn_code: productForm.hsn_code?.trim() || undefined,
       gst_rate: productForm.gst_rate !== "" ? Number(productForm.gst_rate) : 5,
       cluster_origin: productForm.cluster_origin?.trim() || undefined,
+      specifications: {
+        ...(editingProduct?.specifications && typeof editingProduct.specifications === "object"
+          ? editingProduct.specifications
+          : {}),
+        ...(primaryCat === "Perfumes"
+          ? {
+              ...(productForm.extra_specs.fragrance_family.trim() ? { fragrance_family: productForm.extra_specs.fragrance_family.trim() } : {}),
+              ...(productForm.extra_specs.concentration.trim() ? { concentration: productForm.extra_specs.concentration.trim() } : {}),
+              ...(productForm.extra_specs.top_notes.trim() ? { top_notes: productForm.extra_specs.top_notes.trim() } : {}),
+              ...(productForm.extra_specs.heart_notes.trim() ? { heart_notes: productForm.extra_specs.heart_notes.trim() } : {}),
+              ...(productForm.extra_specs.base_notes.trim() ? { base_notes: productForm.extra_specs.base_notes.trim() } : {}),
+              ...(productForm.extra_specs.longevity.trim() ? { longevity: productForm.extra_specs.longevity.trim() } : {}),
+              surface_only: productForm.extra_specs.surface_only,
+            }
+          : {}),
+        ...(primaryCat === "Jewelry"
+          ? {
+              ...(productForm.extra_specs.base_metal.trim() ? { base_metal: productForm.extra_specs.base_metal.trim() } : {}),
+              ...(productForm.extra_specs.plating.trim() ? { plating: productForm.extra_specs.plating.trim() } : {}),
+              ...(productForm.extra_specs.stone_type.trim() ? { stone_type: productForm.extra_specs.stone_type.trim() } : {}),
+              ...(productForm.extra_specs.closure_type.trim() ? { closure_type: productForm.extra_specs.closure_type.trim() } : {}),
+              pierced_hygiene: productForm.extra_specs.pierced_hygiene,
+            }
+          : {}),
+      },
     };
   };
 
@@ -3348,6 +3430,8 @@ export default function AdminDashboardPage() {
                     <option value="Dresses">Dresses</option>
                     <option value="Co-ords">Co-ords</option>
                     <option value="Men's Wear">{"Men's Wear"}</option>
+                    <option value="Perfumes">Perfumes</option>
+                    <option value="Jewelry">Jewelry</option>
                     <option value="New Arrivals">New Arrivals</option>
                     <option value="Occasion Wear">Occasion Wear</option>
                   </select>
@@ -3417,6 +3501,9 @@ export default function AdminDashboardPage() {
                   { key: "Sarees", label: "Sarees" },
                   { key: "Dresses", label: "Dresses" },
                   { key: "Co-ords", label: "Co-ords" },
+                  { key: "Men's Wear", label: "Men's" },
+                  { key: "Perfumes", label: "Perfumes" },
+                  { key: "Jewelry", label: "Jewelry" },
                   { key: "UNDER_1299", label: "Under ₹1,299" },
                 ].map((chip) => {
                   const isSel = categoryFilter === chip.key;
@@ -4601,7 +4688,15 @@ export default function AdminDashboardPage() {
                     required
                     value={productForm.name}
                     onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
-                    placeholder="e.g. Royal Banarasi Katan Silk Saree"
+                    placeholder={
+                      (productForm.categories[0] || productForm.category) === "Perfumes"
+                        ? "e.g. Royal Saffron & Mysore Sandalwood EDP"
+                        : (productForm.categories[0] || productForm.category) === "Jewelry"
+                        ? "e.g. Heritage Antique Gold Kundan Choker Set"
+                        : (productForm.categories[0] || productForm.category) === "Men's Wear"
+                        ? "e.g. Ivory Raw Silk Ceremonial Kurta Set"
+                        : "e.g. Royal Banarasi Katan Silk Saree"
+                    }
                     style={{
                       width: "100%",
                       padding: "10px 14px",
@@ -4619,47 +4714,144 @@ export default function AdminDashboardPage() {
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
                       Categories * <span style={{ fontWeight: 400, fontSize: "11px" }}>(Pick 1 or more · 1st is main)</span>
                     </label>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", padding: "8px", borderRadius: "8px", border: "1px solid #CFBEAD", backgroundColor: "#FCFAF7" }}>
-                      {PRODUCT_CATEGORIES.map((cat) => {
-                        const selected = productForm.categories.includes(cat);
-                        const isPrimary = productForm.categories[0] === cat;
-                        return (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={() => {
-                              setProductForm((prev) => {
-                                const already = prev.categories.includes(cat);
-                                if (already && prev.categories.length === 1) return prev;
-                                const nextCats = already
-                                  ? prev.categories.filter((c) => c !== cat)
-                                  : [...prev.categories, cat];
-                                return {
-                                  ...prev,
-                                  categories: nextCats,
-                                  category: nextCats[0],
-                                };
-                              });
-                            }}
-                            style={{
-                              padding: "4px 10px",
-                              borderRadius: "999px",
-                              border: selected ? "1px solid #261B13" : "1px solid #CFBEAD",
-                              backgroundColor: selected ? "#261B13" : "#FFFFFF",
-                              color: selected ? "#FAF7F2" : "#5A4535",
-                              fontSize: "11.5px",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "4px",
-                            }}
-                          >
-                            <span>{cat}</span>
-                            {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
-                          </button>
-                        );
-                      })}
+                    <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "10px", borderRadius: "8px", border: "1px solid #CFBEAD", backgroundColor: "#FCFAF7" }}>
+                      <div>
+                        <span style={{ display: "block", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#866951", marginBottom: "5px" }}>
+                          Women&apos;s Apparel (Main)
+                        </span>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                          {WOMEN_APPAREL_CATEGORIES.map((cat) => {
+                            const selected = productForm.categories.includes(cat);
+                            const isPrimary = productForm.categories[0] === cat;
+                            return (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => {
+                                  setProductForm((prev) => {
+                                    const womenOnlyPrev = prev.categories.filter(
+                                      (c) => !SECONDARY_SECTION_CATEGORIES.includes(c)
+                                    );
+                                    const already = womenOnlyPrev.includes(cat);
+                                    if (already && womenOnlyPrev.length === 1) return prev;
+                                    const nextCats = already
+                                      ? womenOnlyPrev.filter((c) => c !== cat)
+                                      : [...womenOnlyPrev, cat];
+                                    const nextPrimary = nextCats[0] || cat;
+                                    const autoWomenPatch: Partial<typeof prev> =
+                                      !editingProduct && SECONDARY_SECTION_CATEGORIES.includes(prev.category)
+                                        ? {
+                                            hsn_code: nextPrimary === "Sarees" ? "5007" : "6204",
+                                            gst_rate: "5",
+                                            available_sizes: nextPrimary === "Sarees" ? ["Free Size"] : ["S", "M", "L", "XL"],
+                                            size_inventory:
+                                              nextPrimary === "Sarees"
+                                                ? { "Free Size": 10 }
+                                                : { S: 10, M: 10, L: 10, XL: 10 },
+                                          }
+                                        : {};
+                                    return {
+                                      ...prev,
+                                      ...autoWomenPatch,
+                                      categories: nextCats.length > 0 ? nextCats : [cat],
+                                      category: nextPrimary,
+                                    };
+                                  });
+                                }}
+                                style={{
+                                  padding: "4px 10px",
+                                  borderRadius: "999px",
+                                  border: selected ? "1px solid #261B13" : "1px solid #CFBEAD",
+                                  backgroundColor: selected ? "#261B13" : "#FFFFFF",
+                                  color: selected ? "#FAF7F2" : "#5A4535",
+                                  fontSize: "11.5px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "4px",
+                                }}
+                              >
+                                <span>{cat}</span>
+                                {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div style={{ borderTop: "1px dashed #DFD2C4", paddingTop: "7px" }}>
+                        <span style={{ display: "block", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#866951", marginBottom: "5px" }}>
+                          Other Sections (Men&apos;s · Perfumes · Jewelry)
+                        </span>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                          {SECONDARY_SECTION_CATEGORIES.map((cat) => {
+                            const selected = productForm.categories.includes(cat);
+                            const isPrimary = productForm.categories[0] === cat;
+                            return (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => {
+                                  setProductForm((prev) => {
+                                    const already = prev.categories.includes(cat) && prev.categories[0] === cat;
+                                    if (already) return prev;
+                                    const nextCats: ProductCategory[] = [cat];
+                                    const nextPrimary = cat;
+                                    const autoTaxPatch: Partial<typeof prev> =
+                                      !editingProduct
+                                        ? nextPrimary === "Perfumes"
+                                          ? {
+                                              hsn_code: "3303",
+                                              gst_rate: "18",
+                                              available_sizes: ["30 ml", "50 ml", "100 ml"],
+                                              size_inventory: { "30 ml": 15, "50 ml": 15, "100 ml": 10 },
+                                              extra_specs: { ...prev.extra_specs, surface_only: true },
+                                            }
+                                          : nextPrimary === "Jewelry"
+                                          ? {
+                                              hsn_code: "7117",
+                                              gst_rate: "3",
+                                              available_sizes: ["Free Size"],
+                                              size_inventory: { "Free Size": 15 },
+                                            }
+                                          : nextPrimary === "Men's Wear"
+                                          ? {
+                                              hsn_code: "6205",
+                                              gst_rate: "5",
+                                              available_sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"],
+                                              size_inventory: { "38 (S)": 10, "40 (M)": 10, "42 (L)": 10, "44 (XL)": 10 },
+                                            }
+                                          : {}
+                                        : {};
+                                    return {
+                                      ...prev,
+                                      ...autoTaxPatch,
+                                      categories: nextCats,
+                                      category: nextPrimary,
+                                    };
+                                  });
+                                }}
+                                style={{
+                                  padding: "4px 10px",
+                                  borderRadius: "999px",
+                                  border: selected ? "1px solid #866951" : "1px solid #CFBEAD",
+                                  backgroundColor: selected ? "#866951" : "#FFFFFF",
+                                  color: selected ? "#FAF7F2" : "#5A4535",
+                                  fontSize: "11.5px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "4px",
+                                }}
+                              >
+                                <span>{cat}</span>
+                                {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -5150,14 +5342,38 @@ export default function AdminDashboardPage() {
                   showToast={showToast}
                 />
 
-                <details style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
+                {(() => {
+                  const activeCat = productForm.categories[0] || productForm.category;
+                  const isPerfumeCat = activeCat === "Perfumes";
+                  const isJewelryCat = activeCat === "Jewelry";
+                  const isMensCat = activeCat === "Men's Wear";
+                  const sectionHeading = isPerfumeCat
+                    ? "FRAGRANCE NOTES, ORIGIN & TAX DETAILS"
+                    : isJewelryCat
+                    ? "JEWELRY CRAFT, HYGIENE & TAX DETAILS"
+                    : "FABRIC, ORIGIN & TAX DETAILS (OPTIONAL)";
+                  const filteredHsnPresets = HSN_CODE_PRESETS.filter((h) =>
+                    isPerfumeCat
+                      ? h.code === "3303"
+                      : isJewelryCat
+                      ? h.code === "7113" || h.code === "7117"
+                      : isMensCat
+                      ? h.code === "6205" || h.code === "5208" || h.code === "6211"
+                      : !["3303", "7113", "7117"].includes(h.code)
+                  );
+                  return (
+                <details
+                  open={isPerfumeCat || isJewelryCat}
+                  style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}
+                >
                   <summary style={{ fontSize: "12px", fontWeight: 700, color: "#543E2E", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", listStyle: "none" }}>
-                    <span>FABRIC, ORIGIN &amp; TAX DETAILS (OPTIONAL)</span>
+                    <span>{sectionHeading}</span>
                     <span style={{ fontSize: "11px", fontWeight: 600, color: "#866951" }}>
                       {productForm.hsn_code ? `HSN ${productForm.hsn_code}` : "HSN Auto"} · {productForm.gst_rate === "0" ? "No GST" : `${productForm.gst_rate || 5}% GST`} ▾
                     </span>
                   </summary>
                   <div style={{ marginTop: "12px" }}>
+                  {!isPerfumeCat && !isJewelryCat && (
                   <div className="admin-form-grid-2" style={{ marginBottom: "10px" }}>
                     <div>
                       <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
@@ -5167,7 +5383,11 @@ export default function AdminDashboardPage() {
                         type="text"
                         value={productForm.fabric}
                         onChange={(e) => setProductForm({ ...productForm, fabric: e.target.value })}
-                        placeholder="e.g. Pure Mulberry Katan Silk / Chanderi Blend"
+                        placeholder={
+                          isMensCat
+                            ? "e.g. Pure Indian Raw Silk & Handloom Linen"
+                            : "e.g. Pure Mulberry Katan Silk / Chanderi Blend"
+                        }
                         style={{
                           width: "100%",
                           padding: "8px 10px",
@@ -5187,7 +5407,43 @@ export default function AdminDashboardPage() {
                         type="text"
                         value={productForm.weave}
                         onChange={(e) => setProductForm({ ...productForm, weave: e.target.value })}
-                        placeholder="e.g. Real Gold Zari Kadhwa Weave & Floral Jaal"
+                        placeholder={
+                          isMensCat
+                            ? "e.g. Mandarin Collar & Pintuck Placket"
+                            : "e.g. Real Gold Zari Kadhwa Weave & Floral Jaal"
+                        }
+                        style={{
+                          width: "100%",
+                          padding: "8px 10px",
+                          borderRadius: "6px",
+                          border: "1px solid #CFBEAD",
+                          backgroundColor: "#FFFFFF",
+                          fontSize: "13px",
+                          color: "#261B13",
+                        }}
+                      />
+                    </div>
+                  </div>
+                  )}
+
+                  <div style={{ marginBottom: "10px" }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                        {isPerfumeCat ? "Distillery / Origin" : isJewelryCat ? "Karigar Studio / Origin" : "Made In / Origin"}
+                      </label>
+                      <input
+                        type="text"
+                        value={productForm.cluster_origin}
+                        onChange={(e) => setProductForm({ ...productForm, cluster_origin: e.target.value })}
+                        placeholder={
+                          isPerfumeCat
+                            ? "e.g. Kannauj Botanical Distillery & Fragrance Atelier"
+                            : isJewelryCat
+                            ? "e.g. Jaipur Kundan & Heritage Karigar Guild"
+                            : isMensCat
+                            ? "e.g. Gujarat Raw Silk Studio, India"
+                            : "e.g. Artisan Zari Guild & Varanasi Weaving Cluster"
+                        }
                         style={{
                           width: "100%",
                           padding: "8px 10px",
@@ -5201,28 +5457,117 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
-                  <div style={{ marginBottom: "10px" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                        Made In / Origin
-                      </label>
-                      <input
-                        type="text"
-                        value={productForm.cluster_origin}
-                        onChange={(e) => setProductForm({ ...productForm, cluster_origin: e.target.value })}
-                        placeholder="e.g. Artisan Zari Guild & Varanasi Weaving Cluster"
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#261B13",
-                        }}
-                      />
+                  {isPerfumeCat && (
+                    <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
+                      <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
+                        Fragrance Pyramid &amp; Shipping Specs
+                      </div>
+                      <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.fragrance_family}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, fragrance_family: e.target.value } })}
+                          placeholder="Fragrance Family (e.g. Amber · Saffron · Oud)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.concentration}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, concentration: e.target.value } })}
+                          placeholder="Concentration (e.g. Eau de Parfum 20%)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                      </div>
+                      <div className="admin-form-grid-3" style={{ marginBottom: "8px" }}>
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.top_notes}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, top_notes: e.target.value } })}
+                          placeholder="Top Notes (e.g. Saffron, Bergamot)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.heart_notes}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, heart_notes: e.target.value } })}
+                          placeholder="Heart Notes (e.g. Kannauj Rose)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.base_notes}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_notes: e.target.value } })}
+                          placeholder="Base Notes (e.g. Mysore Sandalwood)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                      </div>
+                      <div className="admin-form-grid-2" style={{ alignItems: "center" }}>
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.longevity}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, longevity: e.target.value } })}
+                          placeholder="Longevity (e.g. 8–12 Hours on Skin)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                        <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={productForm.extra_specs.surface_only}
+                            onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, surface_only: e.target.checked } })}
+                          />
+                          <span>Surface-Only Courier (Alcohol / Liquid EDP)</span>
+                        </label>
+                      </div>
                     </div>
-                  </div>
+                  )}
+
+                  {isJewelryCat && (
+                    <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
+                      <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
+                        Jewelry Craft &amp; Hygiene Specs
+                      </div>
+                      <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.base_metal}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_metal: e.target.value } })}
+                          placeholder="Base Metal (e.g. Lead-Free Brass Alloy)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.plating}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, plating: e.target.value } })}
+                          placeholder="Plating / Finish (e.g. 22k Antique Gold)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                      </div>
+                      <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.stone_type}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, stone_type: e.target.value } })}
+                          placeholder="Stone / Craft (e.g. Uncut Polki & Pearls)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                        <input
+                          type="text"
+                          value={productForm.extra_specs.closure_type}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, closure_type: e.target.value } })}
+                          placeholder="Closure Type (e.g. Adjustable Dori / Push-Back)"
+                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                        />
+                      </div>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={productForm.extra_specs.pierced_hygiene}
+                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, pierced_hygiene: e.target.checked } })}
+                        />
+                        <span>Pierced Earring / Ear Ornament (Non-exchangeable once hygiene seal is broken)</span>
+                      </label>
+                    </div>
+                  )}
 
                   <div className="admin-form-grid-3">
                     <div>
@@ -5233,7 +5578,15 @@ export default function AdminDashboardPage() {
                         type="text"
                         value={productForm.sku}
                         onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
-                        placeholder={`Auto (e.g. AVS-DRS-WHT-M-${String(nextStyleSequence).padStart(4, "0")})`}
+                        placeholder={
+                          isPerfumeCat
+                            ? `Auto (e.g. AVS-PRF-EDP-50ML-${String(nextStyleSequence).padStart(4, "0")})`
+                            : isJewelryCat
+                            ? `Auto (e.g. AVS-JWL-GLD-FS-${String(nextStyleSequence).padStart(4, "0")})`
+                            : isMensCat
+                            ? `Auto (e.g. AVS-MEN-IVR-40-${String(nextStyleSequence).padStart(4, "0")})`
+                            : `Auto (e.g. AVS-DRS-WHT-M-${String(nextStyleSequence).padStart(4, "0")})`
+                        }
                         style={{
                           width: "100%",
                           padding: "8px 10px",
@@ -5255,7 +5608,7 @@ export default function AdminDashboardPage() {
                         list="avsaraa-hsn-presets"
                         value={productForm.hsn_code}
                         onChange={(e) => setProductForm({ ...productForm, hsn_code: e.target.value })}
-                        placeholder="e.g. 5007, 5208, 6204"
+                        placeholder={isPerfumeCat ? "e.g. 3303" : isJewelryCat ? "e.g. 7113, 7117" : "e.g. 5007, 5208, 6204"}
                         style={{
                           width: "100%",
                           padding: "8px 10px",
@@ -5268,7 +5621,7 @@ export default function AdminDashboardPage() {
                         }}
                       />
                       <datalist id="avsaraa-hsn-presets">
-                        {HSN_CODE_PRESETS.map((h) => (
+                        {filteredHsnPresets.map((h) => (
                           <option key={h.code} value={h.code}>
                             {h.label}
                           </option>
@@ -5309,7 +5662,7 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
-                    {HSN_CODE_PRESETS.map((h) => (
+                    {filteredHsnPresets.map((h) => (
                       <button
                         key={h.code}
                         type="button"
@@ -5317,7 +5670,7 @@ export default function AdminDashboardPage() {
                           setProductForm({
                             ...productForm,
                             hsn_code: h.code,
-                            gst_rate: productForm.gst_rate || String(h.defaultGst),
+                            gst_rate: String(h.defaultGst),
                           })
                         }
                         style={{
@@ -5336,6 +5689,8 @@ export default function AdminDashboardPage() {
                   </div>
                   </div>
                 </details>
+                  );
+                })()}
 
                 <div>
                   <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
@@ -5345,7 +5700,15 @@ export default function AdminDashboardPage() {
                     rows={4}
                     value={productForm.description}
                     onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}
-                    placeholder="Fabric details, weave style, fit, and care highlights..."
+                    placeholder={
+                      (productForm.categories[0] || productForm.category) === "Perfumes"
+                        ? "Scent story, botanical extracts, sillage, and keepsake box details..."
+                        : (productForm.categories[0] || productForm.category) === "Jewelry"
+                        ? "Craftsmanship, stone setting, finish, weight, and festive styling notes..."
+                        : (productForm.categories[0] || productForm.category) === "Men's Wear"
+                        ? "Fabric weave, collar finish, pocket details, and tailored fit..."
+                        : "Fabric details, weave style, fit, and care highlights..."
+                    }
                     style={{
                       width: "100%",
                       padding: "10px 14px",

@@ -34,6 +34,7 @@ export default function ProductCarouselSection({
   const { products: fetchedProducts, loading } = useProductsCatalog({
     sort: sortMode,
     limit: 8,
+    womenOnly: true,
   });
 
   const products = hasInitial && loading ? initialProducts! : fetchedProducts.length > 0 ? fetchedProducts : (initialProducts || []);

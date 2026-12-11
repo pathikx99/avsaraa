@@ -69,12 +69,34 @@ const sampleProducts: Product[] = [
     image_url: "/images/draft.jpg",
     publish_status: "draft",
   },
+  {
+    id: "prod-perfume-04",
+    name: "Saffron & Mysore Sandalwood EDP",
+    category: "Perfumes",
+    price: 2400,
+    image_url: "/images/section_perfumes.jpg",
+    sku: "AVS-PRF-004",
+    available_sizes: ["50 ml"],
+    size_inventory: { "50 ml": 6 },
+    publish_status: "published",
+  },
+  {
+    id: "prod-jewelry-05",
+    name: "Antique Kundan Choker Set",
+    category: "Jewelry",
+    price: 4200,
+    image_url: "/images/section_jewelry.jpg",
+    sku: "AVS-JWL-005",
+    available_sizes: ["Free Size"],
+    size_inventory: { "Free Size": 4 },
+    publish_status: "published",
+  },
 ];
 
 describe("Catalog Feed & Marketplace Exports", () => {
   it("excludes non-published products and expands color/size variants", () => {
     const rows = expandCatalogRows(sampleProducts, "https://avsaraa.in/");
-    assert.equal(rows.length, 4);
+    assert.equal(rows.length, 6);
     assert.ok(!rows.some((r) => r.item_group_id === "prod-draft-03"));
 
     const crimson = rows.find((r) => r.id === "AVS-SAR-001-CRIM");
@@ -99,6 +121,16 @@ describe("Catalog Feed & Marketplace Exports", () => {
     assert.equal(kurtaL.availability, "out_of_stock");
     assert.equal(kurtaM.price, "2499.00 INR");
     assert.equal(kurtaM.sale_price, "");
+
+    const perfumeRow = rows.find((r) => r.item_group_id === "AVS-PRF-004");
+    const jewelryRow = rows.find((r) => r.item_group_id === "AVS-JWL-005");
+    assert.ok(perfumeRow && jewelryRow);
+    assert.equal(perfumeRow.gender, "unisex");
+    assert.equal(perfumeRow.custom_label_1, "3303");
+    assert.equal(perfumeRow.shipping_weight, "280 g");
+    assert.equal(jewelryRow.gender, "unisex");
+    assert.equal(jewelryRow.custom_label_1, "7117");
+    assert.equal(jewelryRow.shipping_weight, "180 g");
   });
 
   it("generates valid RSS 2.0 XML for Meta & Google Merchant Center with XML escaping", () => {
@@ -114,7 +146,7 @@ describe("Catalog Feed & Marketplace Exports", () => {
   it("generates CSV feeds for Meta/Google and neutralizes spreadsheet formula prefixes", () => {
     const csv = buildMetaGoogleCsvFeed(sampleProducts, "https://avsaraa.in");
     const lines = csv.split("\n");
-    assert.equal(lines.length, 5); // header + 4 expanded rows
+    assert.equal(lines.length, 7); // header + 6 expanded rows
     assert.ok(lines[0].startsWith("id,item_group_id,title,description,availability,condition,price,sale_price,"));
     assert.ok(csv.includes("'=HYPERLINK("));
   });

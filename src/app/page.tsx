@@ -6,6 +6,7 @@ import ShopByOccasion from "@/components/home/ShopByOccasion";
 import PriceEdit from "@/components/home/PriceEdit";
 import NewArrivals from "@/components/home/NewArrivals";
 import Bestsellers from "@/components/home/Bestsellers";
+import CuratedSections from "@/components/home/CuratedSections";
 import ShoppingBenefits from "@/components/home/ShoppingBenefits";
 import { RecentlyViewedShelf } from "@/components/RecentlyViewedBar";
 import { getHomeShowcaseSlices } from "@/lib/serverCatalog";
@@ -44,7 +45,10 @@ export default async function HomePage() {
         {/* 6. Our Bestsellers (SSR hydrated carousel) */}
         <Bestsellers initialProducts={bestsellers} />
 
-        {/* 7. Inline Recently Viewed Shelf (when customer has browsing history) */}
+        {/* 7. Beyond the Drape: 3-card Secondary Sections (Men's, Perfumes, Jewelry) */}
+        <CuratedSections />
+
+        {/* 8. Inline Recently Viewed Shelf (when customer has browsing history) */}
         <RecentlyViewedShelf />
 
         {/* 8. Shopping Benefits (Trust Strip: Free shipping ₹799+, COD, 7-day return & exchange) */}

@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { DetailedProduct, fetchRelatedProducts } from "@/lib/productDetailData";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
-import { formatINR, getProductCategories } from "@/lib/productUtils";
+import { formatINR, getCategoryRouteHref, getProductCategories } from "@/lib/productUtils";
 import { isValidGujaratPincode, isValidIndianPincode } from "@/lib/financials";
 import { supabase } from "@/lib/supabaseClient";
 import { BodyProfile } from "@/types/bodyProfile";
@@ -91,8 +91,20 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
 
   // Modals & Overlays
   const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
-  const [sizeGuideTab, setSizeGuideTab] = useState<"standard" | "saree">(
-    initialProduct.category === "Sarees" ? "saree" : "standard"
+  const isPerfumeProduct = initialProduct.category === "Perfumes";
+  const isJewelryProduct = initialProduct.category === "Jewelry";
+  const isPiercedJewelry =
+    isJewelryProduct &&
+    (Boolean(initialProduct.specifications?.pierced_hygiene) ||
+      /earring|jhumka|stud|chandbali/i.test(initialProduct.name));
+  const [sizeGuideTab, setSizeGuideTab] = useState<"standard" | "saree" | "mens" | "jewelry">(
+    initialProduct.category === "Sarees"
+      ? "saree"
+      : initialProduct.category === "Men's Wear"
+      ? "mens"
+      : initialProduct.category === "Jewelry"
+      ? "jewelry"
+      : "standard"
   );
   const [isZoomOpen, setIsZoomOpen] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
@@ -807,7 +819,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
         >
           <Link href="/" style={{ color: "#8E7D70", textDecoration: "none" }}>Home</Link>
           <span>/</span>
-          <Link href={`/products?category=${encodeURIComponent(product.category)}`} style={{ color: "#8E7D70", textDecoration: "none" }}>
+          <Link href={getCategoryRouteHref(product.category)} style={{ color: "#8E7D70", textDecoration: "none" }}>
             {product.category}
           </Link>
           <span>/</span>
@@ -1279,9 +1291,9 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
               <div style={{ marginBottom: "24px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
                   <span style={{ fontSize: "13px", fontWeight: 600, color: "#261B13" }}>
-                    Colour:{" "}
+                    {isPerfumeProduct ? "Edition:" : isJewelryProduct ? "Finish:" : "Colour:"}{" "}
                     <span style={{ fontWeight: selectedColor ? 500 : 600, color: selectedColor ? "#6E5B4E" : "#8A181A" }}>
-                      {selectedColor || "Select a colour"}
+                      {selectedColor || (isPerfumeProduct ? "Select edition" : isJewelryProduct ? "Select finish" : "Select a colour")}
                     </span>
                   </span>
                 </div>
@@ -1343,57 +1355,61 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 }}
               >
                 <span style={{ fontSize: "13px", fontWeight: 600, color: "#261B13" }}>
-                  Select Size:{" "}
+                  {isPerfumeProduct ? "Select Volume:" : "Select Size:"}{" "}
                   <span style={{ fontWeight: selectedSize ? 500 : 600, color: selectedSize ? "#6E5B4E" : "#8A181A" }}>
-                    {selectedSize || "Select a size"}
+                    {selectedSize || (isPerfumeProduct ? "Select volume" : "Select a size")}
                   </span>
                 </span>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    onClick={() => setShowSizeSuggester((prev) => !prev)}
-                    aria-expanded={showSizeSuggester}
-                    style={{
-                      background: showSizeSuggester ? "#261B13" : "#F5EFE6",
-                      border: "1px solid #C5A059",
-                      color: showSizeSuggester ? "#FAF7F2" : "#261B13",
-                      fontSize: "11.5px",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      padding: "4px 10px",
-                      borderRadius: "999px",
-                    }}
-                  >
-                    <span>✦ Suggest Size for You</span>
-                  </button>
+                {!isPerfumeProduct && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                    {!isJewelryProduct && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSizeSuggester((prev) => !prev)}
+                        aria-expanded={showSizeSuggester}
+                        style={{
+                          background: showSizeSuggester ? "#261B13" : "#F5EFE6",
+                          border: "1px solid #C5A059",
+                          color: showSizeSuggester ? "#FAF7F2" : "#261B13",
+                          fontSize: "11.5px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          padding: "4px 10px",
+                          borderRadius: "999px",
+                        }}
+                      >
+                        <span>✦ Suggest Size for You</span>
+                      </button>
+                    )}
 
-                  {/* Size Guide Link */}
-                  <button
-                    type="button"
-                    onClick={() => setIsSizeGuideOpen(true)}
-                    aria-label="Open Size Measurement Guide"
-                    style={{
-                      background: "none",
-                      border: "none",
-                      color: "#8A181A",
-                      fontSize: "12.5px",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      textDecoration: "underline",
-                      padding: 0,
-                    }}
-                  >
-                    <RulerIcon size={14} color="#8A181A" />
-                    <span>Size Guide</span>
-                  </button>
-                </div>
+                    {/* Size Guide Link */}
+                    <button
+                      type="button"
+                      onClick={() => setIsSizeGuideOpen(true)}
+                      aria-label="Open Size Measurement Guide"
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "#8A181A",
+                        fontSize: "12.5px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        textDecoration: "underline",
+                        padding: 0,
+                      }}
+                    >
+                      <RulerIcon size={14} color="#8A181A" />
+                      <span>{isJewelryProduct ? "Sizing & Fit Guide" : "Size Guide"}</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Change 9: Interactive Suggest Size for You Panel */}
@@ -2370,7 +2386,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 {[
                   {
                     id: "specifications",
-                    label: "Product Details",
+                    label: isPerfumeProduct ? "Scent & Notes" : isJewelryProduct ? "Craft & Metal" : "Product Details",
                     icon: (active: boolean) => (
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={active ? "#FAF7F2" : "#261B13"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                         <path d="M12 6a2 2 0 1 0-2-2" />
@@ -2380,7 +2396,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                   },
                   {
                     id: "care",
-                    label: "Fabric & Care",
+                    label: isPerfumeProduct ? "Storage & Care" : isJewelryProduct ? "Jewelry Care" : "Fabric & Care",
                     icon: (active: boolean) => (
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={active ? "#FAF7F2" : "#261B13"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                         <polygon points="12 3 21 8 12 13 3 8 12 3" />
@@ -2472,38 +2488,54 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                         fontSize: "13px",
                       }}
                     >
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px", borderBottom: "1px solid #EAE0D5", paddingBottom: "8px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Fabric</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.fabric}</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px", borderBottom: "1px solid #EAE0D5", paddingBottom: "8px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Work / Embroidery</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.work}</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px", borderBottom: "1px solid #EAE0D5", paddingBottom: "8px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Pattern</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.pattern}</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px", borderBottom: "1px solid #EAE0D5", paddingBottom: "8px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Fit</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.fit}</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px", borderBottom: "1px solid #EAE0D5", paddingBottom: "8px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Occasion</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.occasion}</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px", borderBottom: "1px solid #EAE0D5", paddingBottom: "8px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Set Includes</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.set_includes}</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px", borderBottom: "1px solid #EAE0D5", paddingBottom: "8px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Product Length</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.product_length}</span>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "minmax(96px, 34%) 1fr", gap: "10px" }}>
-                        <span style={{ color: "#866951", fontWeight: 500 }}>Care Instructions</span>
-                        <span style={{ color: "#261B13", fontWeight: 500 }}>{product.specifications.care_instructions}</span>
-                      </div>
+                      {(isPerfumeProduct
+                        ? [
+                            { label: "Fragrance Family", value: product.specifications.fragrance_family || product.specifications.pattern },
+                            { label: "Concentration", value: product.specifications.concentration || product.specifications.fabric },
+                            { label: "Top Notes", value: product.specifications.top_notes || "Saffron, Bergamot" },
+                            { label: "Heart Notes", value: product.specifications.heart_notes || "Rose, Jasmine" },
+                            { label: "Base Notes", value: product.specifications.base_notes || "Sandalwood, Aged Oud" },
+                            { label: "Longevity", value: product.specifications.longevity || product.specifications.fit },
+                            { label: "Occasion", value: product.specifications.occasion },
+                            { label: "Box Includes", value: product.specifications.set_includes },
+                            { label: "Storage & Care", value: product.specifications.care_instructions },
+                          ]
+                        : isJewelryProduct
+                        ? [
+                            { label: "Base Metal", value: product.specifications.base_metal || product.specifications.fabric },
+                            { label: "Plating / Finish", value: product.specifications.plating || product.specifications.work },
+                            { label: "Stone / Craft", value: product.specifications.stone_type || product.specifications.pattern },
+                            { label: "Closure / Fit", value: product.specifications.closure_type || product.specifications.fit },
+                            { label: "Occasion", value: product.specifications.occasion },
+                            { label: "Set Includes", value: product.specifications.set_includes },
+                            { label: "Dimensions", value: product.specifications.product_length },
+                            { label: "Care Instructions", value: product.specifications.care_instructions },
+                          ]
+                        : [
+                            { label: "Fabric", value: product.specifications.fabric },
+                            { label: "Work / Embroidery", value: product.specifications.work },
+                            { label: "Pattern", value: product.specifications.pattern },
+                            { label: "Fit", value: product.specifications.fit },
+                            { label: "Occasion", value: product.specifications.occasion },
+                            { label: "Set Includes", value: product.specifications.set_includes },
+                            { label: "Product Length", value: product.specifications.product_length },
+                            { label: "Care Instructions", value: product.specifications.care_instructions },
+                          ]
+                      ).map((row, rIdx, arr) => (
+                        <div
+                          key={row.label}
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(96px, 34%) 1fr",
+                            gap: "10px",
+                            borderBottom: rIdx < arr.length - 1 ? "1px solid #EAE0D5" : "none",
+                            paddingBottom: rIdx < arr.length - 1 ? "8px" : 0,
+                          }}
+                        >
+                          <span style={{ color: "#866951", fontWeight: 500 }}>{row.label}</span>
+                          <span style={{ color: "#261B13", fontWeight: 500 }}>{String(row.value || "—")}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
 
@@ -2522,24 +2554,44 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                   {openAccordion === "exchange" && (
                     <div style={{ fontSize: "13px", color: "#4A3B30", lineHeight: 1.65 }}>
                       <p style={{ fontWeight: 600, color: "#56351E", marginBottom: "8px" }}>
-                        At AVSARAA, we want you to love every drape you wear!
+                        {isPerfumeProduct
+                          ? "Fine Fragrances · Surface Transit & Hygiene Guarantee"
+                          : isPiercedJewelry
+                          ? "Heritage Pierced Jewelry · Hygiene & Transit Care"
+                          : "At AVSARAA, we want you to love every piece you wear!"}
                       </p>
-                      <ul style={{ margin: 0, paddingLeft: "18px", marginBottom: "14px" }}>
-                        <li>Insured Pan-India Express Shipping via Shiprocket (apply code <strong>FREESHIP</strong> in your bag for free shipping).</li>
-                        <li><strong>7-Day Exchange Only · No Returns:</strong> Request an automated colour or size exchange within 7 days of delivery via My Orders (refunds/returns are not offered after delivery).</li>
-                        <li>
-                          If the replacement product has a lower price, the difference is credited as store credit to your AVSARAA account.
-                        </li>
-                        <li>
-                          If the replacement product has a higher price, you simply pay the difference.
-                        </li>
-                      </ul>
+                      {isPerfumeProduct ? (
+                        <ul style={{ margin: 0, paddingLeft: "18px", marginBottom: "14px" }}>
+                          <li><strong>Surface-Only Domestic Dispatch:</strong> Perfumes ship via insured ground courier across India in cushioned leak-proof packaging (apply <strong>FREESHIP</strong> in bag for free shipping).</li>
+                          <li><strong>Sealed Hygiene Policy:</strong> Unsealed fragrances cannot be exchanged or returned once the tamper-evident seal is broken.</li>
+                          <li><strong>48-Hour Transit Breakage Replacement:</strong> If your bottle arrives damaged or leaking, share an unboxing video within 48 hours of delivery for an immediate free replacement.</li>
+                        </ul>
+                      ) : isPiercedJewelry ? (
+                        <ul style={{ margin: 0, paddingLeft: "18px", marginBottom: "14px" }}>
+                          <li>Insured Pan-India Express Shipping via Shiprocket in velvet keepsake boxes (apply <strong>FREESHIP</strong> in bag for free shipping).</li>
+                          <li><strong>Pierced Jewelry Hygiene Rule:</strong> Earrings &amp; pierced ornaments are non-exchangeable once the hygiene seal is opened.</li>
+                          <li><strong>Damaged Arrival Protection:</strong> Report transit damage within 48 hours with an unboxing video for a prompt replacement.</li>
+                        </ul>
+                      ) : (
+                        <>
+                          <ul style={{ margin: 0, paddingLeft: "18px", marginBottom: "14px" }}>
+                            <li>Insured Pan-India Express Shipping via Shiprocket (apply code <strong>FREESHIP</strong> in your bag for free shipping).</li>
+                            <li><strong>7-Day Exchange Only · No Returns:</strong> Request an automated colour or size exchange within 7 days of delivery via My Orders (refunds/returns are not offered after delivery).</li>
+                            <li>
+                              If the replacement product has a lower price, the difference is credited as store credit to your AVSARAA account.
+                            </li>
+                            <li>
+                              If the replacement product has a higher price, you simply pay the difference.
+                            </li>
+                          </ul>
 
-                      <p style={{ fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>Exchange Eligibility:</p>
-                      <ul style={{ margin: 0, paddingLeft: "18px", color: "#6E5B4E" }}>
-                        <li>Product must be unused, unwashed, and in original condition with tags intact.</li>
-                        <li>Exchange request must be raised within 7 days of delivery via My Orders.</li>
-                      </ul>
+                          <p style={{ fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>Exchange Eligibility:</p>
+                          <ul style={{ margin: 0, paddingLeft: "18px", color: "#6E5B4E" }}>
+                            <li>Product must be unused, unwashed, and in original condition with tags intact.</li>
+                            <li>Exchange request must be raised within 7 days of delivery via My Orders.</li>
+                          </ul>
+                        </>
+                      )}
 
                       <div style={{ marginTop: "14px", paddingTop: "10px", borderTop: "1px dashed #E6DACF", display: "flex", gap: "16px", flexWrap: "wrap", fontSize: "12px" }}>
                         <Link href="/returns" target="_blank" rel="noopener noreferrer" style={{ color: "#866951", fontWeight: 600, textDecoration: "underline" }}>
@@ -3277,41 +3329,32 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
             </div>
 
             {/* Category Tab Selector inside Guide */}
-            <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
-              <button
-                type="button"
-                onClick={() => setSizeGuideTab("standard")}
-                style={{
-                  flex: 1,
-                  padding: "8px",
-                  borderRadius: "8px",
-                  border: sizeGuideTab === "standard" ? "1.5px solid #261B13" : "1px solid #D8CABE",
-                  backgroundColor: sizeGuideTab === "standard" ? "#261B13" : "#FFFFFF",
-                  color: sizeGuideTab === "standard" ? "#FAF7F2" : "#261B13",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Kurtas, Sets &amp; Dresses
-              </button>
-              <button
-                type="button"
-                onClick={() => setSizeGuideTab("saree")}
-                style={{
-                  flex: 1,
-                  padding: "8px",
-                  borderRadius: "8px",
-                  border: sizeGuideTab === "saree" ? "1.5px solid #261B13" : "1px solid #D8CABE",
-                  backgroundColor: sizeGuideTab === "saree" ? "#261B13" : "#FFFFFF",
-                  color: sizeGuideTab === "saree" ? "#FAF7F2" : "#261B13",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Sarees &amp; Drapes
-              </button>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "16px" }}>
+              {[
+                { id: "standard", label: "Kurtas & Dresses" },
+                { id: "saree", label: "Sarees" },
+                { id: "mens", label: "Men's Kurtas" },
+                { id: "jewelry", label: "Jewelry Fit" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSizeGuideTab(tab.id as "standard" | "saree" | "mens" | "jewelry")}
+                  style={{
+                    flex: "1 1 110px",
+                    padding: "8px",
+                    borderRadius: "8px",
+                    border: sizeGuideTab === tab.id ? "1.5px solid #261B13" : "1px solid #D8CABE",
+                    backgroundColor: sizeGuideTab === tab.id ? "#261B13" : "#FFFFFF",
+                    color: sizeGuideTab === tab.id ? "#FAF7F2" : "#261B13",
+                    fontSize: "11.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
 
             {sizeGuideTab === "standard" ? (
@@ -3394,6 +3437,54 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                   </table>
                 </div>
               </>
+            ) : sizeGuideTab === "mens" ? (
+              <div style={{ overflowX: "auto", marginBottom: "24px", borderRadius: "10px", border: "1px solid #E6DACF" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "center", fontSize: "12.5px" }}>
+                  <thead>
+                    <tr style={{ backgroundColor: "#261B13", color: "#FAF7F2" }}>
+                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Size</th>
+                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Chest</th>
+                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Shoulder</th>
+                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Kurta Length</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      { size: "38 (S)", chest: "38″", shoulder: "17″", len: "40″" },
+                      { size: "40 (M)", chest: "40″", shoulder: "17.75″", len: "41″" },
+                      { size: "42 (L)", chest: "42″", shoulder: "18.5″", len: "42″" },
+                      { size: "44 (XL)", chest: "44″", shoulder: "19.25″", len: "43″" },
+                      { size: "46 (XXL)", chest: "46″", shoulder: "20″", len: "44″" },
+                    ].map((row, idx) => (
+                      <tr key={row.size} style={{ backgroundColor: idx % 2 === 0 ? "#FFFFFF" : "#FAF7F2", borderBottom: "1px solid #EEDFCE" }}>
+                        <td style={{ padding: "10px 8px", fontWeight: 700, color: "#261B13" }}>{row.size}</td>
+                        <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{row.chest}</td>
+                        <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{row.shoulder}</td>
+                        <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{row.len}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : sizeGuideTab === "jewelry" ? (
+              <div
+                style={{
+                  backgroundColor: "#FFFFFF",
+                  borderRadius: "12px",
+                  border: "1px solid #E6DACF",
+                  padding: "16px",
+                  marginBottom: "20px",
+                  fontSize: "13px",
+                  color: "#4A3B30",
+                  lineHeight: 1.7,
+                }}
+              >
+                <h4 style={{ margin: "0 0 8px 0", color: "#261B13", fontSize: "15px" }}>Bangle &amp; Necklace Fit Guide</h4>
+                <div>✦ <strong>Bangle Size 2.4:</strong> 2.25 in inner diameter (57.2 mm)</div>
+                <div>✦ <strong>Bangle Size 2.6:</strong> 2.37 in inner diameter (60.3 mm)</div>
+                <div>✦ <strong>Bangle Size 2.8:</strong> 2.50 in inner diameter (63.5 mm)</div>
+                <div>✦ <strong>Chokers &amp; Sets:</strong> Adjustable silk dori cord fits all necklines comfortably</div>
+              </div>
             ) : (
               <div
                 style={{
@@ -3839,7 +3930,13 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                     type="text"
                     value={newReviewForm.title}
                     onChange={(e) => setNewReviewForm({ ...newReviewForm, title: e.target.value })}
-                    placeholder="e.g. Breathtaking drape & gold finish"
+                    placeholder={
+                      isPerfumeProduct
+                        ? "e.g. Rich saffron opening & lasting sandalwood trail"
+                        : isJewelryProduct
+                        ? "e.g. Intricate kundan craft & feather-light comfort"
+                        : "e.g. Breathtaking drape & gold finish"
+                    }
                     style={{
                       width: "100%",
                       height: "40px",
@@ -3861,7 +3958,13 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                     rows={3}
                     value={newReviewForm.comment}
                     onChange={(e) => setNewReviewForm({ ...newReviewForm, comment: e.target.value })}
-                    placeholder="Describe the fabric quality, stitching, drape, and overall celebration experience..."
+                    placeholder={
+                      isPerfumeProduct
+                        ? "Describe the scent notes, longevity, projection, and bottle presentation..."
+                        : isJewelryProduct
+                        ? "Describe the plating finish, stone detail, weight, and festive styling..."
+                        : "Describe the fabric quality, stitching, drape, and overall celebration experience..."
+                    }
                     style={{
                       width: "100%",
                       padding: "10px 12px",
@@ -3885,7 +3988,11 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                     </span>
                   </div>
                   <p style={{ fontSize: "11px", color: "#6E5B4E", margin: "0 0 8px" }}>
-                    Share photos of yourself wearing this outfit to help other customers see the drape, fabric texture, and fit.
+                    {isPerfumeProduct
+                      ? "Share photos of the flacon and packaging to help fellow fragrance lovers."
+                      : isJewelryProduct
+                      ? "Share photos wearing or styling this piece to help fellow shoppers see the finish and scale."
+                      : "Share photos of yourself wearing this outfit to help other customers see the drape, fabric texture, and fit."}
                   </p>
 
                   <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>

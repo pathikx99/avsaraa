@@ -9,7 +9,7 @@ import { getCartItemKey, parseCartItemDisplay } from "@/lib/cartUtils";
 import { ShoppingBagIcon, CloseIcon, CheckIcon, SpinnerIcon, SparkleStarIcon } from "./Icons";
 import { resolveProductImage } from "@/lib/productUtils";
 import { useAccessibleDialog } from "@/hooks/useAccessibleDialog";
-import { calculateOrderTotals, STANDARD_COURIER_FEE } from "@/lib/financials";
+import { calculateOrderTotals, resolveProductGstRate, STANDARD_COURIER_FEE } from "@/lib/financials";
 
 export default function CartDrawer() {
   const {
@@ -79,8 +79,12 @@ export default function CartDrawer() {
       discountAmount: promoMerchDiscount,
       paymentMethod: "Razorpay",
       customShippingFee: isFreeShippingCoupon ? 0 : undefined,
+      gstItems: cartItems.map((item) => ({
+        lineTotal: item.product.price * item.quantity,
+        gstRate: resolveProductGstRate(item.product),
+      })),
     });
-  }, [subtotal, promoMerchDiscount, isFreeShippingCoupon]);
+  }, [subtotal, promoMerchDiscount, isFreeShippingCoupon, cartItems]);
 
   const handlePromoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

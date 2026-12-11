@@ -28,8 +28,10 @@ describe("Systematic, Sequential & Chronological ID Generator Tests", () => {
     assert.equal(formatProductSku("Dresses", 2, fixedDate), "AVS-DRS-2611-0002");
     assert.equal(formatProductSku("Co-ords", 3, fixedDate), "AVS-CRD-2611-0003");
     assert.equal(formatProductSku("Men's Wear", 4, fixedDate), "AVS-MEN-2611-0004");
-    assert.equal(formatProductSku("New Arrivals", 5, fixedDate), "AVS-NEW-2611-0005");
-    assert.equal(formatProductSku("Occasion Wear", 6, fixedDate), "AVS-OCC-2611-0006");
+    assert.equal(formatProductSku("Perfumes", 5, fixedDate), "AVS-PRF-2611-0005");
+    assert.equal(formatProductSku("Jewelry", 6, fixedDate), "AVS-JWL-2611-0006");
+    assert.equal(formatProductSku("New Arrivals", 7, fixedDate), "AVS-NEW-2611-0007");
+    assert.equal(formatProductSku("Occasion Wear", 8, fixedDate), "AVS-OCC-2611-0008");
   });
 
   it("Derives sequential tax invoice numbers cleanly from sequential order numbers", () => {
@@ -113,8 +115,12 @@ describe("Systematic, Sequential & Chronological ID Generator Tests", () => {
     assert.equal(formatColorSkuCode("Peacock Teal", "PKT"), "PKT");
     assert.equal(formatSizeSkuCode("Free Size"), "FS");
     assert.equal(formatSizeSkuCode("38 (S)"), "38");
+    assert.equal(formatSizeSkuCode("50 ml"), "50ML");
+    assert.equal(formatSizeSkuCode("2.4"), "24");
     assert.equal(formatVariantSku("Dresses", "Pure White", "M", 1), "AVS-DRS-WHT-M-0001");
     assert.equal(formatVariantSku("Sarees", "Crimson Red", "Free Size", 12), "AVS-SAR-CRM-FS-0012");
+    assert.equal(formatVariantSku("Perfumes", "Antique Gold", "50 ml", 3), "AVS-PRF-GLD-50ML-0003");
+    assert.equal(formatVariantSku("Jewelry", "Antique Gold", "2.4", 4), "AVS-JWL-GLD-24-0004");
 
     const { colorVariants, primarySku } = populateVariantSkus(
       "Dresses",

@@ -10,6 +10,8 @@ export interface PackagingDimension {
   breadthCm: number;
   heightCm: number;
   deadWeightKg: number;
+  surfaceOnly?: boolean;
+  category?: string;
 }
 
 export interface ServiceabilityResult {
@@ -69,11 +71,14 @@ export async function getShiprocketServiceability(
   dimensions?: Partial<PackagingDimension>
 ): Promise<ServiceabilityResult> {
   const cleanPin = String(deliveryPincode || "").trim();
+  const isSurfaceRequired = Boolean(dimensions?.surfaceOnly || dimensions?.category === "Perfumes");
   const pkg: PackagingDimension = {
-    lengthCm: dimensions?.lengthCm || 35,
-    breadthCm: dimensions?.breadthCm || 28,
-    heightCm: dimensions?.heightCm || 8,
-    deadWeightKg: dimensions?.deadWeightKg || 0.65,
+    lengthCm: dimensions?.lengthCm || (dimensions?.category === "Jewelry" ? 18 : dimensions?.category === "Perfumes" ? 16 : 35),
+    breadthCm: dimensions?.breadthCm || (dimensions?.category === "Jewelry" ? 14 : dimensions?.category === "Perfumes" ? 12 : 28),
+    heightCm: dimensions?.heightCm || (dimensions?.category === "Jewelry" ? 6 : dimensions?.category === "Perfumes" ? 8 : 8),
+    deadWeightKg: dimensions?.deadWeightKg || (dimensions?.category === "Jewelry" ? 0.2 : dimensions?.category === "Perfumes" ? 0.35 : 0.65),
+    surfaceOnly: isSurfaceRequired,
+    category: dimensions?.category,
   };
 
   const { chargeableWeightKg } = calculateParcelWeights(pkg);
@@ -94,7 +99,7 @@ export async function getShiprocketServiceability(
     };
   }
 
-  const cacheKey = `pincode:${cleanPin}:${chargeableWeightKg}`;
+  const cacheKey = `pincode:${cleanPin}:${chargeableWeightKg}:${isSurfaceRequired ? "surface" : "air"}`;
 
   // Check Layer 1: In-memory Process Cache
   const cached = memoryServiceabilityCache.get(cacheKey);
@@ -139,8 +144,8 @@ export async function getShiprocketServiceability(
       serviceable: true,
       city: matched ? matched[1] : "Serviceable City (Pan-India)",
       state: matched ? matched[2] : "India",
-      estimatedDeliveryDays: matched ? matched[3] : 5,
-      courierPartner: "Shiprocket Air Express",
+      estimatedDeliveryDays: (matched ? matched[3] : 5) + (isSurfaceRequired ? 2 : 0),
+      courierPartner: isSurfaceRequired ? "Shiprocket Surface Cargo" : "Shiprocket Air Express",
       codAvailable: true,
       rate: 50,
       chargeableWeightKg,

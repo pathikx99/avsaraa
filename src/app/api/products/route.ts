@@ -10,6 +10,9 @@ export function invalidateProductsCache() {
     revalidateTag("products", { expire: 0 });
     revalidatePath("/");
     revalidatePath("/products");
+    revalidatePath("/mens");
+    revalidatePath("/perfumes");
+    revalidatePath("/jewelry");
     revalidatePath("/products/[id]", "page");
   } catch {
     // Safe no-op when invoked outside Next.js request context (e.g. unit tests)

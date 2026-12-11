@@ -33,6 +33,20 @@ export interface DetailedProduct extends Product {
     ghera_flare?: string;
     waistband?: string;
     collar_style?: string;
+    fragrance_family?: string;
+    concentration?: string;
+    top_notes?: string;
+    heart_notes?: string;
+    base_notes?: string;
+    longevity?: string;
+    volume?: string;
+    surface_only?: boolean;
+    base_metal?: string;
+    plating?: string;
+    stone_type?: string;
+    closure_type?: string;
+    pierced_hygiene?: boolean;
+    [key: string]: unknown;
   };
   wash_care_bullets: string[];
 }
@@ -44,7 +58,9 @@ export const SEED_CATALOG_PRODUCTS: DetailedProduct[] = [];
  */
 export function enrichProductToDetailed(product: Product): DetailedProduct {
   const isSaree = product.category === "Sarees" || product.name.toLowerCase().includes("saree");
-  const isMen = product.category === "Men's Wear" || product.name.toLowerCase().includes("men") || product.name.toLowerCase().includes("kurta pyjama");
+  const isMen = product.category === "Men's Wear" || product.name.toLowerCase().includes("kurta pyjama");
+  const isPerfume = product.category === "Perfumes";
+  const isJewelry = product.category === "Jewelry";
   const isCoord = product.category === "Co-ords" || product.name.toLowerCase().includes("co-ord") || product.name.toLowerCase().includes("suit set");
   const isUnder1299 = product.price <= 1299;
 
@@ -68,7 +84,19 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
   const uniqueGallery = Array.from(new Set(gallery_images));
 
   // Default highlights adapted to category
-  const defaultHighlights = isSaree
+  const defaultHighlights = isPerfume
+    ? [
+        { icon: "loom", title: "Small-Batch Atelier Blend", description: "Fine Botanicals & Oils" },
+        { icon: "needle", title: "Lasting Sillage", description: "8–12 Hour Skin Projection" },
+        { icon: "dress", title: "IFRA-Compliant", description: "Crafted for Celebrations" },
+      ]
+    : isJewelry
+    ? [
+        { icon: "loom", title: "Artisanal Heritage Craft", description: "Hand-Set Festive Detail" },
+        { icon: "needle", title: "Skin-Safe Finish", description: "Lead & Nickel Free" },
+        { icon: "dress", title: "Keepsake Packaging", description: "Velvet Jewellery Box Included" },
+      ]
+    : isSaree
     ? [
         { icon: "loom", title: "Pure Handloom Weave", description: "100% Certified Pure Silk" },
         { icon: "needle", title: "Artisanal Zari Work", description: "Intricate Antique Gold Weft" },
@@ -130,6 +158,10 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
   const available_sizes =
     product.available_sizes && product.available_sizes.length > 0
       ? product.available_sizes
+      : isPerfume
+      ? ["30 ml", "50 ml", "100 ml"]
+      : isJewelry
+      ? ["Free Size"]
       : isSaree
       ? ["Free Size (5.5m + 0.8m Blouse)"]
       : isMen
@@ -137,7 +169,41 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
       : ["XS", "S", "M", "L", "XL", "XXL", "XXXL"];
 
   // Default specifications adapted to category
-  const defaultSpecifications = isSaree
+  const defaultSpecifications = isPerfume
+    ? {
+        fabric: "Eau de Parfum (20% Fragrance Oil Concentration)",
+        work: "Small-Batch Macerated Botanical Extract",
+        pattern: "Warm Woody & Floral Oriental",
+        fit: "8–12 Hours Wear · Moderate to Strong Projection",
+        occasion: "Evening Receptions, Weddings, Festive Soirées",
+        set_includes: "1 Faceted Glass Flacon in Luxury Keepsake Box",
+        product_length: "Shelf Life: 36 Months from Manufacturing",
+        care_instructions: "Store upright in a cool, dark place away from direct sunlight and heat.",
+        fragrance_family: "Amber · Sandalwood · Saffron",
+        concentration: "Eau de Parfum (EDP)",
+        top_notes: "Kashmiri Saffron, Bergamot, Cardamom",
+        heart_notes: "Kannauj Rose, Jasmine Sambac",
+        base_notes: "Mysore Sandalwood, Aged Oud, White Musk",
+        longevity: "8–12 Hours on Skin · 24 Hours on Fabric",
+        volume: available_sizes.join(" / "),
+        surface_only: true,
+      }
+    : isJewelry
+    ? {
+        fabric: "Hand-Forged Brass & Copper Alloy",
+        work: "Hand-Set Kundan, Uncut Polki & Meenakari Enamel",
+        pattern: "Heritage Royal Temple & Bridal Motif",
+        fit: "Ergonomic Balanced Weight with Adjustable Cord / Clasp",
+        occasion: "Bridal Ceremonies, Sangeet, Festive Celebrations",
+        set_includes: "1 Curated Jewelry Piece + Velvet Storage Box + Care Card",
+        product_length: "Adjustable Fit · Handcrafted Artisan Finish",
+        care_instructions: "Store dry in airtight zip pouch inside velvet box. Avoid water & perfume.",
+        base_metal: "Lead-Free Brass Alloy",
+        plating: "22k Antique Matte Gold Plating",
+        stone_type: "Uncut Kundan & Freshwater Pearls",
+        closure_type: "Adjustable Dori / Push-Back Studs",
+      }
+    : isSaree
     ? {
         fabric: "Pure Handloom Silk & Chanderi Zari Blend",
         work: "Intricate Antique Gold Zari Kadhwa Weave & Handcrafted Border",
@@ -206,7 +272,21 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
     ...(product.weave ? { work: product.weave } : {}),
   };
 
-  const wash_care_bullets = isSaree
+  const wash_care_bullets = isPerfume
+    ? [
+        "Store upright in a cool, dry place away from direct sunlight and heat.",
+        "Apply to pulse points (wrists, neck, behind ears) from 15 cm away; avoid rubbing.",
+        "Never spray directly onto delicate zari silk sarees or light-coloured embroidery.",
+        "Flammable liquid — keep away from open flames and high temperatures.",
+      ]
+    : isJewelry
+    ? [
+        "Put jewelry on last—after applying perfumes, lotions, and hairspray.",
+        "Keep away from water, sweat, and harsh household chemicals.",
+        "Gently wipe with a soft, dry microfibre cloth after every wear.",
+        "Store individually in an airtight zip pouch inside your AVSARAA velvet box.",
+      ]
+    : isSaree
     ? [
         "Dry clean strictly recommended to preserve genuine zari thread shine.",
         "Never spray perfumes or alcohol-based fragrances directly onto zari.",
@@ -220,7 +300,11 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
         "Warm iron on reverse side to maintain fabric texture.",
       ];
 
-  const defaultClusterOrigin = isSaree
+  const defaultClusterOrigin = isPerfume
+    ? "Kannauj Botanical Distillery & Fragrance Atelier"
+    : isJewelry
+    ? "Jaipur Kundan & Heritage Karigar Guild"
+    : isSaree
     ? "Artisan Zari Guild & Varanasi Weaving Cluster"
     : isMen
     ? "Gujarat Raw Silk Studio, India"
@@ -233,7 +317,7 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
     (typeof product.specifications?.cluster_origin === "string" ? product.specifications.cluster_origin : undefined) ||
     defaultClusterOrigin;
 
-  const artisan_hours = isSaree ? 128 : isCoord ? 48 : isMen ? 56 : 64;
+  const artisan_hours = isPerfume ? 36 : isJewelry ? 42 : isSaree ? 128 : isCoord ? 48 : isMen ? 56 : 64;
 
   const color_variants: ColorVariant[] =
     product.color_variants && product.color_variants.length > 0

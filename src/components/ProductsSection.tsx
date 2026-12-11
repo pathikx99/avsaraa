@@ -9,6 +9,7 @@ import { Product, ProductCategory, OCCASIONS_LIST } from "@/types/product";
 import {
   productMatchesCategory,
   getProductCategories,
+  isWomenApparelProduct,
   productMatchesOccasion,
   getOccasionTitleBySlug,
   normalizeOccasionSlug,
@@ -22,11 +23,13 @@ import ProductCard from "./home/ProductCard";
 import { useAccessibleDialog } from "@/hooks/useAccessibleDialog";
 
 export type ProductDisplayCategory = ProductCategory | "ALL" | "Under ₹1,299";
+export type SectionScope = "women" | "mens" | "perfumes" | "jewelry";
 type PriceBracket = "all" | "under-1299" | "1300-4999" | "5000-14999" | "15000-plus";
 
 interface ProductsSectionProps {
   initialCategory?: ProductDisplayCategory;
   initialMaxPrice?: number | null;
+  sectionScope?: SectionScope;
   showHeader?: boolean;
 }
 
@@ -35,6 +38,7 @@ const DEFAULT_FALLBACK_IMAGE = "/images/saree_model_hero.jpg";
 export default function ProductsSection({
   initialCategory = "ALL",
   initialMaxPrice = null,
+  sectionScope = "women",
   showHeader = true,
 }: ProductsSectionProps) {
   const router = useRouter();
@@ -67,6 +71,14 @@ export default function ProductsSection({
         derivedCategory = "Sarees";
       } else if (normalized.includes("dress")) {
         derivedCategory = "Dresses";
+      } else if (normalized.includes("co-ord") || normalized.includes("coord")) {
+        derivedCategory = "Co-ords";
+      } else if (normalized.includes("men")) {
+        derivedCategory = "Men's Wear";
+      } else if (normalized.includes("perfume")) {
+        derivedCategory = "Perfumes";
+      } else if (normalized.includes("jewel")) {
+        derivedCategory = "Jewelry";
       } else if (normalized.includes("new")) {
         derivedCategory = "New Arrivals";
       } else if (normalized.includes("occasion")) {
@@ -173,29 +185,43 @@ export default function ProductsSection({
     };
   }, []);
 
+  const scopedProducts = useMemo(() => {
+    if (sectionScope === "mens") {
+      return products.filter((p) => productMatchesCategory(p, "Men's Wear"));
+    }
+    if (sectionScope === "perfumes") {
+      return products.filter((p) => productMatchesCategory(p, "Perfumes"));
+    }
+    if (sectionScope === "jewelry") {
+      return products.filter((p) => productMatchesCategory(p, "Jewelry"));
+    }
+    return products.filter((p) => isWomenApparelProduct(p));
+  }, [products, sectionScope]);
+
   const categoriesList: ProductDisplayCategory[] = [
     "ALL",
     "Sarees",
     "Dresses",
+    "Co-ords",
     "Under ₹1,299",
     "New Arrivals",
     "Occasion Wear",
   ];
 
-  // Dynamically derive unique fabric options from catalog
+  // Dynamically derive unique fabric / material options from scoped catalog
   const fabricOptions = useMemo(() => {
     const set = new Set<string>();
-    products.forEach((p) => {
+    scopedProducts.forEach((p) => {
       if (p.fabric && p.fabric.trim()) {
         set.add(p.fabric.trim());
       }
     });
     return Array.from(set).sort();
-  }, [products]);
+  }, [scopedProducts]);
 
   // Filter & Sort
   const processedProducts = useMemo(() => {
-    let result = [...products];
+    let result = [...scopedProducts];
 
     if (activeCategory === "Under ₹1,299") {
       result = result.filter((p) => p.price <= 1299);
@@ -260,7 +286,7 @@ export default function ProductsSection({
     }
 
     return result;
-  }, [products, activeCategory, activeOccasion, activeMaxPrice, priceBracket, selectedFabric, inStockOnly, searchQuery, sortBy]);
+  }, [scopedProducts, activeCategory, activeOccasion, activeMaxPrice, priceBracket, selectedFabric, inStockOnly, searchQuery, sortBy]);
 
   const activeFacetCount =
     (activeOccasion ? 1 : 0) +
@@ -272,22 +298,36 @@ export default function ProductsSection({
   const clearAllFilters = () => {
     setActiveOccasion(null);
     setActiveMaxPrice(null);
-    setActiveCategory("ALL");
+    setActiveCategory(sectionScope === "women" ? "ALL" : initialCategory);
     setPriceBracket("all");
     setSelectedFabric("all");
     setInStockOnly(false);
     setSearchQuery("");
-    router.replace("/products", { scroll: false });
+    const basePath =
+      sectionScope === "mens"
+        ? "/mens"
+        : sectionScope === "perfumes"
+        ? "/perfumes"
+        : sectionScope === "jewelry"
+        ? "/jewelry"
+        : "/products";
+    router.replace(basePath, { scroll: false });
+  };
+
+  const getDefaultSizesForProduct = (product: Product): string[] => {
+    if (product.available_sizes && product.available_sizes.length > 0) {
+      return product.available_sizes;
+    }
+    if (product.category === "Sarees") return ["Free Size (5.5m + 0.8m Blouse)"];
+    if (product.category === "Men's Wear") return ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"];
+    if (product.category === "Perfumes") return ["50 ml", "100 ml"];
+    if (product.category === "Jewelry") return ["Free Size"];
+    return ["XS", "S", "M", "L", "XL"];
   };
 
   const openQuickView = (product: Product) => {
     const colors = product.color_variants || [];
-    const sizes =
-      product.available_sizes && product.available_sizes.length > 0
-        ? product.available_sizes
-        : product.category === "Sarees"
-        ? ["Free Size (5.5m + 0.8m Blouse)"]
-        : ["XS", "S", "M", "L", "XL"];
+    const sizes = getDefaultSizesForProduct(product);
     setSelectedProduct(product);
     setQuickViewColor(colors.length === 1 ? colors[0].name : "");
     setQuickViewSize(sizes.length === 1 ? sizes[0] : "");
@@ -364,21 +404,22 @@ export default function ProductsSection({
           </div>
         )}
 
-        {/* 1. Category Tabs Bar */}
-        <div className="category-strip-wrap" style={{ marginBottom: "18px", position: "relative" }}>
-          <div className="category-scroll-strip" role="tablist" aria-label="Product Categories">
-            {categoriesList.map((cat) => {
-              const isActive = activeCategory === cat;
-              const count =
-                cat === "ALL"
-                  ? products.length
-                  : cat === "Under ₹1,299"
-                  ? products.filter((p) => p.price <= 1299).length
-                  : cat === "New Arrivals"
-                  ? Math.min(20, products.length)
-                  : cat === "Occasion Wear"
-                  ? products.filter((p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)).length
-                  : products.filter((p) => productMatchesCategory(p, cat)).length;
+        {/* 1. Category Tabs Bar (Women's Apparel sections only) */}
+        {sectionScope === "women" && (
+          <div className="category-strip-wrap" style={{ marginBottom: "18px", position: "relative" }}>
+            <div className="category-scroll-strip" role="tablist" aria-label="Product Categories">
+              {categoriesList.map((cat) => {
+                const isActive = activeCategory === cat;
+                const count =
+                  cat === "ALL"
+                    ? scopedProducts.length
+                    : cat === "Under ₹1,299"
+                    ? scopedProducts.filter((p) => p.price <= 1299).length
+                    : cat === "New Arrivals"
+                    ? Math.min(20, scopedProducts.length)
+                    : cat === "Occasion Wear"
+                    ? scopedProducts.filter((p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)).length
+                    : scopedProducts.filter((p) => productMatchesCategory(p, cat)).length;
               return (
                 <button
                   key={cat}
@@ -426,8 +467,9 @@ export default function ProductsSection({
                 </button>
               );
             })}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 2. Search, Filter Toggle & Sort Bar */}
         <div
@@ -463,7 +505,15 @@ export default function ProductsSection({
               name="catalog-search"
               aria-label="Search catalog"
               type="text"
-              placeholder="Search weaves, silks, drapes..."
+              placeholder={
+                sectionScope === "perfumes"
+                  ? "Search attars, oud, saffron, EDP..."
+                  : sectionScope === "jewelry"
+                  ? "Search kundan, polki, jhumkas, chokers..."
+                  : sectionScope === "mens"
+                  ? "Search raw silk kurtas, Nehru jackets..."
+                  : "Search weaves, silks, drapes..."
+              }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               style={{
@@ -488,7 +538,7 @@ export default function ProductsSection({
           {/* Right Controls: Filters Toggle + Result Count + Sort */}
           <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "12px", color: "#6A584B", fontWeight: 500 }}>
-              Showing <strong style={{ color: "#261B13" }}>{processedProducts.length}</strong> of {products.length}
+              Showing <strong style={{ color: "#261B13" }}>{processedProducts.length}</strong> of {scopedProducts.length}
             </span>
 
             <button
@@ -621,10 +671,10 @@ export default function ProductsSection({
               </select>
             </div>
 
-            {fabricOptions.length > 0 && (
+            {fabricOptions.length > 0 && sectionScope !== "perfumes" && (
               <div>
                 <label htmlFor="filter-fabric" style={{ display: "block", fontSize: "11px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#5A4535", marginBottom: "6px" }}>
-                  Fabric &amp; Weave
+                  {sectionScope === "jewelry" ? "Base Metal & Finish" : "Fabric & Weave"}
                 </label>
                 <select
                   id="filter-fabric"
@@ -640,7 +690,7 @@ export default function ProductsSection({
                     color: "#261B13",
                   }}
                 >
-                  <option value="all">All Fabrics</option>
+                  <option value="all">{sectionScope === "jewelry" ? "All Metals" : "All Fabrics"}</option>
                   {fabricOptions.map((fab) => (
                     <option key={fab} value={fab}>
                       {fab}
@@ -1139,7 +1189,12 @@ export default function ProductsSection({
                   {selectedProduct.color_variants && selectedProduct.color_variants.length > 0 && (
                     <div style={{ marginBottom: "14px" }}>
                       <div style={{ fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                        Shade: <span style={{ fontWeight: 400, color: "#6A584B" }}>{quickViewColor}</span>
+                        {selectedProduct.category === "Perfumes"
+                          ? "Edition:"
+                          : selectedProduct.category === "Jewelry"
+                          ? "Finish:"
+                          : "Shade:"}{" "}
+                        <span style={{ fontWeight: 400, color: "#6A584B" }}>{quickViewColor}</span>
                       </div>
                       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                         {selectedProduct.color_variants.map((v) => {
@@ -1182,15 +1237,11 @@ export default function ProductsSection({
                   {/* Quick Size Selector */}
                   <div style={{ marginBottom: "14px" }}>
                     <div style={{ fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                      Size: <span style={{ fontWeight: 400, color: "#6A584B" }}>{quickViewSize}</span>
+                      {selectedProduct.category === "Perfumes" ? "Volume:" : "Size:"}{" "}
+                      <span style={{ fontWeight: 400, color: "#6A584B" }}>{quickViewSize}</span>
                     </div>
                     <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                      {(selectedProduct.available_sizes && selectedProduct.available_sizes.length > 0
-                        ? selectedProduct.available_sizes
-                        : selectedProduct.category === "Sarees"
-                        ? ["Free Size (5.5m + 0.8m Blouse)"]
-                        : ["XS", "S", "M", "L", "XL"]
-                      ).map((sz) => {
+                      {getDefaultSizesForProduct(selectedProduct).map((sz) => {
                         const active = quickViewSize === sz;
                         return (
                           <button

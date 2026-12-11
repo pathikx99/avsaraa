@@ -33,10 +33,17 @@ const ANNOUNCEMENTS = [
 const QUICK_SEARCH_TERMS = [
   "Banarasi Silk",
   "Organza",
-  "Chanderi",
   "Sarees",
   "Dresses",
-  "Everyday",
+  "Men's Kurtas",
+  "Perfumes",
+  "Jewelry",
+];
+
+const SECONDARY_SECTION_LINKS = [
+  { label: "Men's Section", subtitle: "Kurtas & Ceremonial Silks", href: "/mens" },
+  { label: "Perfumes", subtitle: "Attars & Fine Fragrances", href: "/perfumes" },
+  { label: "Jewelry", subtitle: "Kundan, Polki & Bridal Sets", href: "/jewelry" },
 ];
 
 interface HeaderProps {
@@ -54,6 +61,10 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
   const { totalWishlist } = useWishlist();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [moreMenuOpenPath, setMoreMenuOpenPath] = useState<string | null>(null);
+  const isMoreOpen = moreMenuOpenPath === pathname;
+  const setIsMoreOpen = (open: boolean) => setMoreMenuOpenPath(open ? pathname : null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [searchOpenPath, setSearchOpenPath] = useState<string | null>(null);
   const isSearchOpen = searchOpenPath === pathname;
   const setIsSearchOpen = (open: boolean) => setSearchOpenPath(open ? pathname : null);
@@ -84,6 +95,28 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
     currentCategory?.toLowerCase().includes("dress") &&
     !isUnder1299Active;
   const isStoryActive = pathname === "/about";
+  const isMoreSectionActive =
+    pathname.startsWith("/mens") ||
+    pathname.startsWith("/perfumes") ||
+    pathname.startsWith("/jewelry");
+
+  useEffect(() => {
+    if (!isMoreOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpenPath(null);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpenPath(null);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [isMoreOpen]);
 
   useEffect(() => {
     const syncUser = () => {
@@ -166,7 +199,15 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
 
   const handleQuickTagClick = (term: string) => {
     setSearchQuery(term);
-    router.push(`/products?search=${encodeURIComponent(term)}`);
+    if (term === "Men's Kurtas") {
+      router.push("/mens");
+    } else if (term === "Perfumes") {
+      router.push("/perfumes");
+    } else if (term === "Jewelry") {
+      router.push("/jewelry");
+    } else {
+      router.push(`/products?search=${encodeURIComponent(term)}`);
+    }
     setIsSearchOpen(false);
   };
 
@@ -267,6 +308,89 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
               <Link href="/about" className={`luxury-nav-link ${isStoryActive ? "active" : ""}`}>
                 Our Story
               </Link>
+              <div
+                ref={moreMenuRef}
+                style={{ position: "relative", display: "inline-flex", alignItems: "center" }}
+                onMouseEnter={() => setIsMoreOpen(true)}
+                onMouseLeave={() => setIsMoreOpen(false)}
+              >
+                <button
+                  type="button"
+                  onClick={() => setIsMoreOpen(true)}
+                  aria-haspopup="menu"
+                  aria-expanded={isMoreOpen}
+                  className={`luxury-nav-link ${isMoreSectionActive ? "active" : ""}`}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    padding: "4px 2px",
+                    fontFamily: "inherit",
+                  }}
+                >
+                  <span>More</span>
+                  <span style={{ fontSize: "9px", transition: "transform 0.2s ease", transform: isMoreOpen ? "rotate(180deg)" : "none" }}>
+                    ▾
+                  </span>
+                </button>
+                {isMoreOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Other Sections"
+                    style={{
+                      position: "absolute",
+                      top: "calc(100% + 8px)",
+                      left: 0,
+                      minWidth: "240px",
+                      backgroundColor: "#FAF7F2",
+                      border: "1px solid rgba(197, 160, 89, 0.45)",
+                      borderRadius: "14px",
+                      boxShadow: "0 14px 36px rgba(26, 18, 12, 0.16)",
+                      padding: "8px",
+                      zIndex: 140,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: "9.5px",
+                        fontWeight: 700,
+                        letterSpacing: "0.14em",
+                        textTransform: "uppercase",
+                        color: "#866951",
+                        padding: "6px 10px 4px 10px",
+                      }}
+                    >
+                      ✦ Other Sections
+                    </div>
+                    {SECONDARY_SECTION_LINKS.map((sec) => (
+                      <Link
+                        key={sec.href}
+                        href={sec.href}
+                        role="menuitem"
+                        onClick={() => setMoreMenuOpenPath(null)}
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          padding: "9px 10px",
+                          borderRadius: "10px",
+                          textDecoration: "none",
+                          backgroundColor: pathname.startsWith(sec.href) ? "rgba(197, 160, 89, 0.14)" : "transparent",
+                        }}
+                      >
+                        <span style={{ fontSize: "12.5px", fontWeight: 600, color: "#261B13" }}>
+                          {sec.label}
+                        </span>
+                        <span style={{ fontSize: "11px", color: "#6E5B4E" }}>
+                          {sec.subtitle}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
             </nav>
           </div>
 
@@ -398,7 +522,7 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Banarasi, Organza, Silk Sarees, Anarkalis..."
+                placeholder="Search Sarees, Dresses, Men's Kurtas, Perfumes, Jewelry..."
                 style={{
                   flex: 1,
                   height: "38px",

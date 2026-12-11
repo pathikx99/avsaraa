@@ -38,11 +38,17 @@ export default function NavigationDrawer({
 
   const categories = [
     { label: "HOME", subtitle: "Bespoke Sanctuary & Highlights", href: "/" },
-    { label: "ALL PRODUCTS", subtitle: "Full Handcrafted Catalog", href: "/products" },
+    { label: "WOMEN'S APPAREL", subtitle: "Full Handcrafted Women's Catalog", href: "/products" },
     { label: "UP TO ₹1,299 EDIT", subtitle: "Daily Wear Kurtas & Stoles", href: "/products?maxPrice=1299" },
     { label: "SAREES", subtitle: "Banarasi & Organza Weaves", href: "/products?category=Sarees" },
     { label: "DRESSES", subtitle: "Anarkalis & Chanderi Sets", href: "/products?category=Dresses" },
     { label: "OCCASION WEAR", subtitle: "Bridal Zari & Heavy Drapes", href: "/products?category=Occasion%20Wear" },
+  ];
+
+  const secondarySections = [
+    { label: "MEN'S SECTION", subtitle: "Raw Silk Kurtas & Ceremonial Sets", href: "/mens" },
+    { label: "PERFUMES", subtitle: "Artisanal Attars & Fine Fragrances", href: "/perfumes" },
+    { label: "JEWELRY", subtitle: "Heritage Kundan, Polki & Silver", href: "/jewelry" },
   ];
 
   return (
@@ -195,6 +201,60 @@ export default function NavigationDrawer({
                 </span>
                 <span style={{ fontSize: "11px", color: "#8E7D70" }}>
                   {cat.subtitle}
+                </span>
+              </div>
+              <span style={{ color: "#C5A059", fontSize: "16px", fontWeight: 700 }}>›</span>
+            </Link>
+          ))}
+        </nav>
+
+        {/* 1B. OTHER SECTIONS (Secondary Verticals) */}
+        <div style={{ marginTop: "18px", marginBottom: "8px", position: "relative", zIndex: 1 }}>
+          <span
+            className="luxury-badge"
+            style={{
+              fontSize: "9.5px",
+              padding: "3px 10px",
+              backgroundColor: "rgba(197, 160, 89, 0.12)",
+              color: "#866951",
+              border: "1px solid rgba(197, 160, 89, 0.35)",
+            }}
+          >
+            ✦ OTHER SECTIONS ✦
+          </span>
+        </div>
+
+        <nav aria-label="Other Sections" style={{ display: "flex", flexDirection: "column", position: "relative", zIndex: 1 }}>
+          {secondarySections.map((sec) => (
+            <Link
+              key={sec.label}
+              href={sec.href}
+              onClick={onClose}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "12px 8px",
+                borderBottom: "1px solid #EFE6DC",
+                borderRadius: "8px",
+                transition: "background-color 0.2s ease",
+              }}
+            >
+              <div>
+                <span
+                  style={{
+                    display: "block",
+                    fontSize: "13px",
+                    fontFamily: "var(--font-serif), Georgia, serif",
+                    letterSpacing: "0.12em",
+                    color: "#261B13",
+                    fontWeight: 600,
+                  }}
+                >
+                  {sec.label}
+                </span>
+                <span style={{ fontSize: "11px", color: "#8E7D70" }}>
+                  {sec.subtitle}
                 </span>
               </div>
               <span style={{ color: "#C5A059", fontSize: "16px", fontWeight: 700 }}>›</span>

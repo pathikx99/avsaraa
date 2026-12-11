@@ -154,39 +154,68 @@ export async function POST(
       );
     }
 
-    // Validate live stock for requested replacement colour/size when product_id exists
-    if (targetItem?.product_id && (cleanColor || cleanSize)) {
+    // Validate live stock & hygiene eligibility for requested replacement colour/size when product_id exists
+    if (targetItem?.product_id) {
       const { data: prod } = await supabase
         .from("products")
-        .select("id, name, price, stock_count, publish_status, available_sizes, color_variants, specifications")
+        .select("id, name, category, price, stock_count, publish_status, available_sizes, color_variants, specifications")
         .eq("id", targetItem.product_id)
         .maybeSingle();
 
       if (prod) {
-        const variantCheck = validateProductVariantForCheckout(prod as DbProductForCheckout, {
-          color: cleanColor || targetItem.color || undefined,
-          size: cleanSize || targetItem.size || undefined,
-          quantity: Number(targetItem.quantity || 1),
-        });
-        if (!variantCheck.valid) {
+        const isDamageReason = /damaged|defective|wrong/i.test(reason);
+        const specs = (prod.specifications || {}) as Record<string, unknown>;
+        const isPerfume = prod.category === "Perfumes";
+        const isPiercedJewelry =
+          prod.category === "Jewelry" &&
+          (Boolean(specs.pierced_hygiene) || /earring|jhumka|stud|chandbali/i.test(String(prod.name || "")));
+
+        if (!isDamageReason && isPerfume) {
           return NextResponse.json(
             {
               success: false,
-              message: variantCheck.error || "Selected replacement colour or size is currently out of stock.",
+              message: "Opened or unsealed perfumes cannot be exchanged for scent or volume preference. For transit leakage or damage, please select 'Damaged or defective item received'.",
             },
             { status: 400 }
           );
         }
-        const paidUnitPrice = Number(targetItem.unit_price || 0);
-        const replacementUnitPrice = Number(variantCheck.unitPrice ?? prod.price ?? paidUnitPrice);
-        if (paidUnitPrice > 0 && replacementUnitPrice > paidUnitPrice) {
+
+        if (!isDamageReason && isPiercedJewelry) {
           return NextResponse.json(
             {
               success: false,
-              message: `Direct exchanges apply only to equal or lower priced variants (₹${paidUnitPrice} paid vs ₹${replacementUnitPrice} selected). Please contact concierge support.`,
+              message: "Pierced earrings and ear ornaments are non-exchangeable for hygiene reasons unless received damaged or incorrect.",
             },
             { status: 400 }
           );
+        }
+
+        if (cleanColor || cleanSize) {
+          const variantCheck = validateProductVariantForCheckout(prod as DbProductForCheckout, {
+            color: cleanColor || targetItem.color || undefined,
+            size: cleanSize || targetItem.size || undefined,
+            quantity: Number(targetItem.quantity || 1),
+          });
+          if (!variantCheck.valid) {
+            return NextResponse.json(
+              {
+                success: false,
+                message: variantCheck.error || "Selected replacement colour or size is currently out of stock.",
+              },
+              { status: 400 }
+            );
+          }
+          const paidUnitPrice = Number(targetItem.unit_price || 0);
+          const replacementUnitPrice = Number(variantCheck.unitPrice ?? prod.price ?? paidUnitPrice);
+          if (paidUnitPrice > 0 && replacementUnitPrice > paidUnitPrice) {
+            return NextResponse.json(
+              {
+                success: false,
+                message: `Direct exchanges apply only to equal or lower priced variants (₹${paidUnitPrice} paid vs ₹${replacementUnitPrice} selected). Please contact concierge support.`,
+              },
+              { status: 400 }
+            );
+          }
         }
       }
     }

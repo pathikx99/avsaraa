@@ -1,6 +1,6 @@
 import { unstable_cache } from "next/cache";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { normalizeProducts } from "@/lib/productUtils";
+import { isWomenApparelProduct, normalizeProducts } from "@/lib/productUtils";
 import { Product } from "@/types/product";
 import { sortProductsByShowcase, getShowcaseOrderedIdsFromDb } from "@/lib/showcaseOrderManager";
 
@@ -48,7 +48,7 @@ export async function getHomeShowcaseSlices(): Promise<{
   newArrivals: Product[];
   bestsellers: Product[];
 }> {
-  const all = await getPublishedCatalog();
+  const all = (await getPublishedCatalog()).filter((p) => isWomenApparelProduct(p));
   const newArrivals = [...all]
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     .slice(0, 8);

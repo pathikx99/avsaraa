@@ -968,11 +968,22 @@ a {
 @media (min-width: 1140px) {
   .header-brand-logo .avsaraa-wordmark-img,
   .header-logo-link .avsaraa-wordmark-img {
-    width: 162px !important;
-    max-width: 162px !important;
+    width: 148px !important;
+    max-width: 148px !important;
   }
   .header-col-center {
-    padding: 0 18px;
+    padding: 0 12px;
+  }
+}
+
+@media (min-width: 1320px) {
+  .header-brand-logo .avsaraa-wordmark-img,
+  .header-logo-link .avsaraa-wordmark-img {
+    width: 160px !important;
+    max-width: 160px !important;
+  }
+  .header-col-center {
+    padding: 0 16px;
   }
 }
 
@@ -1092,8 +1103,13 @@ a {
 .desktop-nav-links {
   display: flex;
   align-items: center;
-  gap: clamp(12px, 1.35vw, 24px);
-  margin-left: 4px;
+  gap: clamp(8px, 0.95vw, 16px);
+  margin-left: 0;
+}
+
+.desktop-nav-links .luxury-nav-link {
+  font-size: clamp(10.5px, 0.85vw, 11.5px);
+  letter-spacing: 0.08em;
 }
 
 .header-desktop-nav {

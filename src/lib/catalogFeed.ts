@@ -42,6 +42,8 @@ const GOOGLE_CATEGORY_MAP: Record<string, string> = {
   Dresses: "Apparel & Accessories > Clothing > Dresses",
   "Co-ords": "Apparel & Accessories > Clothing > Outfits",
   "Men's Wear": "Apparel & Accessories > Clothing > Shirts & Tops",
+  Perfumes: "Health & Beauty > Personal Care > Cosmetics > Perfume & Cologne",
+  Jewelry: "Apparel & Accessories > Jewelry",
   "New Arrivals": "Apparel & Accessories > Clothing",
   "Occasion Wear": "Apparel & Accessories > Clothing > Traditional & Ceremonial Clothing",
 };
@@ -51,6 +53,8 @@ const DEFAULT_HSN_MAP: Record<string, string> = {
   Dresses: "6204",
   "Co-ords": "6204",
   "Men's Wear": "6205",
+  Perfumes: "3303",
+  Jewelry: "7117",
   "New Arrivals": "6204",
   "Occasion Wear": "6204",
 };
@@ -161,7 +165,12 @@ export function expandCatalogRows(
       DEFAULT_HSN_MAP[product.category] ||
       "6204";
     const origin = product.country_of_origin || "India";
-    const gender: "female" | "male" | "unisex" = product.category === "Men's Wear" ? "male" : "female";
+    const gender: "female" | "male" | "unisex" =
+      product.category === "Men's Wear"
+        ? "male"
+        : product.category === "Perfumes" || product.category === "Jewelry"
+        ? "unisex"
+        : "female";
     const description = buildFallbackDescription(product);
     const promoTag =
       (product.occasion_tags && product.occasion_tags[0]) ||
@@ -182,6 +191,10 @@ export function expandCatalogRows(
         ? `${product.shipping_weight_grams || product.weight_grams} g`
         : product.category === "Sarees"
         ? "650 g"
+        : product.category === "Perfumes"
+        ? "280 g"
+        : product.category === "Jewelry"
+        ? "180 g"
         : "500 g";
 
     const colors =
@@ -468,7 +481,15 @@ export function buildMarketplaceCsvExport(
           r.brand,
           r.title,
           r.description,
-          r.product_type === "Sarees" ? "saree" : r.product_type === "Men's Wear" ? "kurta" : "dress",
+          r.product_type === "Sarees"
+            ? "saree"
+            : r.product_type === "Men's Wear"
+            ? "kurta"
+            : r.product_type === "Perfumes"
+            ? "perfume"
+            : r.product_type === "Jewelry"
+            ? "jewelry"
+            : "dress",
           r.selling_price_numeric.toFixed(2),
           r.sale_price ? r.selling_price_numeric.toFixed(2) : "",
           r.mrp_numeric.toFixed(2),
@@ -477,7 +498,7 @@ export function buildMarketplaceCsvExport(
           r.size,
           r.material,
           r.pattern,
-          r.gender === "male" ? "Mens" : "Womens",
+          r.gender === "male" ? "Mens" : r.gender === "unisex" ? "Unisex" : "Womens",
           r.custom_label_1,
           r.custom_label_2,
           r.raw_image_links[0] || "",
@@ -527,7 +548,7 @@ export function buildMarketplaceCsvExport(
           r.product_type,
           r.title,
           r.description,
-          r.gender === "male" ? "Men" : "Women",
+          r.gender === "male" ? "Men" : r.gender === "unisex" ? "Unisex" : "Women",
           r.size,
           r.color,
           r.material,

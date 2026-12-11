@@ -5,8 +5,8 @@
 export const FREE_DELIVERY_THRESHOLD = Number.POSITIVE_INFINITY; // Automatic free shipping disabled; requires free-shipping promo code
 export const STANDARD_COURIER_FEE = 250;
 export const COD_SURCHARGE = 20;
-export const GST_RATE = 0.05; // 5% inclusive GST
-export const VALID_GST_RATES = [0, 2.5, 5, 9, 18] as const;
+export const GST_RATE = 0.05; // Default 5% inclusive GST for apparel
+export const VALID_GST_RATES = [0, 2.5, 3, 5, 9, 12, 18] as const;
 
 /**
  * Validates Indian 6-digit pincode format (100000 to 999999, Pan-India delivery).
@@ -105,6 +105,89 @@ export function computeChargeableWeight(
   return Math.max(dead, vol);
 }
 
+export interface GstLineItem {
+  lineTotal: number;
+  gstRate?: number | null;
+}
+
+/**
+ * Resolves the applicable GST percentage for a product based on explicit gst_rate,
+ * specifications.gst_rate, or category default (18% Perfumes, 3% Jewelry, 5% Apparel).
+ */
+export function resolveProductGstRate(product?: {
+  category?: string | null;
+  gst_rate?: number | null;
+  specifications?: Record<string, unknown> | null;
+}): number {
+  if (product && typeof product.gst_rate === "number" && Number.isFinite(product.gst_rate) && product.gst_rate >= 0) {
+    return product.gst_rate;
+  }
+  const specRate = product?.specifications && typeof product.specifications === "object"
+    ? (product.specifications as Record<string, unknown>).gst_rate
+    : undefined;
+  if (typeof specRate === "number" && Number.isFinite(specRate) && specRate >= 0) {
+    return specRate;
+  }
+  if (product?.category === "Perfumes") return 18;
+  if (product?.category === "Jewelry") return 3;
+  return 5;
+}
+
+/**
+ * Computes inclusive GST across a potentially mixed-rate cart (e.g., 5% apparel, 18% perfumes, 3% jewelry),
+ * allocating order-level discounts proportionally across item subtotals before calculating tax.
+ */
+export function calculateMixedCartInclusiveGst(
+  items: GstLineItem[],
+  discountAmount = 0
+): {
+  taxableAmount: number;
+  gstAmount: number;
+  effectiveRateLabel: string;
+} {
+  const validItems = items
+    .map((item) => ({
+      lineTotal: Math.max(0, Number(item.lineTotal) || 0),
+      gstRate:
+        typeof item.gstRate === "number" && Number.isFinite(item.gstRate) && item.gstRate >= 0
+          ? item.gstRate
+          : 5,
+    }))
+    .filter((item) => item.lineTotal > 0);
+
+  if (validItems.length === 0) {
+    return { taxableAmount: 0, gstAmount: 0, effectiveRateLabel: "5%" };
+  }
+
+  const grossSubtotal = validItems.reduce((sum, item) => sum + item.lineTotal, 0);
+  const cappedDiscount = Math.min(grossSubtotal, Math.max(0, Number(discountAmount) || 0));
+  const netRatio = grossSubtotal > 0 ? Math.max(0, (grossSubtotal - cappedDiscount) / grossSubtotal) : 1;
+
+  let totalGst = 0;
+  let totalTaxable = 0;
+  const distinctRates = new Set<number>();
+
+  for (const item of validItems) {
+    distinctRates.add(item.gstRate);
+    const netLineAmount = item.lineTotal * netRatio;
+    const { gstAmount, taxableAmount } = computeInclusiveGst(netLineAmount, item.gstRate);
+    totalGst += gstAmount;
+    totalTaxable += taxableAmount;
+  }
+
+  totalGst = Math.round(totalGst * 100) / 100;
+  totalTaxable = Math.round((grossSubtotal - cappedDiscount - totalGst) * 100) / 100;
+  const rateArray = Array.from(distinctRates).sort((a, b) => a - b);
+  const effectiveRateLabel =
+    rateArray.length === 1 ? `${rateArray[0]}%` : "Mixed (Category GST)";
+
+  return {
+    taxableAmount: Math.max(0, totalTaxable),
+    gstAmount: totalGst,
+    effectiveRateLabel,
+  };
+}
+
 /**
  * Comprehensive Order Financial Calculation
  */
@@ -113,6 +196,7 @@ export function calculateOrderTotals(params: {
   discountAmount?: number;
   paymentMethod: string;
   customShippingFee?: number;
+  gstItems?: GstLineItem[];
 }): {
   subtotal: number;
   discountAmount: number;
@@ -123,6 +207,7 @@ export function calculateOrderTotals(params: {
   totalAmount: number;
   gstAmount: number;
   taxableAmount: number;
+  effectiveGstLabel?: string;
 } {
   const subtotal = Math.max(0, Number(params.subtotal) || 0);
   const discountAmount = Math.min(subtotal, Math.max(0, Number(params.discountAmount) || 0));
@@ -138,7 +223,10 @@ export function calculateOrderTotals(params: {
   const codSurcharge = computeCodSurcharge(params.paymentMethod);
   const totalAmount = Math.max(0, discountedSubtotal + shippingFee + codSurcharge);
 
-  const { gstAmount, taxableAmount } = computeInclusiveGst(discountedSubtotal);
+  const gstCalc =
+    params.gstItems && params.gstItems.length > 0
+      ? calculateMixedCartInclusiveGst(params.gstItems, discountAmount)
+      : { ...computeInclusiveGst(discountedSubtotal), effectiveRateLabel: "5%" };
 
   return {
     subtotal,
@@ -148,8 +236,9 @@ export function calculateOrderTotals(params: {
     shippingFee,
     codSurcharge,
     totalAmount,
-    gstAmount,
-    taxableAmount,
+    gstAmount: gstCalc.gstAmount,
+    taxableAmount: gstCalc.taxableAmount,
+    effectiveGstLabel: gstCalc.effectiveRateLabel,
   };
 }
 

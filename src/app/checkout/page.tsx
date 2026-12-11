@@ -23,7 +23,7 @@ import {
 } from "@/components/Icons";
 import { AddressSnapshot, PaymentMethod, Order, RazorpayFailureResponse } from "@/types/order";
 import type { User } from "@supabase/supabase-js";
-import { isValidIndianPincode, calculateOrderTotals } from "@/lib/financials";
+import { isValidIndianPincode, calculateOrderTotals, resolveProductGstRate } from "@/lib/financials";
 import { ALL_INDIAN_STATES, lookupPincodeLocally } from "@/lib/pincodeLookup";
 import { normalizePhoneNumber } from "@/lib/phoneUtils";
 
@@ -409,15 +409,19 @@ export default function CheckoutPage() {
 
   const appliedRewardDiscount = redeemPointsEnabled ? maxRedeemablePoints : 0;
 
-  // Comprehensive financials: Dynamic courier fee, ₹500 free threshold, ₹20 COD surcharge, 5% GST
+  // Comprehensive financials: Dynamic courier fee, ₹20 COD surcharge, category-aware inclusive GST
   const preCreditFinancials = useMemo(() => {
     return calculateOrderTotals({
       subtotal,
       discountAmount: discountAmount + appliedRewardDiscount,
       paymentMethod,
       customShippingFee: isFreeDeliveryCoupon ? 0 : undefined,
+      gstItems: cartItems.map((item) => ({
+        lineTotal: item.product.price * item.quantity,
+        gstRate: resolveProductGstRate(item.product),
+      })),
     });
-  }, [subtotal, discountAmount, appliedRewardDiscount, paymentMethod, isFreeDeliveryCoupon]);
+  }, [subtotal, discountAmount, appliedRewardDiscount, paymentMethod, isFreeDeliveryCoupon, cartItems]);
 
   const appliedGiftCardAmount = useMemo(() => {
     if (!appliedGiftCard) return 0;
@@ -2531,7 +2535,7 @@ export default function CheckoutPage() {
                 )}
 
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "#866951" }}>
-                  <span>Inclusive 5% GST</span>
+                  <span>Inclusive {financials.effectiveGstLabel || "5%"} GST</span>
                   <span>
                     ₹{financials.gstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (Included)
                   </span>

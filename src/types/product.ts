@@ -3,6 +3,8 @@ export type ProductCategory =
   | "Dresses"
   | "Co-ords"
   | "Men's Wear"
+  | "Perfumes"
+  | "Jewelry"
   | "New Arrivals"
   | "Occasion Wear";
 
@@ -11,11 +13,33 @@ export const PRODUCT_CATEGORIES: ProductCategory[] = [
   "Dresses",
   "Co-ords",
   "Men's Wear",
+  "Perfumes",
+  "Jewelry",
   "New Arrivals",
   "Occasion Wear",
 ];
 
-export const GST_RATE_OPTIONS = [0, 2.5, 5, 9, 18] as const;
+export const WOMEN_APPAREL_CATEGORIES: ProductCategory[] = [
+  "Sarees",
+  "Dresses",
+  "Co-ords",
+  "New Arrivals",
+  "Occasion Wear",
+];
+
+export const SECONDARY_SECTION_CATEGORIES: ProductCategory[] = [
+  "Men's Wear",
+  "Perfumes",
+  "Jewelry",
+];
+
+export const SECONDARY_SECTION_ROUTES: Record<string, string> = {
+  "Men's Wear": "/mens",
+  Perfumes: "/perfumes",
+  Jewelry: "/jewelry",
+};
+
+export const GST_RATE_OPTIONS = [0, 2.5, 3, 5, 9, 12, 18] as const;
 export type GstRateOption = (typeof GST_RATE_OPTIONS)[number];
 
 export const HSN_CODE_PRESETS: Array<{ code: string; label: string; defaultGst: GstRateOption }> = [
@@ -25,6 +49,9 @@ export const HSN_CODE_PRESETS: Array<{ code: string; label: string; defaultGst: 
   { code: "6204", label: "6204 · Women's Dresses, Suits & Co-ords", defaultGst: 5 },
   { code: "6205", label: "6205 · Men's Kurtas & Shirts", defaultGst: 5 },
   { code: "6211", label: "6211 · Ethnic & Occasion Garments", defaultGst: 5 },
+  { code: "3303", label: "3303 · Perfumes, Attars & Eau de Parfum", defaultGst: 18 },
+  { code: "7113", label: "7113 · Precious Silver & Heritage Jewelry", defaultGst: 3 },
+  { code: "7117", label: "7117 · Imitation & Artisanal Fashion Jewelry", defaultGst: 3 },
 ];
 
 export type OccasionType =

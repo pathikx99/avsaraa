@@ -55,11 +55,36 @@ const SHADE_PRESETS: Array<{ name: string; hex: string; code: string }> = [
   { name: "Antique Gold", hex: "#C5A059", code: "GLD" },
 ];
 
-const SIZE_PRESETS: Array<{ label: string; sizes: string[]; defaultStock: number }> = [
-  { label: "Saree (Free Size)", sizes: ["Free Size"], defaultStock: 10 },
-  { label: "S–XL", sizes: ["S", "M", "L", "XL"], defaultStock: 10 },
-  { label: "XS–XXL", sizes: ["XS", "S", "M", "L", "XL", "XXL"], defaultStock: 10 },
-  { label: "Men's 38–44", sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"], defaultStock: 10 },
+const PERFUME_EDITION_PRESETS: Array<{ name: string; hex: string; code: string }> = [
+  { name: "Eau de Parfum", hex: "#C5A059", code: "EDP" },
+  { name: "Extrait de Parfum", hex: "#5E1914", code: "EXT" },
+  { name: "Pure Attar", hex: "#E09F1F", code: "ATR" },
+  { name: "Gift Coffret", hex: "#261B13", code: "GFT" },
+  { name: "Travel Edition", hex: "#866951", code: "TRV" },
+];
+
+const JEWELRY_FINISH_PRESETS: Array<{ name: string; hex: string; code: string }> = [
+  { name: "22k Antique Gold", hex: "#C5A059", code: "GLD" },
+  { name: "Rose Gold", hex: "#D8A39D", code: "RSG" },
+  { name: "Oxidised Silver", hex: "#A8A9AD", code: "SLV" },
+  { name: "Kundan Pearl", hex: "#F5F1E6", code: "KDN" },
+  { name: "Meenakari Ruby", hex: "#8B0000", code: "RBY" },
+  { name: "Emerald Kundan", hex: "#0F5E3F", code: "EMR" },
+];
+
+type SizePresetGroup = "women" | "mens" | "perfumes" | "jewelry";
+
+const SIZE_PRESETS: Array<{ label: string; sizes: string[]; defaultStock: number; groups: SizePresetGroup[] }> = [
+  { label: "Saree (Free Size)", sizes: ["Free Size"], defaultStock: 10, groups: ["women"] },
+  { label: "S–XL", sizes: ["S", "M", "L", "XL"], defaultStock: 10, groups: ["women", "mens"] },
+  { label: "XS–XXL", sizes: ["XS", "S", "M", "L", "XL", "XXL"], defaultStock: 10, groups: ["women", "mens"] },
+  { label: "Men's 38–44", sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"], defaultStock: 10, groups: ["mens"] },
+  { label: "Perfume 30–100ml", sizes: ["30 ml", "50 ml", "100 ml"], defaultStock: 15, groups: ["perfumes"] },
+  { label: "Discovery 15–50ml", sizes: ["15 ml", "30 ml", "50 ml"], defaultStock: 15, groups: ["perfumes"] },
+  { label: "Attar 12ml", sizes: ["12 ml Attar"], defaultStock: 20, groups: ["perfumes"] },
+  { label: "Jewelry Free/Adj", sizes: ["Free Size", "Adjustable"], defaultStock: 15, groups: ["jewelry"] },
+  { label: "Bangles 2.4–2.8", sizes: ["2.4", "2.6", "2.8"], defaultStock: 10, groups: ["jewelry"] },
+  { label: "Ring Sizes 12–18", sizes: ["12", "14", "16", "18"], defaultStock: 10, groups: ["jewelry"] },
 ];
 
 function computeSizeInventory(
@@ -296,16 +321,36 @@ export default function VariantBuilderSection({
     }
   };
 
+  const isPerfume = primaryCategory === "Perfumes";
+  const isJewelry = primaryCategory === "Jewelry";
+  const activeGroup: SizePresetGroup = isPerfume
+    ? "perfumes"
+    : isJewelry
+    ? "jewelry"
+    : primaryCategory === "Men's Wear"
+    ? "mens"
+    : "women";
+  const filteredSizePresets = SIZE_PRESETS.filter((p) => p.groups.includes(activeGroup));
+  const activeVariantPresets = isPerfume
+    ? PERFUME_EDITION_PRESETS
+    : isJewelry
+    ? JEWELRY_FINISH_PRESETS
+    : SHADE_PRESETS;
+  const variantNoun = isPerfume ? "Edition" : isJewelry ? "Finish" : "Colour";
+  const variantNounPlural = isPerfume ? "Editions" : isJewelry ? "Finishes" : "Colours";
+  const unitNoun = isPerfume ? "Volume" : "Size";
+  const unitNounPlural = isPerfume ? "Volumes" : "Sizes";
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       {/* Step 1: Master Sizes + Quick Fill */}
       <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
           <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-            1. Sizes &amp; Stock ({availableSizes.length} sizes)
+            1. {unitNounPlural} &amp; Stock ({availableSizes.length} {unitNounPlural.toLowerCase()})
           </label>
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-            {SIZE_PRESETS.map((preset) => (
+            {filteredSizePresets.map((preset) => (
               <button
                 key={preset.label}
                 type="button"
@@ -431,7 +476,13 @@ export default function VariantBuilderSection({
                 handleAddCustomSize();
               }
             }}
-            placeholder="Add custom size (e.g. 38, Custom) & press Enter"
+            placeholder={
+              primaryCategory === "Perfumes"
+                ? "Add custom volume (e.g. 50 ml, 100 ml) & press Enter"
+                : primaryCategory === "Jewelry"
+                ? "Add custom size (e.g. 2.4, Adjustable) & press Enter"
+                : "Add custom size (e.g. 38, Custom) & press Enter"
+            }
             style={{
               flex: "1 1 180px",
               minWidth: "0",
@@ -457,7 +508,7 @@ export default function VariantBuilderSection({
               cursor: "pointer",
             }}
           >
-            + Add Size
+            + Add {unitNoun}
           </button>
 
           <div style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: "6px", marginLeft: "auto" }}>
@@ -497,15 +548,19 @@ export default function VariantBuilderSection({
         </div>
       </div>
 
-      {/* Step 2: Colourways, Per-Colour Photos & Auto SKUs */}
+      {/* Step 2: Vertical-Specific Variants, Photos & Auto SKUs */}
       <div style={{ padding: "16px", backgroundColor: "#FCFAF7", borderRadius: "10px", border: "1px solid #E8DED3" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px", gap: "10px", flexWrap: "wrap" }}>
           <div>
             <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em", display: "block" }}>
-              2. Colours, Photos &amp; Stock by Size ({colorVariants.length})
+              2. {variantNounPlural}, Photos &amp; Stock by {unitNoun} ({colorVariants.length})
             </label>
             <span style={{ fontSize: "11px", color: "#6E5B4E", lineHeight: "1.4", display: "block", marginTop: "2px" }}>
-              Pick a colour below (or add your own) to upload colour photos and set stock for each size. Product codes are created automatically.
+              {isPerfume
+                ? "Pick a fragrance edition below (or add your own) to upload bottle photos and set stock per volume. SKUs generate automatically."
+                : isJewelry
+                ? "Pick a plating / finish below (or add your own) to upload finish photos and set stock per size. SKUs generate automatically."
+                : "Pick a colour below (or add your own) to upload colour photos and set stock for each size. Product codes are created automatically."}
             </span>
           </div>
           <button
@@ -527,13 +582,13 @@ export default function VariantBuilderSection({
             }}
           >
             <PlusIcon size={13} color="#FFFFFF" />
-            <span>+ Custom Colour</span>
+            <span>+ Custom {variantNoun}</span>
           </button>
         </div>
 
-        {/* Quick Shade Chips */}
+        {/* Quick Variant Chips */}
         <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "12px" }}>
-          {SHADE_PRESETS.map((preset) => {
+          {activeVariantPresets.map((preset) => {
             const alreadyAdded = colorVariants.some(
               (v) => v.name.trim().toLowerCase() === preset.name.toLowerCase()
             );
@@ -578,7 +633,7 @@ export default function VariantBuilderSection({
 
         {colorVariants.length === 0 ? (
           <div style={{ fontSize: "11.5px", color: "#866951", fontStyle: "italic", textAlign: "center", padding: "12px", backgroundColor: "#F7F2EE", borderRadius: "6px" }}>
-            Pick a colour above (or click <strong>&quot;+ Custom Colour&quot;</strong>) to add photos and set stock for each size.
+            Pick {isPerfume ? "an edition" : isJewelry ? "a finish" : "a colour"} above (or click <strong>&quot;+ Custom {variantNoun}&quot;</strong>) to add photos and set stock for each {unitNoun.toLowerCase()}.
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -620,7 +675,7 @@ export default function VariantBuilderSection({
                         }}
                       />
                       <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#261B13" }}>
-                        Colour #{vIdx + 1}: {variant.name || "New Shade"}
+                        {variantNoun} #{vIdx + 1}: {variant.name || `New ${variantNoun}`}
                       </span>
                       <span style={{ fontSize: "10.5px", fontFamily: "monospace", backgroundColor: "#F2EBE3", color: "#5A4535", padding: "2px 6px", borderRadius: "4px", fontWeight: 700 }}>
                         {effectiveCode}
@@ -657,7 +712,7 @@ export default function VariantBuilderSection({
                         fontWeight: 600,
                       }}
                     >
-                      ✕ Remove Colour
+                      ✕ Remove {variantNoun}
                     </button>
                   </div>
 
@@ -665,7 +720,7 @@ export default function VariantBuilderSection({
                   <div className="admin-variant-color-grid">
                     <div>
                       <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Colour Name *
+                        {isPerfume ? "Edition / Concentration *" : isJewelry ? "Finish / Plating *" : "Colour Name *"}
                       </label>
                       <input
                         type="text"
@@ -684,7 +739,13 @@ export default function VariantBuilderSection({
                           });
                           onChange({ color_variants: nextVariants });
                         }}
-                        placeholder="e.g. Pure White, Crimson Red"
+                        placeholder={
+                          isPerfume
+                            ? "e.g. Eau de Parfum, Gift Coffret"
+                            : isJewelry
+                            ? "e.g. 22k Antique Gold, Oxidised Silver"
+                            : "e.g. Pure White, Crimson Red"
+                        }
                         style={{
                           width: "100%",
                           padding: "7px 10px",
@@ -979,7 +1040,7 @@ export default function VariantBuilderSection({
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                          Stock by Size ({variant.sizes?.length || 0})
+                          Stock by {unitNoun} ({variant.sizes?.length || 0})
                         </span>
                         <span
                           style={{

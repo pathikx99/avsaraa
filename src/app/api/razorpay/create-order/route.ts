@@ -7,6 +7,8 @@ import {
   isValidIndianPincode,
   isValidGujaratPincode,
   calculateOrderTotals,
+  resolveProductGstRate,
+  type GstLineItem,
 } from "@/lib/financials";
 import { validateCouponEngine, incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
@@ -189,18 +191,18 @@ export async function POST(request: Request) {
       )
     );
 
-    const productMap = new Map<string, DbProductForCheckout>();
+    const productMap = new Map<string, DbProductForCheckout & { category?: string | null }>();
 
     if (productIds.length > 0) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, price, name, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
+          .select("id, price, name, category, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
           .in("id", productIds);
 
         if (dbProducts) {
           for (const p of dbProducts) {
-            productMap.set(p.id, p as DbProductForCheckout);
+            productMap.set(p.id, p as DbProductForCheckout & { category?: string | null });
           }
         }
       } catch (dbErr) {
@@ -211,6 +213,7 @@ export async function POST(request: Request) {
     let rawSubtotal = 0;
     const requestedQtyByProduct = new Map<string, number>();
     const requestedQtyByVariant = new Map<string, number>();
+    const gstItems: GstLineItem[] = [];
     const sanitizedItems: Array<{
       product_id: string | null;
       catalog_product_id: string;
@@ -294,6 +297,13 @@ export async function POST(request: Request) {
 
       const totalPrice = verifiedPrice * quantity;
       rawSubtotal += totalPrice;
+      gstItems.push({
+        lineTotal: totalPrice,
+        gstRate: resolveProductGstRate({
+          category: dbProduct.category,
+          specifications: dbProduct.specifications as Record<string, unknown> | null,
+        }),
+      });
 
       const safeClientName =
         typeof item.product_name === "string" ? item.product_name.replace(/[<>]/g, "").trim().slice(0, 200) : "";
@@ -369,12 +379,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Compute Financial Totals (Inclusive 5% GST & Logistics)
+    // 3. Compute Financial Totals (Category-Aware Inclusive GST & Logistics)
     const preCreditFinancials = calculateOrderTotals({
       subtotal: rawSubtotal,
       discountAmount: discountAmount + rewardCheck.discountAmount,
       paymentMethod: "Razorpay",
       customShippingFee: isFreeShippingCoupon ? 0 : undefined,
+      gstItems,
     });
 
     let giftCardApplied = 0;
