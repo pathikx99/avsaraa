@@ -166,14 +166,14 @@ export default function CustomersAdminTab({
           <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
             <thead>
               <tr style={{ backgroundColor: "#FAF7F2", borderBottom: "1px solid #E8DED3", color: "#866951" }}>
-                <th style={{ padding: "12px 12px", fontWeight: 700 }}>Customer</th>
-                <th style={{ padding: "12px 12px", fontWeight: 700 }}>Contact &amp; City</th>
-                <th style={{ padding: "12px 12px", fontWeight: 700 }}>Type &amp; Tier</th>
-                <th style={{ padding: "12px 12px", fontWeight: 700, whiteSpace: "nowrap" }}>Total Spent</th>
-                <th style={{ padding: "12px 12px", fontWeight: 700, whiteSpace: "nowrap" }}>Orders</th>
-                <th style={{ padding: "12px 12px", fontWeight: 700, whiteSpace: "nowrap" }}>Reward Points</th>
-                <th style={{ padding: "12px 12px", fontWeight: 700 }}>Status</th>
-                <th style={{ padding: "12px 12px", fontWeight: 700, textAlign: "right", whiteSpace: "nowrap" }}>Actions</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700 }}>Customer</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700 }}>Contact &amp; City</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700 }}>Type &amp; Tier</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700, whiteSpace: "nowrap" }}>Spent</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700, whiteSpace: "nowrap" }}>Orders</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700, whiteSpace: "nowrap" }}>Points</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700 }}>Status</th>
+                <th style={{ padding: "10px 8px", fontWeight: 700, textAlign: "right", whiteSpace: "nowrap" }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -216,8 +216,8 @@ export default function CustomersAdminTab({
                       onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#FCFAF7")}
                       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
                     >
-                      <td style={{ padding: "12px 12px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      <td style={{ padding: "10px 8px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                           <div
                             style={{
                               width: "36px",
@@ -260,20 +260,27 @@ export default function CustomersAdminTab({
                                 </span>
                               )}
                             </div>
-                            <div style={{ fontSize: "11px", color: "#866951", marginTop: "2px" }}>
-                              Joined: {customer.created_at ? new Date(customer.created_at).toLocaleDateString() : "—"}
+                            <div style={{ fontSize: "11px", color: "#866951", marginTop: "2px", whiteSpace: "nowrap" }}>
+                              Joined:{" "}
+                              {customer.created_at
+                                ? new Date(customer.created_at).toLocaleDateString("en-IN", {
+                                    day: "2-digit",
+                                    month: "short",
+                                    year: "numeric",
+                                  })
+                                : "—"}
                             </div>
                           </div>
                         </div>
                       </td>
 
-                      <td style={{ padding: "12px 12px", color: "#543E2E", minWidth: "180px" }}>
+                      <td style={{ padding: "10px 8px", color: "#543E2E" }}>
                         <div
                           style={{
                             whiteSpace: "nowrap",
                             overflow: "hidden",
                             textOverflow: "ellipsis",
-                            maxWidth: "240px",
+                            maxWidth: "185px",
                           }}
                           title={customer.email || undefined}
                         >

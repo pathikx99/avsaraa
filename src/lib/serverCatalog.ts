@@ -1,19 +1,17 @@
+import { unstable_cache } from "next/cache";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { normalizeProducts } from "@/lib/productUtils";
 import { Product } from "@/types/product";
 import { sortProductsByShowcase } from "@/lib/showcaseOrderManager";
 
-/**
- * Fetches published catalog products directly on the server for SSR/ISR pages.
- * Returns [] when the store catalog has no published products or is unreachable.
- */
-export async function getPublishedCatalog(): Promise<Product[]> {
+async function fetchPublishedCatalogRaw(): Promise<Product[]> {
   try {
     const supabaseAdmin = getAdminSupabaseClient();
     const { data, error } = await supabaseAdmin
       .from("products")
       .select("*")
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .limit(1000);
 
     if (error || !data || data.length === 0) {
       return [];
@@ -28,6 +26,22 @@ export async function getPublishedCatalog(): Promise<Product[]> {
   } catch {
     return [];
   }
+}
+
+const getCachedPublishedCatalog = unstable_cache(fetchPublishedCatalogRaw, ["published-catalog"], {
+  tags: ["products"],
+  revalidate: 60,
+});
+
+/**
+ * Fetches published catalog products cleanly with shared Next.js cache (`products` tag)
+ * or bypasses cache when `fresh` is true.
+ */
+export async function getPublishedCatalog(fresh = false): Promise<Product[]> {
+  if (fresh) {
+    return fetchPublishedCatalogRaw();
+  }
+  return getCachedPublishedCatalog();
 }
 
 export async function getHomeShowcaseSlices(): Promise<{

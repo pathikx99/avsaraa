@@ -153,7 +153,7 @@ export default function AnalyticsAdminTab({
               color: "#261B13",
             }}
           >
-            Sales Overview
+            Performance Breakdown
           </h2>
           <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "#6E5B4E" }}>
             Showing:{" "}
@@ -238,8 +238,8 @@ export default function AnalyticsAdminTab({
         </div>
       </div>
 
-      {/* Primary KPI Grid (6 Key Business Metrics) */}
-      <div className="admin-kpi-grid">
+      {/* Primary KPI Grid (6 Key Business Metrics — 3x2 balanced on desktop) */}
+      <div className="admin-kpi-grid-3col">
         {/* 1. Gross Sales */}
         <div
           style={{

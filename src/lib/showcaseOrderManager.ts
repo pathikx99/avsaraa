@@ -88,21 +88,26 @@ export async function saveShowcaseOrderedIds(orderedIds: string[]): Promise<bool
     console.warn("Notice: Unable to write catalogShowcaseOrder.json (read-only filesystem):", err);
   }
 
-  // 2. Remote update to Supabase products table specifications
+  // 2. Remote update to Supabase products table specifications (single batched SELECT + parallel updates)
   try {
     const { getAdminSupabaseClient } = await import("./supabaseAdmin.ts");
     const supabaseAdmin = getAdminSupabaseClient();
+    const { data: existingRows } = await supabaseAdmin
+      .from("products")
+      .select("id, specifications")
+      .in("id", orderedIds);
+
+    const specMap = new Map(
+      (existingRows || []).map((r) => [
+        r.id as string,
+        r.specifications && typeof r.specifications === "object"
+          ? { ...(r.specifications as Record<string, unknown>) }
+          : {},
+      ])
+    );
+
     const updatePromises = orderedIds.map(async (id, index) => {
-      const { data: prod } = await supabaseAdmin
-        .from("products")
-        .select("specifications")
-        .eq("id", id)
-        .single();
-
-      const currentSpecs = (prod?.specifications && typeof prod.specifications === "object")
-        ? { ...(prod.specifications as Record<string, unknown>) }
-        : {};
-
+      const currentSpecs = specMap.get(id) || {};
       currentSpecs.display_order = index;
 
       const { error } = await supabaseAdmin

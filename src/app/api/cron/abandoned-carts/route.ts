@@ -150,6 +150,18 @@ async function runAbandonedCartRecovery() {
     }
   }
 
+  // Best-effort retention purge to bound table growth cleanly
+  try {
+    const thirtyDaysAgoIso = new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const ninetyDaysAgoIso = new Date(now - 90 * 24 * 60 * 60 * 1000).toISOString();
+    await Promise.all([
+      supabase.from("processed_webhooks").delete().lt("processed_at", thirtyDaysAgoIso),
+      supabase.from("abandoned_cart_reminders").delete().lt("sent_at", ninetyDaysAgoIso),
+    ]);
+  } catch {
+    // non-blocking cleanup
+  }
+
   return {
     checked: profiles.length,
     remindersSent,

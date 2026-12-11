@@ -276,5 +276,19 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.match(waitlistModalSrc, /row\.display_email/);
       assert.match(waitlistModalSrc, /toLowerCase\(\)\s*===\s*"notified"/);
     });
+
+    test("Styled 404 page, JWT iss/aud claims, catalog cache tag, and Shiprocket single-flight retry are wired", () => {
+      assert.equal(fs.existsSync(path.resolve("src/app/not-found.tsx")), true);
+      assert.equal(fs.existsSync(path.resolve("src/components/ReviewModal.tsx")), false);
+      const jwtSrc = fs.readFileSync(path.resolve("src/lib/jwtAdmin.ts"), "utf-8");
+      const catalogSrc = fs.readFileSync(path.resolve("src/lib/serverCatalog.ts"), "utf-8");
+      const shipSrc = fs.readFileSync(path.resolve("src/lib/shiprocketService.ts"), "utf-8");
+      assert.match(jwtSrc, /setIssuer\("avsaraa-admin"\)/);
+      assert.match(jwtSrc, /audience:\s*"avsaraa-admin-portal"/);
+      assert.match(catalogSrc, /unstable_cache/);
+      assert.match(catalogSrc, /tags:\s*\["products"\]/);
+      assert.match(shipSrc, /inFlightAuthPromise/);
+      assert.match(shipSrc, /fetchShiprocketWithTokenRetry/);
+    });
   });
 });

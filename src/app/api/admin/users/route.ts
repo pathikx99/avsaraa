@@ -35,29 +35,72 @@ export async function GET(request: Request) {
     }
 
     if (!type || type === "customers") {
-      const { data: profilesData } = await supabaseAdmin
-        .from("profiles")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const [{ data: profilesData }, { data: allOrders }, { data: allAddresses }, { data: allInquiries }] = await Promise.all([
+        supabaseAdmin
+          .from("profiles")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(1000),
+        supabaseAdmin
+          .from("orders")
+          .select("id, user_id, order_number, total_amount, order_status, payment_status, payment_method, courier_partner, tracking_number, created_at, shipping_address_snapshot, order_items(product_name, quantity, total_price, color, size, image_url)")
+          .order("created_at", { ascending: false })
+          .limit(2000),
+        supabaseAdmin
+          .from("addresses")
+          .select("*")
+          .limit(2000),
+        supabaseAdmin
+          .from("contact_inquiries")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(1000),
+      ]);
 
       const registeredProfiles = profilesData || [];
 
-      // Fetch all orders with items to enrich CRM customer profiles
-      const { data: allOrders } = await supabaseAdmin
-        .from("orders")
-        .select("id, user_id, order_number, total_amount, order_status, payment_status, payment_method, courier_partner, tracking_number, created_at, shipping_address_snapshot, order_items(product_name, quantity, total_price, color, size, image_url)")
-        .order("created_at", { ascending: false });
+      type OrderRow = NonNullable<typeof allOrders>[number];
+      type AddressRow = NonNullable<typeof allAddresses>[number];
+      type InquiryRow = NonNullable<typeof allInquiries>[number];
 
-      // Fetch all user addresses
-      const { data: allAddresses } = await supabaseAdmin
-        .from("addresses")
-        .select("*");
+      // Pre-index orders, addresses & inquiries in O(N) Maps to prevent O(P * (O + A + I)) scans
+      const ordersByUser = new Map<string, OrderRow[]>();
+      const ordersByEmail = new Map<string, OrderRow[]>();
+      const ordersByPhone = new Map<string, OrderRow[]>();
+      const pushToMap = <T>(map: Map<string, T[]>, key: string | null | undefined, val: T) => {
+        if (!key) return;
+        const list = map.get(key);
+        if (list) list.push(val);
+        else map.set(key, [val]);
+      };
 
-      // Fetch all concierge inquiries
-      const { data: allInquiries } = await supabaseAdmin
-        .from("contact_inquiries")
-        .select("*")
-        .order("created_at", { ascending: false });
+      for (const o of allOrders || []) {
+        pushToMap(ordersByUser, o.user_id, o);
+        const orderEmail = o.shipping_address_snapshot?.email
+          ? String(o.shipping_address_snapshot.email).toLowerCase().trim()
+          : null;
+        const orderPhone = o.shipping_address_snapshot?.phone_number
+          ? String(o.shipping_address_snapshot.phone_number).replace(/\D/g, "").slice(-10)
+          : null;
+        pushToMap(ordersByEmail, orderEmail, o);
+        if (orderPhone && orderPhone.length >= 10) pushToMap(ordersByPhone, orderPhone, o);
+      }
+
+      const addressesByUser = new Map<string, AddressRow[]>();
+      for (const a of allAddresses || []) {
+        pushToMap(addressesByUser, a.user_id, a);
+      }
+
+      const inquiriesByUser = new Map<string, InquiryRow[]>();
+      const inquiriesByEmail = new Map<string, InquiryRow[]>();
+      const inquiriesByPhone = new Map<string, InquiryRow[]>();
+      for (const inq of allInquiries || []) {
+        pushToMap(inquiriesByUser, inq.user_id, inq);
+        const inqEmail = inq.email ? inq.email.toLowerCase().trim() : null;
+        const inqPhone = inq.phone_number ? inq.phone_number.replace(/\D/g, "").slice(-10) : null;
+        pushToMap(inquiriesByEmail, inqEmail, inq);
+        if (inqPhone && inqPhone.length >= 10) pushToMap(inquiriesByPhone, inqPhone, inq);
+      }
 
       const matchedOrderIds = new Set<string>();
       const matchedInquiryIds = new Set<string>();
@@ -66,30 +109,26 @@ export async function GET(request: Request) {
         const cleanProfileEmail = profile.email ? profile.email.toLowerCase().trim() : null;
         const cleanProfilePhone = profile.phone_number ? profile.phone_number.replace(/\D/g, "").slice(-10) : null;
 
-        const userOrders = (allOrders || []).filter((o) => {
-          const isDirectOwner = o.user_id === profile.id;
-          const orderEmail = o.shipping_address_snapshot?.email
-            ? String(o.shipping_address_snapshot.email).toLowerCase().trim()
-            : null;
-          const orderPhone = o.shipping_address_snapshot?.phone_number
-            ? String(o.shipping_address_snapshot.phone_number).replace(/\D/g, "").slice(-10)
-            : null;
-
-          const emailMatch = Boolean(cleanProfileEmail && orderEmail && cleanProfileEmail === orderEmail);
-          const phoneMatch = Boolean(cleanProfilePhone && orderPhone && cleanProfilePhone === orderPhone);
-
-          const matches = isDirectOwner || emailMatch || phoneMatch;
-          if (matches) {
-            matchedOrderIds.add(o.id);
+        const seenOrderIds = new Set<string>();
+        const userOrders: OrderRow[] = [];
+        for (const candidate of [
+          ...(ordersByUser.get(profile.id) || []),
+          ...(cleanProfileEmail ? ordersByEmail.get(cleanProfileEmail) || [] : []),
+          ...(cleanProfilePhone && cleanProfilePhone.length >= 10 ? ordersByPhone.get(cleanProfilePhone) || [] : []),
+        ]) {
+          if (!seenOrderIds.has(candidate.id)) {
+            seenOrderIds.add(candidate.id);
+            userOrders.push(candidate);
+            matchedOrderIds.add(candidate.id);
           }
-          return matches;
-        });
+        }
+        userOrders.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
         const totalSpend = userOrders
           .filter((o) => o.order_status !== "Cancelled")
           .reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
 
-        const userAddresses = (allAddresses || []).filter((a) => a.user_id === profile.id);
+        const userAddresses = [...(addressesByUser.get(profile.id) || [])];
 
         // Also extract distinct delivery locations from order history
         userOrders.forEach((o) => {
@@ -119,17 +158,19 @@ export async function GET(request: Request) {
         const primaryCity = defaultAddress?.city || userOrders[0]?.shipping_address_snapshot?.city || null;
 
         // Inquiries for this customer
-        const userInquiries = (allInquiries || []).filter((inq) => {
-          const inqEmail = inq.email ? inq.email.toLowerCase().trim() : null;
-          const inqPhone = inq.phone_number ? inq.phone_number.replace(/\D/g, "").slice(-10) : null;
-          const match = inq.user_id === profile.id ||
-            Boolean(cleanProfileEmail && inqEmail && cleanProfileEmail === inqEmail) ||
-            Boolean(cleanProfilePhone && inqPhone && cleanProfilePhone === inqPhone);
-          if (match) {
+        const seenInqIds = new Set<string>();
+        const userInquiries: InquiryRow[] = [];
+        for (const inq of [
+          ...(inquiriesByUser.get(profile.id) || []),
+          ...(cleanProfileEmail ? inquiriesByEmail.get(cleanProfileEmail) || [] : []),
+          ...(cleanProfilePhone && cleanProfilePhone.length >= 10 ? inquiriesByPhone.get(cleanProfilePhone) || [] : []),
+        ]) {
+          if (!seenInqIds.has(inq.id)) {
+            seenInqIds.add(inq.id);
+            userInquiries.push(inq);
             matchedInquiryIds.add(inq.id);
           }
-          return match;
-        });
+        }
 
         let rfmSegment: "VIP Atelier" | "Repeat Patron" | "Active Patron" | "Guest Buyer" | "Prospective Lead" = "Active Patron";
         if (profile.membership_tier === "VIP" || profile.membership_tier === "Atelier Circle" || totalSpend >= 30000) {

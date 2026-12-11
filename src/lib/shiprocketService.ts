@@ -3,6 +3,7 @@ import type { Order } from "@/types/order";
 import { reportCriticalError } from "@/lib/monitoring";
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
+let inFlightAuthPromise: Promise<{ token?: string; error?: string; configured: boolean }> | null = null;
 
 export interface ShiprocketShipmentResult {
   success: boolean;
@@ -24,42 +25,82 @@ export interface ShiprocketReversePickupResult {
   message: string;
 }
 
-export async function authenticateShiprocket(): Promise<{ token?: string; error?: string; configured: boolean }> {
+export async function authenticateShiprocket(forceRefresh = false): Promise<{ token?: string; error?: string; configured: boolean }> {
   const email = process.env.SHIPROCKET_EMAIL?.trim();
   const password = process.env.SHIPROCKET_PASSWORD?.trim();
   if (!email || !password) {
     return { configured: false, error: "Shiprocket credentials are not configured." };
   }
 
-  if (cachedToken && cachedToken.expiresAt > Date.now() + 60_000) {
+  if (!forceRefresh && cachedToken && cachedToken.expiresAt > Date.now() + 60_000) {
     return { configured: true, token: cachedToken.token };
   }
 
-  try {
-    const res = await fetch("https://apiv2.shiprocket.in/v1/external/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-      signal: AbortSignal.timeout(8000),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.token) {
+  if (inFlightAuthPromise) {
+    return inFlightAuthPromise;
+  }
+
+  inFlightAuthPromise = (async () => {
+    try {
+      const res = await fetch("https://apiv2.shiprocket.in/v1/external/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.token) {
+        return {
+          configured: true,
+          error: data?.message || `Shiprocket login failed (${res.status}).`,
+        };
+      }
+      cachedToken = {
+        token: String(data.token),
+        expiresAt: Date.now() + 8 * 24 * 60 * 60 * 1000, // ~8 days (tokens last 10 days)
+      };
+      return { configured: true, token: cachedToken.token };
+    } catch (err) {
       return {
         configured: true,
-        error: data?.message || `Shiprocket login failed (${res.status}).`,
+        error: err instanceof Error ? err.message : "Shiprocket network error.",
       };
+    } finally {
+      inFlightAuthPromise = null;
     }
-    cachedToken = {
-      token: String(data.token),
-      expiresAt: Date.now() + 8 * 24 * 60 * 60 * 1000, // ~8 days (tokens last 10 days)
-    };
-    return { configured: true, token: cachedToken.token };
-  } catch (err) {
-    return {
-      configured: true,
-      error: err instanceof Error ? err.message : "Shiprocket network error.",
-    };
+  })();
+
+  return inFlightAuthPromise;
+}
+
+async function fetchShiprocketWithTokenRetry(
+  url: string,
+  init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
+  initialToken: string
+): Promise<Response> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init.headers || {}),
+      Authorization: `Bearer ${initialToken}`,
+      "Content-Type": "application/json",
+    },
+  });
+  if (res.status === 401) {
+    cachedToken = null;
+    const refreshed = await authenticateShiprocket(true);
+    if (refreshed.token) {
+      return fetch(url, {
+        ...init,
+        headers: {
+          ...(init.headers || {}),
+          Authorization: `Bearer ${refreshed.token}`,
+          "Content-Type": "application/json",
+        },
+      });
+    }
   }
+  return res;
 }
 
 /**
@@ -110,37 +151,37 @@ export async function createShiprocketShipment(
   const suffix = options?.isExchange ? `-EXC-${Date.now().toString().slice(-4)}` : "";
 
   try {
-    const createRes = await fetch("https://apiv2.shiprocket.in/v1/external/orders/create/adhoc", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${auth.token}`,
-        "Content-Type": "application/json",
+    const createRes = await fetchShiprocketWithTokenRetry(
+      "https://apiv2.shiprocket.in/v1/external/orders/create/adhoc",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          order_id: `${order.order_number}${suffix}`,
+          order_date: new Date().toISOString().slice(0, 16).replace("T", " "),
+          pickup_location: process.env.SHIPROCKET_PICKUP_LOCATION || "Primary",
+          billing_customer_name: firstName,
+          billing_last_name: lastName,
+          billing_address: snap?.address_line1 || "Customer Address",
+          billing_address_2: snap?.address_line2 || "",
+          billing_city: snap?.city || "Surat",
+          billing_pincode: snap?.postal_code || "395007",
+          billing_state: snap?.state || "Gujarat",
+          billing_country: snap?.country || "India",
+          billing_email: snap?.email || "orders@avsaraa.in",
+          billing_phone: cleanPhone,
+          shipping_is_billing: true,
+          order_items: itemsPayload,
+          payment_method: !options?.isExchange && order.payment_method === "COD" ? "COD" : "Prepaid",
+          sub_total: options?.isExchange ? 0 : Number(order.total_amount || 0),
+          length: 34,
+          breadth: 26,
+          height: 6,
+          weight: 0.65,
+        }),
+        signal: AbortSignal.timeout(10000),
       },
-      body: JSON.stringify({
-        order_id: `${order.order_number}${suffix}`,
-        order_date: new Date().toISOString().slice(0, 16).replace("T", " "),
-        pickup_location: process.env.SHIPROCKET_PICKUP_LOCATION || "Primary",
-        billing_customer_name: firstName,
-        billing_last_name: lastName,
-        billing_address: snap?.address_line1 || "Customer Address",
-        billing_address_2: snap?.address_line2 || "",
-        billing_city: snap?.city || "Surat",
-        billing_pincode: snap?.postal_code || "395007",
-        billing_state: snap?.state || "Gujarat",
-        billing_country: snap?.country || "India",
-        billing_email: snap?.email || "orders@avsaraa.in",
-        billing_phone: cleanPhone,
-        shipping_is_billing: true,
-        order_items: itemsPayload,
-        payment_method: !options?.isExchange && order.payment_method === "COD" ? "COD" : "Prepaid",
-        sub_total: options?.isExchange ? 0 : Number(order.total_amount || 0),
-        length: 34,
-        breadth: 26,
-        height: 6,
-        weight: 0.65,
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
+      auth.token
+    );
 
     const createData = await createRes.json().catch(() => ({}));
     if (!createRes.ok || !createData?.shipment_id) {
@@ -254,50 +295,50 @@ export async function createShiprocketReversePickup(
   const sellingPrice = Math.max(1, Number(options?.price || firstItem?.unit_price || order.total_amount || 1000));
 
   try {
-    const res = await fetch("https://apiv2.shiprocket.in/v1/external/orders/create/return", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${auth.token}`,
-        "Content-Type": "application/json",
+    const res = await fetchShiprocketWithTokenRetry(
+      "https://apiv2.shiprocket.in/v1/external/orders/create/return",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          order_id: `${order.order_number}-RET-${Date.now().toString().slice(-4)}`,
+          order_date: new Date().toISOString().slice(0, 10),
+          pickup_customer_name: firstName,
+          pickup_last_name: lastName,
+          pickup_address: snap?.address_line1 || "Customer Address",
+          pickup_address_2: snap?.address_line2 || "",
+          pickup_city: snap?.city || "Surat",
+          pickup_state: snap?.state || "Gujarat",
+          pickup_country: snap?.country || "India",
+          pickup_pincode: snap?.postal_code || "395007",
+          pickup_email: snap?.email || "orders@avsaraa.in",
+          pickup_phone: cleanPhone,
+          shipping_customer_name: process.env.SHIPROCKET_PICKUP_NAME || "Avsaraa Atelier",
+          shipping_address: process.env.SHIPROCKET_PICKUP_ADDRESS || "Avsaraa Studio Warehouse",
+          shipping_city: process.env.SHIPROCKET_PICKUP_CITY || "Surat",
+          shipping_pincode: process.env.SHIPROCKET_PICKUP_PINCODE || "395007",
+          shipping_country: "India",
+          shipping_state: process.env.SHIPROCKET_PICKUP_STATE || "Gujarat",
+          shipping_email: process.env.ADMIN_NOTIFICATION_EMAIL || "orders@avsaraa.in",
+          shipping_phone: process.env.SHIPROCKET_PICKUP_PHONE || "9999999999",
+          order_items: [
+            {
+              name: itemName,
+              sku: itemSku,
+              units,
+              selling_price: sellingPrice,
+            },
+          ],
+          payment_method: "Prepaid",
+          sub_total: sellingPrice,
+          length: 34,
+          breadth: 26,
+          height: 6,
+          weight: 0.65,
+        }),
+        signal: AbortSignal.timeout(10000),
       },
-      body: JSON.stringify({
-        order_id: `${order.order_number}-RET-${Date.now().toString().slice(-4)}`,
-        order_date: new Date().toISOString().slice(0, 10),
-        pickup_customer_name: firstName,
-        pickup_last_name: lastName,
-        pickup_address: snap?.address_line1 || "Customer Address",
-        pickup_address_2: snap?.address_line2 || "",
-        pickup_city: snap?.city || "Surat",
-        pickup_state: snap?.state || "Gujarat",
-        pickup_country: snap?.country || "India",
-        pickup_pincode: snap?.postal_code || "395007",
-        pickup_email: snap?.email || "orders@avsaraa.in",
-        pickup_phone: cleanPhone,
-        shipping_customer_name: process.env.SHIPROCKET_PICKUP_NAME || "Avsaraa Atelier",
-        shipping_address: process.env.SHIPROCKET_PICKUP_ADDRESS || "Avsaraa Studio Warehouse",
-        shipping_city: process.env.SHIPROCKET_PICKUP_CITY || "Surat",
-        shipping_pincode: process.env.SHIPROCKET_PICKUP_PINCODE || "395007",
-        shipping_country: "India",
-        shipping_state: process.env.SHIPROCKET_PICKUP_STATE || "Gujarat",
-        shipping_email: process.env.ADMIN_NOTIFICATION_EMAIL || "orders@avsaraa.in",
-        shipping_phone: process.env.SHIPROCKET_PICKUP_PHONE || "9999999999",
-        order_items: [
-          {
-            name: itemName,
-            sku: itemSku,
-            units,
-            selling_price: sellingPrice,
-          },
-        ],
-        payment_method: "Prepaid",
-        sub_total: sellingPrice,
-        length: 34,
-        breadth: 26,
-        height: 6,
-        weight: 0.65,
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
+      auth.token
+    );
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok || (!data?.shipment_id && !data?.order_id)) {

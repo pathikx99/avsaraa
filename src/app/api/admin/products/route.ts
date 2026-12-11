@@ -71,7 +71,8 @@ export async function GET() {
     const { data, error } = await supabaseAdmin
       .from("products")
       .select("*")
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .limit(1000);
 
     if (error || !data || data.length === 0) {
       if (error) {

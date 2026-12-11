@@ -4008,6 +4008,12 @@ body {
   gap: 14px;
 }
 
+.admin-kpi-grid-3col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 14px;
+}
+
 .admin-kpi-grid-compact {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
@@ -4213,13 +4219,15 @@ body {
 .admin-kv-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px 12px;
 }
 
 .admin-kv-val {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-align: right;
+  max-width: 100%;
 }
 
 .admin-chart-scroll {

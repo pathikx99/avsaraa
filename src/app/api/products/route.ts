@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
-import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { normalizeProducts, productMatchesCategory, productMatchesOccasion } from "@/lib/productUtils";
+import { productMatchesCategory, productMatchesOccasion } from "@/lib/productUtils";
+import { getPublishedCatalog } from "@/lib/serverCatalog";
 import { Product } from "@/types/product";
 import { sortProductsByShowcase } from "@/lib/showcaseOrderManager";
-
-export const dynamic = "force-dynamic";
 
 export function invalidateProductsCache() {
   try {
@@ -26,26 +24,9 @@ export async function GET(request: Request) {
     const sort = searchParams.get("sort"); // "bestselling" | "newest" | "price-asc" | "price-desc"
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : null;
     const occasion = searchParams.get("occasion");
+    const fresh = searchParams.get("fresh") === "true";
 
-    const supabaseAdmin = getAdminSupabaseClient();
-    const { data, error } = await supabaseAdmin
-      .from("products")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    let allProducts: Product[];
-    if (error || !data || data.length === 0) {
-      if (error) {
-        console.warn("Products API Supabase note:", error.message || error);
-      }
-      allProducts = [];
-    } else {
-      const publishedOnly = data.filter((p) => {
-        const status = (p as { publish_status?: string | null }).publish_status;
-        return !status || status === "published";
-      });
-      allProducts = normalizeProducts(publishedOnly);
-    }
+    const allProducts: Product[] = await getPublishedCatalog(fresh);
 
     // Apply Filters in memory (ultra-fast < 1ms)
     let filtered = [...allProducts];
@@ -105,7 +86,9 @@ export async function GET(request: Request) {
       {
         status: 200,
         headers: {
-          "Cache-Control": "no-store, must-revalidate",
+          "Cache-Control": fresh
+            ? "no-store, must-revalidate"
+            : "public, s-maxage=30, stale-while-revalidate=60",
         },
       }
     );

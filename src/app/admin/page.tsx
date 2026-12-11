@@ -45,7 +45,7 @@ import AuditLogsAdminTab from "@/components/admin/AuditLogsAdminTab";
 import AdminWaitlistModal, { type WaitlistRow, type WaitlistSummaryItem } from "@/components/admin/AdminWaitlistModal";
 import AdminCommandPalette, { type AdminTabKey } from "@/components/admin/AdminCommandPalette";
 import VariantBuilderSection, { AdminColorVariant } from "@/components/admin/VariantBuilderSection";
-import { ADMIN_EMAIL, isSuperAdminUser } from "@/lib/adminConstants";
+import { isSuperAdminUser } from "@/lib/adminConstants";
 import { extractTrailingSequence, formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
 import { getProductCategories, normalizeProduct, productMatchesCategory } from "@/lib/productUtils";
 
@@ -53,7 +53,7 @@ import { getProductCategories, normalizeProduct, productMatchesCategory } from "
 const DEFAULT_SUPER_ADMIN: AdminUser = {
   id: "adm-001",
   full_name: "Avsaraa Admin",
-  email: ADMIN_EMAIL,
+  email: "",
   role: "Super Admin",
   department: "Executive Leadership",
   phone_number: "",
@@ -448,7 +448,7 @@ export default function AdminDashboardPage() {
             if (!active) return;
             const mockAdminUser: User = {
               id: "admin-master",
-              email: authJson.admin.email || ADMIN_EMAIL,
+              email: authJson.admin.email || "",
               app_metadata: { role: "super_admin" },
               user_metadata: { role: "super_admin", full_name: authJson.admin.full_name || "Super Admin" },
               aud: "authenticated",
@@ -593,7 +593,7 @@ export default function AdminDashboardPage() {
       // Successful verification: HttpOnly admin-auth cookie is set
       const mockAdminUser: User = {
         id: "admin-master",
-        email: ADMIN_EMAIL,
+        email: (syncJson?.admin?.email as string | undefined) || "",
         app_metadata: { role: "super_admin" },
         user_metadata: { role: "super_admin", full_name: "Super Admin" },
         aud: "authenticated",

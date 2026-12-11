@@ -36,6 +36,8 @@ export async function signAdminToken(payload: AdminJwtPayload): Promise<string> 
     department: payload.department || "Executive Leadership",
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setIssuer("avsaraa-admin")
+    .setAudience("avsaraa-admin-portal")
     .setSubject(payload.email.toLowerCase().trim())
     .setIssuedAt()
     .setExpirationTime(ADMIN_TOKEN_EXPIRY)
@@ -58,6 +60,8 @@ export async function verifyAdminToken(token: string): Promise<{
     const secret = getJwtSecret();
     const { payload } = await jose.jwtVerify(token, secret, {
       algorithms: ["HS256"],
+      issuer: "avsaraa-admin",
+      audience: "avsaraa-admin-portal",
     });
 
     if (payload.role !== "admin") {
