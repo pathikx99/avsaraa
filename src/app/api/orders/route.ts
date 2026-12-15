@@ -567,10 +567,9 @@ export async function POST(request: Request) {
       if (!invResult.success) {
         // Restore any subset that succeeded before the failed product to maintain exact stock invariant
         const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
-        for (const item of dbBackedItems) {
-          if (item.product_id && !failedIds.has(item.product_id)) {
-            await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-          }
+        const itemsToRestore = dbBackedItems.filter((item) => item.product_id && !failedIds.has(item.product_id));
+        if (itemsToRestore.length > 0) {
+          await restoreInventory(adminClient, itemsToRestore);
         }
         await adminClient.from("orders").delete().eq("id", dbOrder.id);
         return NextResponse.json(

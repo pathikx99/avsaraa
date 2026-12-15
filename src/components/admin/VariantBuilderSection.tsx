@@ -221,6 +221,45 @@ export default function VariantBuilderSection({
   const [perColorSizeInputs, setPerColorSizeInputs] = useState<Record<number, string>>({});
   const [expandedUrlCards, setExpandedUrlCards] = useState<Record<number, boolean>>({});
 
+  const updateVariantIdentityAndSkus = (
+    vIdx: number,
+    updates: { name?: string; code?: string }
+  ) => {
+    const nextVariants = colorVariants.map((v, i) => {
+      if (i !== vIdx) return v;
+      const prevCode = formatColorSkuCode(v.name, v.code);
+      const nextName = updates.name !== undefined ? updates.name : v.name;
+      const nextCode =
+        updates.code !== undefined ? updates.code : formatColorSkuCode(nextName);
+      const updatedSizes = (v.sizes || []).map((s) => {
+        const prevAutoSku = formatVariantSku(
+          primaryCategory,
+          v.name,
+          s.size,
+          styleSequence,
+          prevCode
+        );
+        const shouldRegen = !s.sku || s.sku === prevAutoSku;
+        return {
+          ...s,
+          sku: shouldRegen
+            ? formatVariantSku(primaryCategory, nextName, s.size, styleSequence, nextCode)
+            : s.sku,
+        };
+      });
+      const prevAutoColorSku = v.sizes?.[0]
+        ? formatVariantSku(primaryCategory, v.name, v.sizes[0].size, styleSequence, prevCode)
+        : formatVariantSku(primaryCategory, v.name, "FS", styleSequence, prevCode);
+      const nextColorSku =
+        !v.sku || v.sku === prevAutoColorSku
+          ? updatedSizes[0]?.sku ||
+            formatVariantSku(primaryCategory, nextName, "FS", styleSequence, nextCode)
+          : v.sku;
+      return { ...v, name: nextName, code: nextCode, sku: nextColorSku, sizes: updatedSizes };
+    });
+    onChange({ color_variants: nextVariants });
+  };
+
   const applySizesAcrossAll = (nextSizes: string[], nextInv: Record<string, number>) => {
     if (colorVariants.length === 0) {
       const total = computeTotalStock(nextSizes, nextInv, colorVariants);
@@ -922,19 +961,10 @@ export default function VariantBuilderSection({
                         value={variant.name}
                         onChange={(e) => {
                           const val = e.target.value;
-                          const nextCode = formatColorSkuCode(val);
-                          const nextVariants = colorVariants.map((v, i) => {
-                            if (i !== vIdx) return v;
-                            const updatedSizes = (v.sizes || []).map((s) => ({
-                              ...s,
-                              sku: formatVariantSku(primaryCategory, val, s.size, styleSequence, nextCode),
-                            }));
-                            const nextColorSku =
-                              updatedSizes[0]?.sku ||
-                              formatVariantSku(primaryCategory, val, "FS", styleSequence, nextCode);
-                            return { ...v, name: val, code: nextCode, sku: nextColorSku, sizes: updatedSizes };
+                          updateVariantIdentityAndSkus(vIdx, {
+                            name: val,
+                            code: formatColorSkuCode(val),
                           });
-                          onChange({ color_variants: nextVariants });
                         }}
                         placeholder={
                           isPerfume
@@ -961,21 +991,10 @@ export default function VariantBuilderSection({
                       <input
                         type="text"
                         maxLength={3}
-                        value={variant.code || effectiveCode}
+                        value={variant.code ?? effectiveCode}
                         onChange={(e) => {
                           const codeVal = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
-                          const nextVariants = colorVariants.map((v, i) => {
-                            if (i !== vIdx) return v;
-                            const updatedSizes = (v.sizes || []).map((s) => ({
-                              ...s,
-                              sku: formatVariantSku(primaryCategory, v.name, s.size, styleSequence, codeVal),
-                            }));
-                            const nextColorSku =
-                              updatedSizes[0]?.sku ||
-                              formatVariantSku(primaryCategory, v.name, "FS", styleSequence, codeVal);
-                            return { ...v, code: codeVal, sku: nextColorSku, sizes: updatedSizes };
-                          });
-                          onChange({ color_variants: nextVariants });
+                          updateVariantIdentityAndSkus(vIdx, { code: codeVal });
                         }}
                         style={{
                           width: "100%",
@@ -1428,7 +1447,7 @@ export default function VariantBuilderSection({
                     <div className="admin-variant-sku-grid">
                       {variantSizes.map((szObj, szIdx) => {
                         const autoSku =
-                          szObj.sku ||
+                          szObj.sku ??
                           formatVariantSku(primaryCategory, variant.name, szObj.size, styleSequence, effectiveCode);
                         const isOos = Number(szObj.stock) === 0;
                         return (

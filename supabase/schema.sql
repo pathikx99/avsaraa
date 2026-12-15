@@ -1322,7 +1322,7 @@ BEGIN
         FOR v_var IN SELECT value FROM jsonb_array_elements(v_variants) LOOP
             IF LOWER(BTRIM(COALESCE(v_var->>'name', ''))) = LOWER(v_clean_color) THEN
                 v_var_found := true;
-                IF v_clean_size IS NOT NULL AND jsonb_typeof(v_var->'sizes') = 'array' THEN
+                IF v_clean_size IS NOT NULL AND jsonb_typeof(v_var->'sizes') = 'array' AND jsonb_array_length(v_var->'sizes') > 0 THEN
                     v_new_sizes := '[]'::jsonb;
                     v_sz_found := false;
                     FOR v_sz IN SELECT value FROM jsonb_array_elements(v_var->'sizes') LOOP
@@ -1336,6 +1336,9 @@ BEGIN
                         END IF;
                         v_new_sizes := v_new_sizes || jsonb_build_array(v_sz);
                     END LOOP;
+                    IF NOT v_sz_found THEN
+                        RETURN false;
+                    END IF;
                     v_var := jsonb_set(v_var, '{sizes}', v_new_sizes, true);
                     v_var := jsonb_set(
                         v_var,

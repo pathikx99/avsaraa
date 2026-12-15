@@ -60,7 +60,17 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       ? "Default"
       : "");
 
-  const initialSizesList = initialProduct.available_sizes || [];
+  const matchedUrlVariant = matchedUrlColor
+    ? colorVariantsList.find((v) => v.name === matchedUrlColor)
+    : colorVariantsList.length === 1
+    ? colorVariantsList[0]
+    : undefined;
+  const initialSizesList =
+    matchedUrlVariant?.sizes && matchedUrlVariant.sizes.length > 0
+      ? matchedUrlVariant.sizes.map((s) => s.size).filter(Boolean)
+      : matchedUrlVariant && Array.isArray(matchedUrlVariant.sizes) && matchedUrlVariant.sizes.length === 0 && typeof matchedUrlVariant.stock === "number"
+      ? ["Free Size"]
+      : initialProduct.available_sizes || [];
   const initialSize =
     initialSizesList.length === 1
       ? initialSizesList[0]
@@ -344,8 +354,17 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   }, [activeColorVariant, selectedSize, product.sku]);
 
   const allAvailableSizes = useMemo(() => {
-    if (selectedColor && activeColorVariant?.sizes && activeColorVariant.sizes.length > 0) {
-      return Array.from(new Set(activeColorVariant.sizes.map((s) => s.size)));
+    if (selectedColor && activeColorVariant) {
+      if (Array.isArray(activeColorVariant.sizes) && activeColorVariant.sizes.length > 0) {
+        return Array.from(new Set(activeColorVariant.sizes.map((s) => s.size)));
+      }
+      if (
+        Array.isArray(activeColorVariant.sizes) &&
+        activeColorVariant.sizes.length === 0 &&
+        typeof activeColorVariant.stock === "number"
+      ) {
+        return ["Free Size"];
+      }
     }
     const unionVariantSizes = (product.color_variants || []).flatMap((v) =>
       Array.isArray(v.sizes) ? v.sizes.map((s) => s.size) : []
@@ -362,8 +381,10 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       // If colour is not selected yet on a multi-colourway item, show max stock available across colourways for that size
       if (!selectedColor && Array.isArray(product.color_variants) && product.color_variants.length > 1) {
         const variantStocks = product.color_variants.map((v) => {
-          const match = v.sizes?.find((s) => s.size.toLowerCase().trim() === sz.toLowerCase().trim());
-          if (match && typeof match.stock === "number") return Math.max(0, match.stock);
+          if (Array.isArray(v.sizes) && v.sizes.length > 0) {
+            const match = v.sizes.find((s) => s.size.toLowerCase().trim() === sz.toLowerCase().trim());
+            return match && typeof match.stock === "number" ? Math.max(0, match.stock) : 0;
+          }
           if (typeof v.stock === "number") return Math.max(0, v.stock);
           return -1;
         }).filter((n) => n >= 0);
@@ -378,9 +399,15 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
         if (match && typeof match.stock === "number") {
           return Math.max(0, match.stock);
         }
+        return 0;
       }
 
-      // 2. If product has size_inventory (or specifications.size_inventory)
+      // 2. If active colorway uses colour-level stock (no per-size breakdown)
+      if (activeColorVariant && typeof activeColorVariant.stock === "number") {
+        return Math.max(0, Number(activeColorVariant.stock) || 0);
+      }
+
+      // 3. If product has size_inventory (or specifications.size_inventory)
       const sizeInv =
         product.size_inventory ||
         ((product.specifications as Record<string, unknown> | undefined)?.size_inventory as Record<string, number> | undefined);
@@ -394,11 +421,6 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
         if (matchKey && sizeInv[matchKey] !== undefined) {
           return Math.max(0, Number(sizeInv[matchKey]) || 0);
         }
-      }
-
-      // 3. If active colorway has overall stock
-      if (activeColorVariant?.stock !== undefined) {
-        return Math.max(0, Number(activeColorVariant.stock) || 0);
       }
 
       // 4. Fallback to product stock_count
@@ -522,6 +544,13 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
           setSelectedSize(targetVariant.sizes[0].size);
         }
       }
+    } else if (
+      targetVariant &&
+      Array.isArray(targetVariant.sizes) &&
+      targetVariant.sizes.length === 0 &&
+      typeof targetVariant.stock === "number"
+    ) {
+      setSelectedSize("Free Size");
     }
   };
 
@@ -575,7 +604,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       ...product,
       price: product.price,
       image_url: currentGalleryImg,
-      name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" && selectedColor !== "Royal Edition" ? ` · ${selectedColor}` : ""}`,
+      name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
     };
 
     const success = addToCart(cartProduct, effectiveQuantity, { openCartDrawer: false });
@@ -593,7 +622,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       ...product,
       price: product.price,
       image_url: currentGalleryImg,
-      name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" && selectedColor !== "Royal Edition" ? ` · ${selectedColor}` : ""}`,
+      name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
     };
 
     const success = addToCart(cartProduct, effectiveQuantity, { openCartDrawer: false });
@@ -2685,7 +2714,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                           ...product,
                           price: product.price,
                           image_url: currentGalleryImg,
-                          name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" && selectedColor !== "Royal Edition" ? ` · ${selectedColor}` : ""}`,
+                          name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
                         };
                         const rel = relatedProducts[0];
                         const relColor = rel.color_variants?.[0]?.name || "Default";

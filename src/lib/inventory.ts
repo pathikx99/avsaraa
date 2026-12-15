@@ -148,7 +148,7 @@ export async function deductInventory(
           );
           if (matchingOrders.length === 0) return variant;
 
-          if (Array.isArray(variant.sizes)) {
+          if (Array.isArray(variant.sizes) && variant.sizes.length > 0) {
             const nextSizes = (variant.sizes as Array<Record<string, unknown>>).map((szObj) => {
               const szName = String(szObj.size || "").trim().toLowerCase();
               const deductForSize = matchingOrders
@@ -164,6 +164,15 @@ export async function deductInventory(
                 stock: Math.max(0, avail - deductForSize),
               };
             });
+            const hasUnmatchedSize = matchingOrders.some(
+              (m) =>
+                !(variant.sizes as Array<Record<string, unknown>>).some(
+                  (szObj) => String(szObj.size || "").trim().toLowerCase() === m.size.trim().toLowerCase()
+                )
+            );
+            if (hasUnmatchedSize && !variantInsufficientReason) {
+              variantInsufficientReason = `Selected size unavailable for colour "${variant.name}"`;
+            }
             variant.sizes = nextSizes;
             variant.stock = nextSizes.reduce((sum, s) => sum + Math.max(0, Number(s.stock || 0)), 0);
           } else if (typeof variant.stock === "number") {
@@ -283,7 +292,7 @@ export async function restoreInventory(
             const matching = colorSizeQty.filter((c) => c.color && c.color.toLowerCase() === vName);
             if (matching.length === 0) return variant;
 
-            if (Array.isArray(variant.sizes)) {
+            if (Array.isArray(variant.sizes) && variant.sizes.length > 0) {
               const nextSizes = (variant.sizes as Array<Record<string, unknown>>).map((szObj) => {
                 const szName = String(szObj.size || "").trim().toLowerCase();
                 const addForSize = matching

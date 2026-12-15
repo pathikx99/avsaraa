@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import path from "path";
 import { validateProductVariantForCheckout } from "../../src/lib/variantValidation.ts";
+import { ensureColorwayImagesForProduct } from "../../src/lib/colorwayGenerator.ts";
 import { normalizePhoneNumber } from "../../src/lib/phoneUtils.ts";
 import { getClientIp } from "../../src/lib/requestIp.ts";
 import { claimWebhookEventDb, clearProcessedWebhooks } from "../../src/lib/webhooks.ts";
@@ -67,6 +68,69 @@ describe("Features & Security Unit Regression Suite", () => {
       });
       assert.equal(badColor.valid, false);
       assert.match(badColor.error || "", /not available/i);
+    });
+
+    test("Rejects missing/Default colour and empty/Standard size bypasses when variants require explicit selection", () => {
+      const noColor = validateProductVariantForCheckout(baseProduct, {
+        color: "",
+        size: "M",
+        quantity: 1,
+      });
+      assert.equal(noColor.valid, false);
+      assert.match(noColor.error || "", /select a colour/i);
+
+      const defaultColor = validateProductVariantForCheckout(baseProduct, {
+        color: "Default",
+        size: "M",
+        quantity: 1,
+      });
+      assert.equal(defaultColor.valid, false);
+
+      const emptySize = validateProductVariantForCheckout(baseProduct, {
+        color: "Crimson Red",
+        size: "",
+        quantity: 1,
+      });
+      assert.equal(emptySize.valid, false);
+      assert.match(emptySize.error || "", /select a size/i);
+
+      const standardSize = validateProductVariantForCheckout(baseProduct, {
+        color: "Crimson Red",
+        size: "Standard",
+        quantity: 1,
+      });
+      assert.equal(standardSize.valid, false);
+      assert.match(standardSize.error || "", /not available/i);
+    });
+
+    test("Validates colour-level stock when sizes array is empty []", () => {
+      const colourOnlyProduct = {
+        ...baseProduct,
+        stock_count: 4,
+        color_variants: [
+          {
+            name: "Ivory",
+            stock: 2,
+            sizes: [],
+          },
+        ],
+      };
+
+      const ok = validateProductVariantForCheckout(colourOnlyProduct, {
+        color: "Ivory",
+        size: "Free Size",
+        quantity: 2,
+      });
+      assert.equal(ok.valid, true);
+      assert.equal(ok.availableStock, 2);
+
+      const tooMany = validateProductVariantForCheckout(colourOnlyProduct, {
+        color: "Ivory",
+        size: "Free Size",
+        quantity: 3,
+      });
+      assert.equal(tooMany.valid, false);
+      assert.match(tooMany.error || "", /insufficient stock/i);
     });
   });
 
@@ -349,6 +413,37 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.match(variantSrc, /getUploadAuthHeaders/);
       assert.match(variantSrc, /res\.status === 401/);
       assert.match(authRouteSrc, /isHttpsRequest\(request\)/);
+    });
+
+    test("Guards empty sizes arrays in SQL/inventory, restores variant stock on partial failure, and sanitizes variant image URLs", () => {
+      const schemaSrc = fs.readFileSync(path.resolve("supabase/schema.sql"), "utf-8");
+      const inventorySrc = fs.readFileSync(path.resolve("src/lib/inventory.ts"), "utf-8");
+      const ordersSrc = fs.readFileSync(path.resolve("src/app/api/orders/route.ts"), "utf-8");
+      const verifySrc = fs.readFileSync(path.resolve("src/app/api/razorpay/verify/route.ts"), "utf-8");
+      const webhookSrc = fs.readFileSync(path.resolve("src/app/api/razorpay/webhook/route.ts"), "utf-8");
+
+      assert.match(schemaSrc, /jsonb_array_length\(v_var->'sizes'\)\s*>\s*0/);
+      assert.match(inventorySrc, /Array\.isArray\(variant\.sizes\)\s*&&\s*variant\.sizes\.length\s*>\s*0/);
+      assert.doesNotMatch(ordersSrc, /rpc\("increment_stock"/);
+      assert.doesNotMatch(verifySrc, /rpc\("increment_stock"/);
+      assert.doesNotMatch(webhookSrc, /rpc\("increment_stock"/);
+
+      const sanitized = ensureColorwayImagesForProduct(
+        "https://cdn.example.com/hero.webp",
+        ["https://cdn.example.com/g1.webp"],
+        [
+          {
+            name: "Crimson Red",
+            hex: "#8B0000",
+            image_url: "javascript:alert(1)",
+            primary_image: "data:text/html,<script>",
+            gallery_images: ["javascript:alert(2)", "https://cdn.example.com/red.webp"],
+          },
+        ]
+      );
+      assert.equal(sanitized[0].image_url, "https://cdn.example.com/hero.webp");
+      assert.equal(sanitized[0].primary_image, "https://cdn.example.com/hero.webp");
+      assert.deepEqual(sanitized[0].gallery_images, ["https://cdn.example.com/red.webp"]);
     });
   });
 });

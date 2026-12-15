@@ -1,7 +1,15 @@
-import { ColorVariant } from "@/types/product";
+import type { ColorVariant } from "../types/product.ts";
 
 export function slugifyColor(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+const SAFE_URL_REGEX = /^(\/(?!\/)|https?:\/\/)/i;
+
+function sanitizeVariantUrl(url: unknown): string {
+  if (typeof url !== "string") return "";
+  const trimmed = url.trim();
+  return SAFE_URL_REGEX.test(trimmed) ? trimmed : "";
 }
 
 /**
@@ -17,11 +25,20 @@ export function ensureColorwayImagesForProduct(
     return colorVariants;
   }
 
-  const allBaseImages = Array.from(new Set([baseHeroUrl, ...(baseGalleryUrls || [])].filter(Boolean)));
+  const safeHero = sanitizeVariantUrl(baseHeroUrl) || "/images/botanical_flowers.jpg";
+  const allBaseImages = Array.from(
+    new Set([safeHero, ...(baseGalleryUrls || []).map(sanitizeVariantUrl)].filter(Boolean))
+  );
 
   return colorVariants.map((variant) => {
-    const primaryImg = variant.image_url || variant.primary_image || baseHeroUrl;
-    const variantGallery = variant.gallery_images && variant.gallery_images.length > 0 ? variant.gallery_images : allBaseImages;
+    const primaryImg =
+      sanitizeVariantUrl(variant.image_url) ||
+      sanitizeVariantUrl(variant.primary_image) ||
+      safeHero;
+    const cleanedGallery = Array.isArray(variant.gallery_images)
+      ? variant.gallery_images.map(sanitizeVariantUrl).filter(Boolean)
+      : [];
+    const variantGallery = cleanedGallery.length > 0 ? cleanedGallery : allBaseImages;
 
     // Sanitize sizes array if present
     const cleanSizes = Array.isArray(variant.sizes)

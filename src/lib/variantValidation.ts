@@ -46,7 +46,15 @@ export function validateProductVariantForCheckout(
   const reqSize = (requested.size || "").trim();
 
   const variants = Array.isArray(product.color_variants) ? product.color_variants : [];
-  if (variants.length > 0 && reqColor && reqColor.toLowerCase() !== "default") {
+  if (variants.length > 0) {
+    if (!reqColor) {
+      return {
+        valid: false,
+        unitPrice: 0,
+        availableStock: 0,
+        error: `Please select a colour for "${product.name}".`,
+      };
+    }
     const matchedVariant = variants.find(
       (v) => String(v.name || "").trim().toLowerCase() === reqColor.toLowerCase()
     );
@@ -55,16 +63,27 @@ export function validateProductVariantForCheckout(
         valid: false,
         unitPrice: 0,
         availableStock: 0,
-        error: `Colour "${reqColor}" is not available for "${product.name}".`,
+        error:
+          reqColor.toLowerCase() === "default"
+            ? `Please select a colour for "${product.name}".`
+            : `Colour "${reqColor}" is not available for "${product.name}".`,
       };
     }
 
     const variantSizes = Array.isArray(matchedVariant.sizes) ? matchedVariant.sizes : [];
     if (variantSizes.length > 0) {
+      if (!reqSize) {
+        return {
+          valid: false,
+          unitPrice: 0,
+          availableStock: 0,
+          error: `Please select a size for "${product.name}" (${matchedVariant.name}).`,
+        };
+      }
       const matchedSize = variantSizes.find(
         (s) => String(s.size || "").trim().toLowerCase() === reqSize.toLowerCase()
       );
-      if (!matchedSize && reqSize && reqSize.toLowerCase() !== "standard" && reqSize.toLowerCase() !== "standard size") {
+      if (!matchedSize) {
         return {
           valid: false,
           unitPrice: 0,
@@ -72,21 +91,19 @@ export function validateProductVariantForCheckout(
           error: `Size "${reqSize}" is not available for "${product.name}" (${matchedVariant.name}).`,
         };
       }
-      if (matchedSize) {
-        if (typeof matchedSize.price === "number" && matchedSize.price > 0) {
-          unitPrice = matchedSize.price;
-        }
-        const sizeStock = Math.max(0, Number(matchedSize.stock ?? 0));
-        if (sizeStock < requested.quantity) {
-          return {
-            valid: false,
-            unitPrice: 0,
-            availableStock: sizeStock,
-            error: `Insufficient stock for "${product.name}" (${matchedVariant.name} · ${matchedSize.size}). Only ${sizeStock} available.`,
-          };
-        }
-        return { valid: true, unitPrice, availableStock: sizeStock };
+      if (typeof matchedSize.price === "number" && matchedSize.price > 0) {
+        unitPrice = matchedSize.price;
       }
+      const sizeStock = Math.max(0, Number(matchedSize.stock ?? 0));
+      if (sizeStock < requested.quantity) {
+        return {
+          valid: false,
+          unitPrice: 0,
+          availableStock: sizeStock,
+          error: `Insufficient stock for "${product.name}" (${matchedVariant.name} · ${matchedSize.size}). Only ${sizeStock} available.`,
+        };
+      }
+      return { valid: true, unitPrice, availableStock: sizeStock };
     }
 
     if (typeof matchedVariant.stock === "number") {

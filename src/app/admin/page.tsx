@@ -842,6 +842,8 @@ export default function AdminDashboardPage() {
       );
       if (seq > maxSeq) maxSeq = seq;
       for (const cv of p.color_variants || []) {
+        const cSeq = extractTrailingSequence(cv.sku);
+        if (cSeq > maxSeq) maxSeq = cSeq;
         for (const sz of cv.sizes || []) {
           const sSeq = extractTrailingSequence(sz.sku);
           if (sSeq > maxSeq) maxSeq = sSeq;
@@ -936,7 +938,15 @@ export default function AdminDashboardPage() {
             sku: v.sku || (Array.isArray(v.sizes) && v.sizes[0]?.sku) || formatVariantSku(resolvedCategories[0] || product.category, v.name, "FS", editSeq, colCode),
             image_url: v.image_url || v.primary_image || "",
             gallery_images: Array.isArray(v.gallery_images) ? v.gallery_images : [],
-            stock: v.stock !== undefined ? v.stock : undefined,
+            stock:
+              v.stock !== undefined
+                ? v.stock
+                : (!Array.isArray(v.sizes) || v.sizes.length === 0) &&
+                  Array.isArray(product.color_variants) &&
+                  product.color_variants.length === 1 &&
+                  typeof product.stock_count === "number"
+                ? product.stock_count
+                : undefined,
             sizes: Array.isArray(v.sizes)
               ? v.sizes.map((s) => ({
                   size: s.size || "",
@@ -1071,8 +1081,11 @@ export default function AdminDashboardPage() {
             cleanColors.flatMap((c) => (c.sizes || []).map((s) => s.size).filter(Boolean))
           )
         )
+      : cleanColors.length > 0
+      ? ["Free Size"]
       : productForm.available_sizes;
-    const derivedSizeInventory: Record<string, number> = { ...productForm.size_inventory };
+    const derivedSizeInventory: Record<string, number> =
+      cleanColors.length > 0 ? {} : { ...productForm.size_inventory };
     if (hasVariantSizes) {
       for (const sz of derivedAvailableSizes) {
         derivedSizeInventory[sz] = 0;
@@ -5120,6 +5133,9 @@ export default function AdminDashboardPage() {
                                                 nextPrimary === "Sarees"
                                                   ? { "Free Size": 10 }
                                                   : { S: 10, M: 10, L: 10, XL: 10 },
+                                              ...(prev.color_variants.length === 0
+                                                ? { stock_count: nextPrimary === "Sarees" ? "10" : "40" }
+                                                : {}),
                                             }
                                           : {};
                                       return {
@@ -5177,6 +5193,7 @@ export default function AdminDashboardPage() {
                                                 gst_rate: "18",
                                                 available_sizes: ["30 ml", "50 ml", "100 ml"],
                                                 size_inventory: { "30 ml": 15, "50 ml": 15, "100 ml": 10 },
+                                                ...(prev.color_variants.length === 0 ? { stock_count: "40" } : {}),
                                                 extra_specs: { ...prev.extra_specs, surface_only: true },
                                               }
                                             : nextPrimary === "Jewelry"
@@ -5185,6 +5202,7 @@ export default function AdminDashboardPage() {
                                                 gst_rate: "3",
                                                 available_sizes: ["Free Size"],
                                                 size_inventory: { "Free Size": 15 },
+                                                ...(prev.color_variants.length === 0 ? { stock_count: "15" } : {}),
                                               }
                                             : nextPrimary === "Men's Wear"
                                             ? {
@@ -5192,6 +5210,7 @@ export default function AdminDashboardPage() {
                                                 gst_rate: "5",
                                                 available_sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"],
                                                 size_inventory: { "38 (S)": 10, "40 (M)": 10, "42 (L)": 10, "44 (XL)": 10 },
+                                                ...(prev.color_variants.length === 0 ? { stock_count: "40" } : {}),
                                               }
                                             : {}
                                           : {};

@@ -5,7 +5,7 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { verifyAdminSession } from "@/lib/jwtAdmin";
-import { deductInventory } from "@/lib/inventory";
+import { deductInventory, restoreInventory } from "@/lib/inventory";
 import { incrementCouponUsage } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
@@ -324,10 +324,9 @@ export async function POST(request: Request) {
               invResult.failedProducts
             );
             const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
-            for (const item of itemsToDeduct) {
-              if (item.product_id && !failedIds.has(item.product_id)) {
-                await adminClient.rpc("increment_stock", { p_id: item.product_id, p_qty: item.quantity });
-              }
+            const itemsToRestore = itemsToDeduct.filter((item) => item.product_id && !failedIds.has(item.product_id));
+            if (itemsToRestore.length > 0) {
+              await restoreInventory(adminClient, itemsToRestore);
             }
             const conflictNote = `[STOCK CONFLICT] Out-of-stock at payment capture for: ${invResult.failedProducts.map((f) => f.productId).join(", ")}`;
             await adminClient

@@ -325,6 +325,14 @@ export default function ProductsSection({
       if (matched?.sizes && matched.sizes.length > 0) {
         return Array.from(new Set(matched.sizes.map((s) => s.size).filter(Boolean)));
       }
+      if (
+        matched &&
+        Array.isArray(matched.sizes) &&
+        matched.sizes.length === 0 &&
+        typeof matched.stock === "number"
+      ) {
+        return ["Free Size"];
+      }
       const unionSizes = variants.flatMap((v) =>
         Array.isArray(v.sizes) ? v.sizes.map((s) => s.size).filter(Boolean) : []
       );
@@ -353,8 +361,39 @@ export default function ProductsSection({
     setQuickViewError(null);
   };
 
+  const getQuickViewVariantStock = (product: Product, colorName: string, sizeName: string): number | null => {
+    const variants = product.color_variants || [];
+    if (variants.length > 0 && colorName) {
+      const matched = variants.find((v) => v.name === colorName);
+      if (matched) {
+        if (Array.isArray(matched.sizes) && matched.sizes.length > 0) {
+          if (sizeName) {
+            const matchedSize = matched.sizes.find(
+              (s) => s.size.trim().toLowerCase() === sizeName.trim().toLowerCase()
+            );
+            return matchedSize ? Math.max(0, Number(matchedSize.stock) || 0) : 0;
+          }
+          return matched.sizes.reduce((sum, s) => sum + Math.max(0, Number(s.stock) || 0), 0);
+        }
+        if (typeof matched.stock === "number") {
+          return Math.max(0, matched.stock);
+        }
+      }
+    }
+    return typeof product.stock_count === "number" ? Math.max(0, product.stock_count) : null;
+  };
+
+  const quickViewVariantStock = selectedProduct
+    ? getQuickViewVariantStock(selectedProduct, quickViewColor, quickViewSize)
+    : null;
+  const isQuickViewVariantOutOfStock = quickViewVariantStock === 0;
+
   const handleQuickViewAddToBag = () => {
     if (!selectedProduct) return;
+    if (isQuickViewVariantOutOfStock) {
+      setQuickViewError("Selected variant is currently out of stock.");
+      return;
+    }
     const hasColors = Boolean(selectedProduct.color_variants && selectedProduct.color_variants.length > 0);
     if ((hasColors && !quickViewColor) || !quickViewSize) {
       setQuickViewError("Please select both colour and size before adding to your bag.");
@@ -1311,7 +1350,7 @@ export default function ProductsSection({
                   <button
                     type="button"
                     onClick={handleQuickViewAddToBag}
-                    disabled={selectedProduct.stock_count === 0}
+                    disabled={isQuickViewVariantOutOfStock}
                     className="avsaraa-btn-primary btn-shine"
                     style={{
                       height: "46px",
@@ -1331,7 +1370,7 @@ export default function ProductsSection({
                       <>
                         <ShoppingBagIcon size={16} color="#FAF7F2" />
                         <span>
-                          {selectedProduct.stock_count === 0 ? "Out of Stock" : "Add to Bag"}
+                          {isQuickViewVariantOutOfStock ? "Out of Stock" : "Add to Bag"}
                         </span>
                       </>
                     )}
