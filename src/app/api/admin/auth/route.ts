@@ -19,6 +19,14 @@ function safeTimingCompare(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function isHttpsRequest(request: Request): boolean {
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (forwardedProto) {
+    return forwardedProto === "https";
+  }
+  return request.url.startsWith("https://");
+}
+
 export async function GET() {
   try {
     const session = await verifyAdminSession();
@@ -197,7 +205,7 @@ export async function POST(request: Request) {
         name: ADMIN_COOKIE_NAME,
         value: jwtToken,
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
+        secure: process.env.NODE_ENV === "production" && isHttpsRequest(request),
         sameSite: "lax",
         path: "/",
         maxAge: 12 * 60 * 60, // 12 hours
@@ -245,7 +253,7 @@ export async function DELETE(request: Request) {
     name: ADMIN_COOKIE_NAME,
     value: "",
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: process.env.NODE_ENV === "production" && isHttpsRequest(request),
     sameSite: "lax",
     path: "/",
     maxAge: 0,

@@ -334,5 +334,21 @@ describe("Features & Security Unit Regression Suite", () => {
           vercelCfg.crons.some((c: { path?: string }) => c.path === "/api/cron/abandoned-carts")
       );
     });
+
+    test("Admin image upload sends Bearer auth + credentials, supports server Bearer verification, and handles 401 expiry gracefully", () => {
+      const adminAuthSrc = fs.readFileSync(path.resolve("src/lib/adminAuth.ts"), "utf-8");
+      const adminPageSrc = fs.readFileSync(path.resolve("src/app/admin/page.tsx"), "utf-8");
+      const variantSrc = fs.readFileSync(path.resolve("src/components/admin/VariantBuilderSection.tsx"), "utf-8");
+      const authRouteSrc = fs.readFileSync(path.resolve("src/app/api/admin/auth/route.ts"), "utf-8");
+
+      assert.match(adminAuthSrc, /verifyAdminToken\(bearerToken\)/);
+      assert.match(adminAuthSrc, /auth\.getUser\(bearerToken\)/);
+      assert.match(adminPageSrc, /getUploadAuthHeaders/);
+      assert.match(adminPageSrc, /handleSessionExpired/);
+      assert.match(adminPageSrc, /showSessionExpiredModal/);
+      assert.match(variantSrc, /getUploadAuthHeaders/);
+      assert.match(variantSrc, /res\.status === 401/);
+      assert.match(authRouteSrc, /isHttpsRequest\(request\)/);
+    });
   });
 });

@@ -89,6 +89,11 @@ export default function AdminDashboardPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [authGateError, setAuthGateError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [showSessionExpiredModal, setShowSessionExpiredModal] = useState(false);
+  const [sessionReauthPassword, setSessionReauthPassword] = useState("");
+  const [showSessionReauthPassword, setShowSessionReauthPassword] = useState(false);
+  const [sessionReauthError, setSessionReauthError] = useState<string | null>(null);
+  const [isReauthing, setIsReauthing] = useState(false);
 
   // Platform Data
   const [superAdmin, setSuperAdmin] = useState<AdminUser>(DEFAULT_SUPER_ADMIN);
@@ -323,6 +328,25 @@ export default function AdminDashboardPage() {
     return headers;
   }, []);
 
+  const getUploadAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+    } catch {
+      // ignore
+    }
+    return headers;
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    setSessionReauthError(null);
+    setShowSessionExpiredModal(true);
+  }, []);
+
   // Drag-and-Drop Catalog Showcase Ordering State
   const [draggedProductIndex, setDraggedProductIndex] = useState<number | null>(null);
   const [dragOverProductIndex, setDragOverProductIndex] = useState<number | null>(null);
@@ -475,7 +499,10 @@ export default function AdminDashboardPage() {
     const checkSecurityAndLoad = async () => {
       try {
         // 1. Primary check: verify standalone HttpOnly JWT session ('admin-auth' cookie)
-        const authRes = await fetch("/api/admin/auth");
+        const authRes = await fetch("/api/admin/auth", {
+          credentials: "include",
+          cache: "no-store",
+        });
         if (authRes.ok) {
           const authJson = await authRes.json();
           if (authJson.authenticated && authJson.admin) {
@@ -527,13 +554,34 @@ export default function AdminDashboardPage() {
     const { data: authListener } = supabase.auth.onAuthStateChange(async (_event, session) => {
       if (!active) return;
       const user = session?.user ?? null;
-      setSessionUser(user);
       if (user) {
+        setSessionUser(user);
         const isSuperAdmin = isSuperAdminUser(user);
-        setIsAuthorizedAdmin(isSuperAdmin);
         if (isSuperAdmin) {
+          setIsAuthorizedAdmin(true);
           void fetchData();
+          return;
         }
+      }
+      // Preserve an active standalone HttpOnly admin-auth session when Supabase customer auth changes
+      try {
+        const authRes = await fetch("/api/admin/auth", { credentials: "include" });
+        if (!active) return;
+        if (authRes.ok) {
+          const authJson = await authRes.json().catch(() => null);
+          if (authJson?.authenticated && authJson?.admin) {
+            setIsAuthorizedAdmin(true);
+            return;
+          }
+        }
+      } catch {
+        // ignore
+      }
+      if (!user) {
+        setSessionUser(null);
+        setIsAuthorizedAdmin(false);
+      } else {
+        setIsAuthorizedAdmin(false);
       }
     });
 
@@ -548,7 +596,9 @@ export default function AdminDashboardPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (showCatalogToolsMenu) setShowCatalogToolsMenu(false);
-      if (previewMediaModal) {
+      if (showSessionExpiredModal) {
+        setShowSessionExpiredModal(false);
+      } else if (previewMediaModal) {
         setPreviewMediaModal(null);
       } else if (deletingProduct) {
         setDeletingProduct(null);
@@ -580,6 +630,7 @@ export default function AdminDashboardPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     showCatalogToolsMenu,
+    showSessionExpiredModal,
     previewMediaModal,
     deletingProduct,
     deletingCustomer,
@@ -596,6 +647,20 @@ export default function AdminDashboardPage() {
     showCatalogFeedsModal,
   ]);
 
+  const authenticateWithMasterPassword = async (password: string) => {
+    const syncRes = await fetch("/api/admin/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ password }),
+    });
+    const syncJson = await syncRes.json().catch(() => ({}));
+    if (!syncRes.ok || !syncJson.success) {
+      throw new Error(syncJson.error || "Invalid master password. Access denied.");
+    }
+    return syncJson;
+  };
+
   // Admin Login Handler for the Security Gate (Login on /admin route with master password)
   const handleAdminGateLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -608,21 +673,7 @@ export default function AdminDashboardPage() {
     setAuthGateError(null);
 
     try {
-      // Direct verification against backend master credential authority
-      const syncRes = await fetch("/api/admin/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          password: authGatePassword,
-        }),
-      });
-
-      const syncJson = await syncRes.json();
-
-      if (!syncRes.ok || !syncJson.success) {
-        setAuthGateError(syncJson.error || "Invalid master password. Access denied.");
-        return;
-      }
+      const syncJson = await authenticateWithMasterPassword(authGatePassword);
 
       // Successful verification: HttpOnly admin-auth cookie is set
       const mockAdminUser: User = {
@@ -643,6 +694,30 @@ export default function AdminDashboardPage() {
       setAuthGateError(message);
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleAdminReauth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionReauthPassword) {
+      setSessionReauthError("Please enter your admin password.");
+      return;
+    }
+
+    setIsReauthing(true);
+    setSessionReauthError(null);
+
+    try {
+      await authenticateWithMasterPassword(sessionReauthPassword);
+      setShowSessionExpiredModal(false);
+      setSessionReauthPassword("");
+      setSessionReauthError(null);
+      showToast("Admin session renewed! You can retry your upload or save now.");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Authentication failed.";
+      setSessionReauthError(message);
+    } finally {
+      setIsReauthing(false);
     }
   };
 
@@ -1029,10 +1104,15 @@ export default function AdminDashboardPage() {
       const res = await fetch("/api/admin/products", {
         method: "POST",
         headers,
+        credentials: "include",
         body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        handleSessionExpired();
+        throw new Error(json.error || "Admin session expired. Please sign in again.");
+      }
       if (!res.ok || !json.success) {
         throw new Error(json.error || "Failed to create product");
       }
@@ -1072,10 +1152,15 @@ export default function AdminDashboardPage() {
       const res = await fetch("/api/admin/products", {
         method: "PUT",
         headers,
+        credentials: "include",
         body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        handleSessionExpired();
+        throw new Error(json.error || "Admin session expired. Please sign in again.");
+      }
       if (!res.ok || !json.success) {
         throw new Error(json.error || "Failed to update product");
       }
@@ -1146,12 +1231,19 @@ export default function AdminDashboardPage() {
       if (productForm.category) formData.append("category", productForm.category);
       formData.append("role", "hero");
 
+      const uploadHeaders = await getUploadAuthHeaders();
       const res = await fetch("/api/admin/upload", {
         method: "POST",
+        headers: uploadHeaders,
+        credentials: "include",
         body: formData,
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        handleSessionExpired();
+        throw new Error(data.error || "Admin session expired. Please sign in again.");
+      }
       if (!res.ok || !data.success || !data.url) {
         throw new Error(data.error || "Failed to upload photo");
       }
@@ -1180,8 +1272,10 @@ export default function AdminDashboardPage() {
     setGalleryUploadNotice(null);
     const newUrls: string[] = [];
     let uploadCount = 0;
+    let lastErrorMessage: string | null = null;
 
     try {
+      const uploadHeaders = await getUploadAuthHeaders();
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const formData = new FormData();
@@ -1194,13 +1288,21 @@ export default function AdminDashboardPage() {
 
         const res = await fetch("/api/admin/upload", {
           method: "POST",
+          headers: uploadHeaders,
+          credentials: "include",
           body: formData,
         });
 
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          handleSessionExpired();
+          throw new Error(data.error || "Admin session expired. Please sign in again.");
+        }
         if (res.ok && data.success && data.url) {
           newUrls.push(data.url);
           uploadCount++;
+        } else if (data?.error) {
+          lastErrorMessage = data.error;
         }
       }
 
@@ -1212,7 +1314,7 @@ export default function AdminDashboardPage() {
         setGalleryUploadNotice(`✓ Added ${uploadCount} gallery image(s) organized in Cloudflare.`);
         showToast(`${uploadCount} extra photo(s) uploaded!`);
       } else {
-        throw new Error("Failed to upload gallery images");
+        throw new Error(lastErrorMessage || "Failed to upload gallery images");
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Gallery upload error";
@@ -5340,6 +5442,8 @@ export default function AdminDashboardPage() {
                   setUploadingColorVariantIdx={setUploadingColorVariantIdx}
                   onChange={(patch) => setProductForm((prev) => ({ ...prev, ...patch }))}
                   showToast={showToast}
+                  getUploadAuthHeaders={getUploadAuthHeaders}
+                  onAuthExpired={handleSessionExpired}
                 />
 
                 {(() => {
@@ -7750,6 +7854,145 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
+      {showSessionExpiredModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(28, 20, 14, 0.72)",
+            backdropFilter: "blur(4px)",
+            zIndex: 1300,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "20px",
+          }}
+        >
+          <div
+            style={{
+              width: "100%",
+              maxWidth: "400px",
+              backgroundColor: "#FFFFFF",
+              borderRadius: "16px",
+              border: "1px solid #E8DED3",
+              padding: "24px",
+              boxShadow: "0 20px 48px rgba(38,27,19,0.22)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <ShieldCheckIcon size={20} color="#866951" />
+                <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 700, color: "#261B13" }}>
+                  Admin Session Expired
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSessionExpiredModal(false)}
+                aria-label="Close"
+                style={{ background: "none", border: "none", cursor: "pointer", padding: "4px", color: "#866951" }}
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+            <p style={{ fontSize: "12.5px", color: "#6B5240", lineHeight: 1.5, margin: "0 0 14px" }}>
+              Your admin session timed out. Re-enter your admin password to continue without losing your form changes.
+            </p>
+            {sessionReauthError && (
+              <div
+                style={{
+                  backgroundColor: "#FEE2E2",
+                  border: "1px solid #FCA5A5",
+                  color: "#B91C1C",
+                  padding: "8px 12px",
+                  borderRadius: "8px",
+                  fontSize: "12px",
+                  marginBottom: "12px",
+                }}
+              >
+                {sessionReauthError}
+              </div>
+            )}
+            <form onSubmit={handleAdminReauth} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div style={{ position: "relative" }}>
+                <input
+                  type={showSessionReauthPassword ? "text" : "password"}
+                  required
+                  autoFocus
+                  value={sessionReauthPassword}
+                  onChange={(e) => setSessionReauthPassword(e.target.value)}
+                  placeholder="Enter admin password"
+                  style={{
+                    width: "100%",
+                    padding: "10px 40px 10px 12px",
+                    borderRadius: "8px",
+                    border: "1px solid #CFBEAD",
+                    backgroundColor: "#FCFAF7",
+                    fontSize: "13.5px",
+                    color: "#261B13",
+                    boxSizing: "border-box",
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSessionReauthPassword((prev) => !prev)}
+                  style={{
+                    position: "absolute",
+                    right: "8px",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    background: "none",
+                    border: "none",
+                    cursor: "pointer",
+                    color: "#866951",
+                    padding: "4px",
+                    display: "flex",
+                    alignItems: "center",
+                  }}
+                  title={showSessionReauthPassword ? "Hide password" : "Show password"}
+                >
+                  <EyeIcon size={16} color="#866951" />
+                </button>
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowSessionExpiredModal(false)}
+                  style={{
+                    padding: "9px 14px",
+                    borderRadius: "8px",
+                    border: "1px solid #CFBEAD",
+                    backgroundColor: "#FAF7F2",
+                    color: "#261B13",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isReauthing}
+                  style={{
+                    padding: "9px 16px",
+                    borderRadius: "8px",
+                    border: "none",
+                    backgroundColor: isReauthing ? "#866951" : "#261B13",
+                    color: "#FAF7F2",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: isReauthing ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {isReauthing ? "Verifying..." : "Renew Session"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {showWaitlistModal && (
         <AdminWaitlistModal
           isOpen={showWaitlistModal}

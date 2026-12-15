@@ -5,7 +5,7 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import type { User } from "@supabase/supabase-js";
 import { AdminUser } from "@/types/admin";
 import { ADMIN_EMAIL, ADMIN_DEFAULT_PASSWORD, isSuperAdminUser } from "@/lib/adminConstants";
-import { verifyAdminSession, AdminJwtPayload } from "@/lib/jwtAdmin";
+import { verifyAdminSession, verifyAdminToken, AdminJwtPayload } from "@/lib/jwtAdmin";
 
 export interface AdminAuthResult {
   authorized: boolean;
@@ -60,6 +60,8 @@ export async function authenticateAdminRequest(): Promise<AdminAuthResult> {
   try {
     const headerList = await headers();
     const adminKeyHeader = headerList.get("x-admin-key");
+    const authHeader = headerList.get("authorization");
+    const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : undefined;
 
     // 1. Direct Secret / API Key bypass (dedicated ADMIN_API_KEY only — do not reuse DB service key over HTTP)
     const dedicatedApiKey = process.env.ADMIN_API_KEY?.trim();
@@ -73,7 +75,7 @@ export async function authenticateAdminRequest(): Promise<AdminAuthResult> {
       return { authorized: true, status: 200 };
     }
 
-    // 2. Primary: Cryptographic JWT session check ('admin-auth' cookie / Bearer token via jose)
+    // 2. Primary: Cryptographic JWT session check ('admin-auth' cookie or Bearer admin JWT via jose)
     const jwtResult = await verifyAdminSession();
     if (jwtResult.authorized && jwtResult.admin && jwtResult.admin.role === "admin") {
       return {
@@ -83,16 +85,41 @@ export async function authenticateAdminRequest(): Promise<AdminAuthResult> {
       };
     }
 
-    // 3. Fallback: Supabase Auth session (@supabase/ssr)
+    if (bearerToken) {
+      const bearerJwtResult = await verifyAdminToken(bearerToken);
+      if (bearerJwtResult.valid && bearerJwtResult.payload && bearerJwtResult.payload.role === "admin") {
+        return {
+          authorized: true,
+          status: 200,
+          adminJwt: bearerJwtResult.payload,
+        };
+      }
+    }
+
+    // 3. Fallback: Supabase Auth session (@supabase/ssr cookies or verified Bearer token)
     let user: User | null = null;
     try {
       const supabase = await createSupabaseServerClient();
       const { data, error } = await supabase.auth.getUser();
       if (!error && data?.user) {
         user = data.user;
+      } else if (bearerToken) {
+        const { data: tokenData, error: tokenError } = await supabase.auth.getUser(bearerToken);
+        if (!tokenError && tokenData?.user) {
+          user = tokenData.user;
+        }
       }
     } catch {
-      // Cookie parsing fallback
+      if (bearerToken) {
+        try {
+          const { data: tokenData, error: tokenError } = await getAdminSupabaseClient().auth.getUser(bearerToken);
+          if (!tokenError && tokenData?.user) {
+            user = tokenData.user;
+          }
+        } catch {
+          // Token verification fallback
+        }
+      }
     }
 
     if (user) {

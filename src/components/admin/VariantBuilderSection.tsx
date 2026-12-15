@@ -39,6 +39,8 @@ export interface VariantBuilderProps {
     image_url?: string;
   }) => void;
   showToast: (msg: string, type?: "success" | "error") => void;
+  getUploadAuthHeaders?: () => Promise<Record<string, string>>;
+  onAuthExpired?: () => void;
 }
 
 const SHADE_PRESETS: Array<{ name: string; hex: string; code: string }> = [
@@ -169,6 +171,8 @@ export default function VariantBuilderSection({
   setUploadingColorVariantIdx,
   onChange,
   showToast,
+  getUploadAuthHeaders,
+  onAuthExpired,
 }: VariantBuilderProps) {
   const [customSizeInput, setCustomSizeInput] = useState("");
   const [bulkStockInput, setBulkStockInput] = useState("10");
@@ -269,7 +273,9 @@ export default function VariantBuilderSection({
 
     setUploadingColorVariantIdx(vIdx);
     const uploadedUrls: string[] = [];
+    let lastErrorMessage: string | null = null;
     try {
+      const headers = getUploadAuthHeaders ? await getUploadAuthHeaders() : {};
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const formData = new FormData();
@@ -282,16 +288,24 @@ export default function VariantBuilderSection({
 
         const res = await fetch("/api/admin/upload", {
           method: "POST",
+          headers,
+          credentials: "include",
           body: formData,
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          onAuthExpired?.();
+          throw new Error(data.error || "Admin session expired. Please sign in again to continue.");
+        }
         if (res.ok && data.success && data.url) {
           uploadedUrls.push(data.url);
+        } else if (data?.error) {
+          lastErrorMessage = data.error;
         }
       }
 
       if (uploadedUrls.length === 0) {
-        throw new Error("Failed to upload photo(s) for colour");
+        throw new Error(lastErrorMessage || "Failed to upload photo(s) for colour");
       }
 
       const existingGallery = Array.isArray(variant.gallery_images) ? variant.gallery_images : [];
