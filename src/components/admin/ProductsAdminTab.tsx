@@ -467,7 +467,13 @@ export default function ProductsAdminTab({
                                 <span style={{ fontSize: "10px", color: "#866951" }}>+{product.color_variants.length - 5}</span>
                               )}
                               <span style={{ fontSize: "11px", color: "#866951", marginLeft: "2px" }}>
-                                {product.color_variants.length} {product.color_variants.length === 1 ? "shade" : "shades"}
+                                {(() => {
+                                  const totalSkus = product.color_variants.reduce(
+                                    (sum, cv) => sum + (cv.sizes && cv.sizes.length > 0 ? cv.sizes.length : 1),
+                                    0
+                                  );
+                                  return `${product.color_variants.length} ${product.color_variants.length === 1 ? "shade" : "shades"} · ${totalSkus} ${totalSkus === 1 ? "SKU" : "SKUs"}`;
+                                })()}
                               </span>
                             </div>
                           )}

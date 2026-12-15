@@ -15,6 +15,7 @@ export interface AdminColorVariant {
   name: string;
   hex: string;
   code?: string;
+  sku?: string;
   image_url: string;
   gallery_images?: string[];
   stock?: number;
@@ -41,6 +42,7 @@ export interface VariantBuilderProps {
   showToast: (msg: string, type?: "success" | "error") => void;
   getUploadAuthHeaders?: () => Promise<Record<string, string>>;
   onAuthExpired?: () => void;
+  section?: "all" | "sizes" | "variants";
 }
 
 const SHADE_PRESETS: Array<{ name: string; hex: string; code: string }> = [
@@ -89,6 +91,19 @@ const SIZE_PRESETS: Array<{ label: string; sizes: string[]; defaultStock: number
   { label: "Ring Sizes 12–18", sizes: ["12", "14", "16", "18"], defaultStock: 10, groups: ["jewelry"] },
 ];
 
+function deriveUnionSizes(
+  availableSizes: string[],
+  colorVariants: AdminColorVariant[]
+): string[] {
+  const variantSizes = colorVariants.flatMap((v) =>
+    Array.isArray(v.sizes) ? v.sizes.map((s) => s.size.trim()).filter(Boolean) : []
+  );
+  if (variantSizes.length > 0) {
+    return Array.from(new Set(variantSizes));
+  }
+  return availableSizes;
+}
+
 function computeSizeInventory(
   availableSizes: string[],
   sizeInventory: Record<string, number>,
@@ -96,14 +111,15 @@ function computeSizeInventory(
 ): Record<string, number> {
   const hasVariantSizes = colorVariants.some((v) => v.sizes && v.sizes.length > 0);
   if (!hasVariantSizes) return sizeInventory;
+  const unionSizes = deriveUnionSizes(availableSizes, colorVariants);
   const nextInv: Record<string, number> = {};
-  for (const sz of availableSizes) {
+  for (const sz of unionSizes) {
     nextInv[sz] = 0;
   }
   for (const v of colorVariants) {
     for (const s of v.sizes || []) {
       const matchKey =
-        availableSizes.find((sz) => sz.toLowerCase() === s.size.toLowerCase()) || s.size;
+        unionSizes.find((sz) => sz.toLowerCase() === s.size.toLowerCase()) || s.size;
       nextInv[matchKey] = (nextInv[matchKey] || 0) + Math.max(0, Number(s.stock) || 0);
     }
   }
@@ -115,8 +131,7 @@ function computeTotalStock(
   sizeInventory: Record<string, number>,
   colorVariants: AdminColorVariant[]
 ): number {
-  const hasVariantSizes = colorVariants.some((v) => v.sizes && v.sizes.length > 0);
-  if (hasVariantSizes) {
+  if (colorVariants.length > 0) {
     return colorVariants.reduce(
       (sum, v) =>
         sum +
@@ -130,6 +145,32 @@ function computeTotalStock(
     (sum, sz) => sum + (sizeInventory[sz] !== undefined ? Math.max(0, Number(sizeInventory[sz]) || 0) : 5),
     0
   );
+}
+
+function mergeDefaultSizesIntoVariant(
+  variant: AdminColorVariant,
+  masterSizes: string[],
+  sizeInventory: Record<string, number>,
+  category: ProductCategory,
+  styleSequence: number
+): AdminColorVariant {
+  const existingSizes = Array.isArray(variant.sizes) ? variant.sizes : [];
+  const existingSet = new Set(existingSizes.map((s) => s.size.trim().toLowerCase()));
+  const colCode = formatColorSkuCode(variant.name, variant.code);
+  const addedSizes: AdminColorVariantSize[] = masterSizes
+    .filter((sz) => !existingSet.has(sz.trim().toLowerCase()))
+    .map((sz) => ({
+      size: sz,
+      stock: sizeInventory[sz] !== undefined ? sizeInventory[sz] : 10,
+      sku: formatVariantSku(category, variant.name, sz, styleSequence, colCode),
+    }));
+  const nextSizes = [...existingSizes, ...addedSizes];
+  return {
+    ...variant,
+    code: colCode,
+    sizes: nextSizes,
+    stock: nextSizes.reduce((sum, s) => sum + Math.max(0, Number(s.stock) || 0), 0),
+  };
 }
 
 function syncVariantSizesWithMaster(
@@ -173,23 +214,42 @@ export default function VariantBuilderSection({
   showToast,
   getUploadAuthHeaders,
   onAuthExpired,
+  section = "all",
 }: VariantBuilderProps) {
   const [customSizeInput, setCustomSizeInput] = useState("");
   const [bulkStockInput, setBulkStockInput] = useState("10");
-  const [expandedSkuCards, setExpandedSkuCards] = useState<Record<number, boolean>>({});
+  const [perColorSizeInputs, setPerColorSizeInputs] = useState<Record<number, string>>({});
   const [expandedUrlCards, setExpandedUrlCards] = useState<Record<number, boolean>>({});
 
   const applySizesAcrossAll = (nextSizes: string[], nextInv: Record<string, number>) => {
-    const syncedVariants = colorVariants.map((v) =>
-      syncVariantSizesWithMaster(v, nextSizes, nextInv, primaryCategory, styleSequence)
-    );
-    const total = computeTotalStock(nextSizes, nextInv, syncedVariants);
+    if (colorVariants.length === 0) {
+      const total = computeTotalStock(nextSizes, nextInv, colorVariants);
+      onChange({
+        available_sizes: nextSizes,
+        size_inventory: nextInv,
+        stock_count: String(total),
+      });
+      return;
+    }
+    // Preserve custom per-colour sizes when colours already exist; only update default master sizes
     onChange({
       available_sizes: nextSizes,
       size_inventory: nextInv,
-      color_variants: syncedVariants,
-      stock_count: String(total),
     });
+  };
+
+  const handleForceSyncDefaultsToAllColours = () => {
+    const syncedVariants = colorVariants.map((v) =>
+      syncVariantSizesWithMaster(v, availableSizes, sizeInventory, primaryCategory, styleSequence)
+    );
+    const nextInv = computeSizeInventory(availableSizes, sizeInventory, syncedVariants);
+    onChange({
+      available_sizes: deriveUnionSizes(availableSizes, syncedVariants),
+      size_inventory: nextInv,
+      color_variants: syncedVariants,
+      stock_count: String(computeTotalStock(availableSizes, nextInv, syncedVariants)),
+    });
+    showToast("Applied default sizes to all colours.");
   };
 
   const handleAddCustomSize = () => {
@@ -225,16 +285,93 @@ export default function VariantBuilderSection({
         name: shadeName,
         hex: shadeHex,
         code: shadeCode,
+        sku: initialSizes[0]?.sku || formatVariantSku(primaryCategory, shadeName || `Shade${colorVariants.length + 1}`, "FS", styleSequence, shadeCode),
         image_url: "",
         gallery_images: [],
         sizes: initialSizes,
         stock: initialSizes.reduce((s, x) => s + x.stock, 0),
       },
     ];
+    const unionSizes = deriveUnionSizes(availableSizes, nextVariants);
     onChange({
+      available_sizes: unionSizes,
       color_variants: nextVariants,
-      size_inventory: computeSizeInventory(availableSizes, sizeInventory, nextVariants),
-      stock_count: String(computeTotalStock(availableSizes, sizeInventory, nextVariants)),
+      size_inventory: computeSizeInventory(unionSizes, sizeInventory, nextVariants),
+      stock_count: String(computeTotalStock(unionSizes, sizeInventory, nextVariants)),
+    });
+  };
+
+  const handleAddSizeToColour = (vIdx: number, rawSize: string) => {
+    const sizeLabel = rawSize.trim();
+    const variant = colorVariants[vIdx];
+    if (!variant || !sizeLabel) return;
+    const existing = variant.sizes || [];
+    if (existing.some((s) => s.size.trim().toLowerCase() === sizeLabel.toLowerCase())) {
+      showToast(`"${sizeLabel}" is already added for ${variant.name || `Colour #${vIdx + 1}`}.`, "error");
+      return;
+    }
+    const defaultQty = Math.max(0, parseInt(bulkStockInput, 10) || 10);
+    const colCode = formatColorSkuCode(variant.name, variant.code);
+    const newEntry: AdminColorVariantSize = {
+      size: sizeLabel,
+      stock: defaultQty,
+      sku: formatVariantSku(
+        primaryCategory,
+        variant.name || `Shade${vIdx + 1}`,
+        sizeLabel,
+        styleSequence,
+        colCode
+      ),
+    };
+    const nextVariants = colorVariants.map((v, i) => {
+      if (i !== vIdx) return v;
+      const nextSizes = [...(v.sizes || []), newEntry];
+      return {
+        ...v,
+        code: colCode,
+        sizes: nextSizes,
+        stock: nextSizes.reduce((sum, s) => sum + Math.max(0, Number(s.stock) || 0), 0),
+      };
+    });
+    const unionSizes = deriveUnionSizes(availableSizes, nextVariants);
+    onChange({
+      available_sizes: unionSizes,
+      color_variants: nextVariants,
+      size_inventory: computeSizeInventory(unionSizes, sizeInventory, nextVariants),
+      stock_count: String(computeTotalStock(unionSizes, sizeInventory, nextVariants)),
+    });
+    setPerColorSizeInputs((prev) => ({ ...prev, [vIdx]: "" }));
+  };
+
+  const handleApplyPresetToColour = (vIdx: number, presetSizes: string[], defaultStock: number) => {
+    const variant = colorVariants[vIdx];
+    if (!variant) return;
+    const existingMap = new Map((variant.sizes || []).map((s) => [s.size.trim().toLowerCase(), s]));
+    const colCode = formatColorSkuCode(variant.name, variant.code);
+    const nextSizes: AdminColorVariantSize[] = presetSizes.map((sz) => {
+      const prev = existingMap.get(sz.trim().toLowerCase());
+      return {
+        size: sz,
+        stock: prev ? prev.stock : defaultStock,
+        sku: prev?.sku || formatVariantSku(primaryCategory, variant.name || `Shade${vIdx + 1}`, sz, styleSequence, colCode),
+      };
+    });
+    const nextVariants = colorVariants.map((v, i) =>
+      i === vIdx
+        ? {
+            ...v,
+            code: colCode,
+            sizes: nextSizes,
+            stock: nextSizes.reduce((sum, s) => sum + Math.max(0, Number(s.stock) || 0), 0),
+          }
+        : v
+    );
+    const unionSizes = deriveUnionSizes(availableSizes, nextVariants);
+    onChange({
+      available_sizes: unionSizes,
+      color_variants: nextVariants,
+      size_inventory: computeSizeInventory(unionSizes, sizeInventory, nextVariants),
+      stock_count: String(computeTotalStock(unionSizes, sizeInventory, nextVariants)),
     });
   };
 
@@ -243,11 +380,10 @@ export default function VariantBuilderSection({
     const nextInv: Record<string, number> = {};
     for (const sz of availableSizes) nextInv[sz] = qty;
     const nextVariants = colorVariants.map((v) => {
-      const baseSizes: AdminColorVariantSize[] =
-        v.sizes && v.sizes.length > 0
-          ? v.sizes
-          : availableSizes.map((sz) => ({ size: sz, stock: qty }));
-      const sizes = baseSizes.map((s) => ({
+      if (!v.sizes || v.sizes.length === 0) {
+        return { ...v, stock: qty };
+      }
+      const sizes = v.sizes.map((s) => ({
         ...s,
         stock: qty,
         sku: s.sku || formatVariantSku(primaryCategory, v.name, s.size, styleSequence, v.code),
@@ -354,14 +490,16 @@ export default function VariantBuilderSection({
   const variantNounPlural = isPerfume ? "Editions" : isJewelry ? "Finishes" : "Colours";
   const unitNoun = isPerfume ? "Volume" : "Size";
   const unitNounPlural = isPerfume ? "Volumes" : "Sizes";
+  const unitLabel = availableSizes.length === 1 ? unitNoun.toLowerCase() : unitNounPlural.toLowerCase();
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       {/* Step 1: Master Sizes + Quick Fill */}
+      {(section === "all" || section === "sizes") && (
       <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
           <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-            1. {unitNounPlural} &amp; Stock ({availableSizes.length} {unitNounPlural.toLowerCase()})
+            {section === "all" ? "1. " : ""}{unitNounPlural} &amp; Stock ({availableSizes.length} {unitLabel})
           </label>
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
             {filteredSizePresets.map((preset) => (
@@ -413,7 +551,7 @@ export default function VariantBuilderSection({
                 }}
               >
                 <span>{sz}</span>
-                {colorVariants.length === 0 && (
+                {colorVariants.length === 0 && availableSizes.length > 1 && (
                   <>
                     <span style={{ fontSize: "10px", color: "#866951" }}>Stock:</span>
                     <input
@@ -447,20 +585,18 @@ export default function VariantBuilderSection({
                     const nextSizes = availableSizes.filter((_, i) => i !== idx);
                     const nextInv = { ...sizeInventory };
                     delete nextInv[sz];
-                    const nextVariants = colorVariants.map((v) => {
-                      const filtered = (v.sizes || []).filter((s) => s.size !== sz);
-                      return {
-                        ...v,
-                        sizes: filtered,
-                        stock: filtered.reduce((sum, s) => sum + s.stock, 0),
-                      };
-                    });
-                    onChange({
-                      available_sizes: nextSizes,
-                      size_inventory: nextInv,
-                      color_variants: nextVariants,
-                      stock_count: String(computeTotalStock(nextSizes, nextInv, nextVariants)),
-                    });
+                    if (colorVariants.length === 0) {
+                      onChange({
+                        available_sizes: nextSizes,
+                        size_inventory: nextInv,
+                        stock_count: String(computeTotalStock(nextSizes, nextInv, colorVariants)),
+                      });
+                    } else {
+                      onChange({
+                        available_sizes: nextSizes,
+                        size_inventory: nextInv,
+                      });
+                    }
                   }}
                   style={{
                     background: "none",
@@ -526,6 +662,24 @@ export default function VariantBuilderSection({
           </button>
 
           <div style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: "6px", marginLeft: "auto" }}>
+            {colorVariants.length > 0 && (
+              <button
+                type="button"
+                onClick={handleForceSyncDefaultsToAllColours}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid #CFBEAD",
+                  backgroundColor: "#FAF7F2",
+                  color: "#543E2E",
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Apply Defaults to All Colours
+              </button>
+            )}
             <span style={{ fontSize: "11px", color: "#866951", fontWeight: 600 }}>Bulk Stock:</span>
             <input
               type="number"
@@ -561,20 +715,22 @@ export default function VariantBuilderSection({
           </div>
         </div>
       </div>
+      )}
 
       {/* Step 2: Vertical-Specific Variants, Photos & Auto SKUs */}
+      {(section === "all" || section === "variants") && (
       <div style={{ padding: "16px", backgroundColor: "#FCFAF7", borderRadius: "10px", border: "1px solid #E8DED3" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px", gap: "10px", flexWrap: "wrap" }}>
           <div>
             <label style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.06em", display: "block" }}>
-              2. {variantNounPlural}, Photos &amp; Stock by {unitNoun} ({colorVariants.length})
+              {section === "all" ? "2. " : ""}{variantNounPlural}, {unitNounPlural}, Stock &amp; SKUs ({colorVariants.length})
             </label>
             <span style={{ fontSize: "11px", color: "#6E5B4E", lineHeight: "1.4", display: "block", marginTop: "2px" }}>
               {isPerfume
-                ? "Pick a fragrance edition below (or add your own) to upload bottle photos and set stock per volume. SKUs generate automatically."
+                ? "Each edition can have its own volumes, photos, stock counts, and SKUs."
                 : isJewelry
-                ? "Pick a plating / finish below (or add your own) to upload finish photos and set stock per size. SKUs generate automatically."
-                : "Pick a colour below (or add your own) to upload colour photos and set stock for each size. Product codes are created automatically."}
+                ? "Each finish can have its own sizes, photos, stock counts, and SKUs."
+                : "Each colour can have its own sizes, photos, stock counts, and SKUs."}
             </span>
           </div>
           <button
@@ -661,8 +817,17 @@ export default function VariantBuilderSection({
                   ].filter(Boolean)
                 )
               );
+              const variantSizes = variant.sizes || [];
               const variantTotalStock =
-                variant.sizes?.reduce((acc, s) => acc + (Number(s.stock) || 0), 0) || 0;
+                variantSizes.length > 0
+                  ? variantSizes.reduce((acc, s) => acc + Math.max(0, Number(s.stock) || 0), 0)
+                  : Math.max(0, Number(variant.stock) || 0);
+              const variantSkuCount =
+                variantSizes.length > 0
+                  ? variantSizes.length
+                  : variant.sku || variant.name
+                  ? 1
+                  : 0;
 
               return (
                 <div
@@ -698,6 +863,19 @@ export default function VariantBuilderSection({
                         style={{
                           fontSize: "10.5px",
                           fontWeight: 600,
+                          color: "#543E2E",
+                          backgroundColor: "#FAF7F2",
+                          border: "1px solid #E8DED3",
+                          padding: "2px 7px",
+                          borderRadius: "999px",
+                        }}
+                      >
+                        {variantSizes.length} {variantSizes.length === 1 ? unitNoun.toLowerCase() : unitNounPlural.toLowerCase()} · {variantSkuCount} {variantSkuCount === 1 ? "SKU" : "SKUs"}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "10.5px",
+                          fontWeight: 600,
                           color: variantTotalStock > 0 ? "#0F7A50" : "#B91C1C",
                           backgroundColor: variantTotalStock > 0 ? "#EBF8F2" : "#FEF2F2",
                           padding: "2px 7px",
@@ -711,10 +889,12 @@ export default function VariantBuilderSection({
                       type="button"
                       onClick={() => {
                         const nextVariants = colorVariants.filter((_, i) => i !== vIdx);
+                        const unionSizes = deriveUnionSizes(availableSizes, nextVariants);
                         onChange({
+                          available_sizes: unionSizes,
                           color_variants: nextVariants,
-                          size_inventory: computeSizeInventory(availableSizes, sizeInventory, nextVariants),
-                          stock_count: String(computeTotalStock(availableSizes, sizeInventory, nextVariants)),
+                          size_inventory: computeSizeInventory(unionSizes, sizeInventory, nextVariants),
+                          stock_count: String(computeTotalStock(unionSizes, sizeInventory, nextVariants)),
                         });
                       }}
                       style={{
@@ -749,7 +929,10 @@ export default function VariantBuilderSection({
                               ...s,
                               sku: formatVariantSku(primaryCategory, val, s.size, styleSequence, nextCode),
                             }));
-                            return { ...v, name: val, code: nextCode, sizes: updatedSizes };
+                            const nextColorSku =
+                              updatedSizes[0]?.sku ||
+                              formatVariantSku(primaryCategory, val, "FS", styleSequence, nextCode);
+                            return { ...v, name: val, code: nextCode, sku: nextColorSku, sizes: updatedSizes };
                           });
                           onChange({ color_variants: nextVariants });
                         }}
@@ -772,8 +955,8 @@ export default function VariantBuilderSection({
                     </div>
 
                     <div>
-                      <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Short Code (3 Letters)
+                      <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px", whiteSpace: "nowrap" }}>
+                        Short Code
                       </label>
                       <input
                         type="text"
@@ -787,7 +970,10 @@ export default function VariantBuilderSection({
                               ...s,
                               sku: formatVariantSku(primaryCategory, v.name, s.size, styleSequence, codeVal),
                             }));
-                            return { ...v, code: codeVal, sizes: updatedSizes };
+                            const nextColorSku =
+                              updatedSizes[0]?.sku ||
+                              formatVariantSku(primaryCategory, v.name, "FS", styleSequence, codeVal);
+                            return { ...v, code: codeVal, sku: nextColorSku, sizes: updatedSizes };
                           });
                           onChange({ color_variants: nextVariants });
                         }}
@@ -1049,12 +1235,12 @@ export default function VariantBuilderSection({
                     )}
                   </div>
 
-                  {/* Sizes, Stock & Auto Variant SKUs */}
+                  {/* Independent Per-Colour Sizes, Stock Counts & SKUs */}
                   <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px dashed #E8DED3" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", flexWrap: "wrap", gap: "6px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                         <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                          Stock by {unitNoun} ({variant.sizes?.length || 0})
+                          {unitNounPlural}, Stock &amp; SKUs ({variantSizes.length})
                         </span>
                         <span
                           style={{
@@ -1066,48 +1252,52 @@ export default function VariantBuilderSection({
                             borderRadius: "4px",
                           }}
                         >
-                          Total: {variantTotalStock} pcs
+                          Total: {variantTotalStock} pcs · {variantSkuCount} {variantSkuCount === 1 ? "SKU" : "SKUs"}
                         </span>
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedSkuCards((prev) => ({ ...prev, [vIdx]: !prev[vIdx] }))
-                          }
-                          style={{
-                            fontSize: "10.5px",
-                            padding: "3px 8px",
-                            borderRadius: "4px",
-                            border: "1px solid #E8DED3",
-                            backgroundColor: expandedSkuCards[vIdx] ? "#F2EBE3" : "#FAF7F2",
-                            color: "#5A4535",
-                            cursor: "pointer",
-                            fontWeight: 600,
-                          }}
-                        >
-                          {expandedSkuCards[vIdx] ? "Hide SKUs" : "Edit SKUs"}
-                        </button>
+                      <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
+                        {filteredSizePresets.slice(0, 3).map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => handleApplyPresetToColour(vIdx, preset.sizes, preset.defaultStock)}
+                            style={{
+                              fontSize: "10px",
+                              padding: "3px 7px",
+                              borderRadius: "4px",
+                              border: "1px solid #E8DED3",
+                              backgroundColor: "#FAF7F2",
+                              color: "#5A4535",
+                              cursor: "pointer",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
                         <button
                           type="button"
                           onClick={() => {
-                            const synced = syncVariantSizesWithMaster(
+                            const merged = mergeDefaultSizesIntoVariant(
                               variant,
                               availableSizes,
                               sizeInventory,
                               primaryCategory,
                               styleSequence
                             );
-                            const nextVariants = colorVariants.map((v, i) => (i === vIdx ? synced : v));
+                            const nextVariants = colorVariants.map((v, i) => (i === vIdx ? merged : v));
+                            const unionSizes = deriveUnionSizes(availableSizes, nextVariants);
                             onChange({
+                              available_sizes: unionSizes,
                               color_variants: nextVariants,
-                              size_inventory: computeSizeInventory(availableSizes, sizeInventory, nextVariants),
-                              stock_count: String(computeTotalStock(availableSizes, sizeInventory, nextVariants)),
+                              size_inventory: computeSizeInventory(unionSizes, sizeInventory, nextVariants),
+                              stock_count: String(computeTotalStock(unionSizes, sizeInventory, nextVariants)),
                             });
                           }}
+                          title="Add any missing product default sizes without removing this colour's existing sizes"
                           style={{
-                            fontSize: "10.5px",
-                            padding: "3px 8px",
+                            fontSize: "10px",
+                            padding: "3px 7px",
                             borderRadius: "4px",
                             border: "1px solid #CFBEAD",
                             backgroundColor: "#FFFFFF",
@@ -1116,24 +1306,127 @@ export default function VariantBuilderSection({
                             fontWeight: 600,
                           }}
                         >
-                          ↻ Sync Sizes
+                          + Copy Defaults
                         </button>
                       </div>
                     </div>
 
-                    <div
-                      className={expandedSkuCards[vIdx] ? "admin-variant-sku-grid" : undefined}
-                      style={
-                        expandedSkuCards[vIdx]
-                          ? undefined
-                          : {
-                              display: "grid",
-                              gridTemplateColumns: "repeat(auto-fill, minmax(112px, 1fr))",
-                              gap: "8px",
+                    {/* Add a custom size just for this colour */}
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", marginBottom: "10px" }}>
+                      <input
+                        type="text"
+                        value={perColorSizeInputs[vIdx] || ""}
+                        onChange={(e) =>
+                          setPerColorSizeInputs((prev) => ({ ...prev, [vIdx]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleAddSizeToColour(vIdx, perColorSizeInputs[vIdx] || "");
+                          }
+                        }}
+                        placeholder={
+                          isPerfume
+                            ? `Add volume for ${variant.name || `edition #${vIdx + 1}`} (e.g. 50 ml)`
+                            : `Add size for ${variant.name || `colour #${vIdx + 1}`} (e.g. M, XL, 42)`
+                        }
+                        style={{
+                          flex: "1 1 200px",
+                          minWidth: 0,
+                          padding: "6px 10px",
+                          borderRadius: "6px",
+                          border: "1px solid #CFBEAD",
+                          backgroundColor: "#FFFFFF",
+                          fontSize: "12px",
+                          color: "#261B13",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddSizeToColour(vIdx, perColorSizeInputs[vIdx] || "")}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: "6px",
+                          backgroundColor: "#866951",
+                          color: "#FFFFFF",
+                          border: "none",
+                          fontSize: "11.5px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        + Add {unitNoun}
+                      </button>
+                    </div>
+
+                    {variantSizes.length === 0 ? (
+                      <div className="admin-form-grid-2" style={{ padding: "10px", borderRadius: "8px", backgroundColor: "#FAF7F2", border: "1px solid #E8DED3" }}>
+                        <div>
+                          <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            {variantNoun} Stock (pcs)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            aria-label={`${variant.name || `Colour ${vIdx + 1}`} stock`}
+                            value={variant.stock ?? 0}
+                            onChange={(e) => {
+                              const num = Math.max(0, parseInt(e.target.value, 10) || 0);
+                              const nextVariants = colorVariants.map((v, i) =>
+                                i === vIdx ? { ...v, stock: num } : v
+                              );
+                              onChange({
+                                color_variants: nextVariants,
+                                stock_count: String(computeTotalStock(availableSizes, sizeInventory, nextVariants)),
+                              });
+                            }}
+                            style={{
+                              width: "100%",
+                              padding: "6px 8px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "12.5px",
+                              fontWeight: 700,
+                              color: "#261B13",
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            {variantNoun} SKU
+                          </label>
+                          <input
+                            type="text"
+                            aria-label={`${variant.name || `Colour ${vIdx + 1}`} SKU`}
+                            value={
+                              variant.sku ??
+                              formatVariantSku(primaryCategory, variant.name, "FS", styleSequence, effectiveCode)
                             }
-                      }
-                    >
-                      {(variant.sizes || []).map((szObj, szIdx) => {
+                            onChange={(e) => {
+                              const skuVal = e.target.value.toUpperCase();
+                              onChange({
+                                color_variants: colorVariants.map((v, i) =>
+                                  i === vIdx ? { ...v, sku: skuVal } : v
+                                ),
+                              });
+                            }}
+                            style={{
+                              width: "100%",
+                              padding: "6px 8px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "12px",
+                              fontFamily: "monospace",
+                              color: "#261B13",
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                    <div className="admin-variant-sku-grid">
+                      {variantSizes.map((szObj, szIdx) => {
                         const autoSku =
                           szObj.sku ||
                           formatVariantSku(primaryCategory, variant.name, szObj.size, styleSequence, effectiveCode);
@@ -1143,91 +1436,136 @@ export default function VariantBuilderSection({
                             key={`${szObj.size}-${szIdx}`}
                             style={{
                               display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
+                              flexDirection: "column",
                               gap: "6px",
-                              padding: "6px 8px",
-                              borderRadius: "6px",
+                              padding: "8px 10px",
+                              borderRadius: "8px",
                               backgroundColor: isOos ? "#FEF2F2" : "#FAF7F2",
                               border: isOos ? "1px solid #FCA5A5" : "1px solid #E8DED3",
                               fontSize: "11.5px",
                             }}
                           >
-                            <span style={{ fontWeight: 700, color: "#261B13", minWidth: "28px" }}>
-                              {szObj.size}
-                            </span>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                              <span style={{ fontWeight: 700, color: "#261B13", fontSize: "12px" }}>
+                                {szObj.size}
+                              </span>
+                              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                <span style={{ fontSize: "10px", color: "#866951", fontWeight: 600 }}>Qty</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  aria-label={`${variant.name || `Colour ${vIdx + 1}`} ${szObj.size} stock`}
+                                  value={szObj.stock}
+                                  onChange={(e) => {
+                                    const num = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                    const nextVariants = colorVariants.map((v, i) => {
+                                      if (i !== vIdx) return v;
+                                      const nextSizes = (v.sizes || []).map((s, si) =>
+                                        si === szIdx ? { ...s, stock: num } : s
+                                      );
+                                      return {
+                                        ...v,
+                                        sizes: nextSizes,
+                                        stock: nextSizes.reduce((sum, s) => sum + s.stock, 0),
+                                      };
+                                    });
+                                    const unionSizes = deriveUnionSizes(availableSizes, nextVariants);
+                                    onChange({
+                                      available_sizes: unionSizes,
+                                      color_variants: nextVariants,
+                                      size_inventory: computeSizeInventory(unionSizes, sizeInventory, nextVariants),
+                                      stock_count: String(computeTotalStock(unionSizes, sizeInventory, nextVariants)),
+                                    });
+                                  }}
+                                  style={{
+                                    width: "52px",
+                                    padding: "3px 4px",
+                                    border: isOos ? "1px solid #EF4444" : "1px solid #CFBEAD",
+                                    borderRadius: "4px",
+                                    fontSize: "11.5px",
+                                    fontWeight: 700,
+                                    textAlign: "center",
+                                    color: isOos ? "#DC2626" : "#261B13",
+                                    backgroundColor: "#FFFFFF",
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  title={`Remove ${szObj.size} from ${variant.name || `Colour #${vIdx + 1}`}`}
+                                  aria-label={`Remove ${szObj.size} from ${variant.name || `Colour ${vIdx + 1}`}`}
+                                  onClick={() => {
+                                    const nextVariants = colorVariants.map((v, i) => {
+                                      if (i !== vIdx) return v;
+                                      const nextSizes = (v.sizes || []).filter((_, si) => si !== szIdx);
+                                      const colCode = formatColorSkuCode(v.name, v.code);
+                                      return {
+                                        ...v,
+                                        ...(nextSizes.length === 0
+                                          ? { sku: formatVariantSku(primaryCategory, v.name, "FS", styleSequence, colCode) }
+                                          : {}),
+                                        sizes: nextSizes,
+                                        stock: nextSizes.reduce((sum, s) => sum + Math.max(0, Number(s.stock) || 0), 0),
+                                      };
+                                    });
+                                    const unionSizes = deriveUnionSizes(availableSizes, nextVariants);
+                                    onChange({
+                                      available_sizes: unionSizes,
+                                      color_variants: nextVariants,
+                                      size_inventory: computeSizeInventory(unionSizes, sizeInventory, nextVariants),
+                                      stock_count: String(computeTotalStock(unionSizes, sizeInventory, nextVariants)),
+                                    });
+                                  }}
+                                  style={{
+                                    background: "none",
+                                    border: "none",
+                                    color: "#B91C1C",
+                                    cursor: "pointer",
+                                    fontSize: "11px",
+                                    padding: "2px 4px",
+                                    lineHeight: 1,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            </div>
                             <input
-                              type="number"
-                              min="0"
-                              aria-label={`${variant.name || `Colour ${vIdx + 1}`} ${szObj.size} stock`}
-                              value={szObj.stock}
+                              type="text"
+                              aria-label={`${variant.name || `Colour ${vIdx + 1}`} ${szObj.size} SKU`}
+                              value={autoSku}
                               onChange={(e) => {
-                                const num = Math.max(0, parseInt(e.target.value, 10) || 0);
-                                const nextVariants = colorVariants.map((v, i) => {
-                                  if (i !== vIdx) return v;
-                                  const nextSizes = (v.sizes || []).map((s, si) =>
-                                    si === szIdx ? { ...s, stock: num } : s
-                                  );
-                                  return {
-                                    ...v,
-                                    sizes: nextSizes,
-                                    stock: nextSizes.reduce((sum, s) => sum + s.stock, 0),
-                                  };
-                                });
-                                onChange({
-                                  color_variants: nextVariants,
-                                  size_inventory: computeSizeInventory(availableSizes, sizeInventory, nextVariants),
-                                  stock_count: String(computeTotalStock(availableSizes, sizeInventory, nextVariants)),
-                                });
+                                const skuVal = e.target.value.toUpperCase();
+                                const nextVariants = colorVariants.map((v, i) =>
+                                  i === vIdx
+                                    ? {
+                                        ...v,
+                                        sizes: (v.sizes || []).map((s, si) =>
+                                          si === szIdx ? { ...s, sku: skuVal } : s
+                                        ),
+                                      }
+                                    : v
+                                );
+                                onChange({ color_variants: nextVariants });
                               }}
+                              placeholder="SKU (e.g. AVS-DRS-RED-M-0001)"
+                              title="Variant SKU (AVS-CAT-COL-SIZE-0001)"
                               style={{
-                                width: "48px",
-                                padding: "3px 4px",
-                                border: isOos ? "1px solid #EF4444" : "1px solid #CFBEAD",
+                                width: "100%",
+                                padding: "4px 6px",
+                                border: "1px solid #E8DED3",
                                 borderRadius: "4px",
-                                fontSize: "11.5px",
-                                fontWeight: 700,
-                                textAlign: "center",
-                                color: isOos ? "#DC2626" : "#261B13",
+                                fontSize: "10.5px",
+                                fontFamily: "monospace",
+                                color: "#5A4535",
                                 backgroundColor: "#FFFFFF",
                               }}
                             />
-                            {expandedSkuCards[vIdx] && (
-                              <input
-                                type="text"
-                                value={autoSku}
-                                onChange={(e) => {
-                                  const skuVal = e.target.value.toUpperCase();
-                                  const nextVariants = colorVariants.map((v, i) =>
-                                    i === vIdx
-                                      ? {
-                                          ...v,
-                                          sizes: (v.sizes || []).map((s, si) =>
-                                            si === szIdx ? { ...s, sku: skuVal } : s
-                                          ),
-                                        }
-                                      : v
-                                  );
-                                  onChange({ color_variants: nextVariants });
-                                }}
-                                title="Variant SKU (AVS-CAT-COL-SIZE-0001)"
-                                style={{
-                                  flex: 1,
-                                  minWidth: "0",
-                                  padding: "3px 6px",
-                                  border: "1px solid #E8DED3",
-                                  borderRadius: "4px",
-                                  fontSize: "10.5px",
-                                  fontFamily: "monospace",
-                                  color: "#5A4535",
-                                  backgroundColor: "#FFFFFF",
-                                }}
-                              />
-                            )}
                           </div>
                         );
                       })}
                     </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1235,6 +1573,7 @@ export default function VariantBuilderSection({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

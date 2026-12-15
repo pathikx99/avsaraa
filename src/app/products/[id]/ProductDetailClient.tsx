@@ -337,6 +337,9 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
         activeColorVariant.sizes.find((s) => s.sku);
       if (fallbackVariantSize?.sku) return fallbackVariantSize.sku;
     }
+    if (activeColorVariant?.sku) {
+      return activeColorVariant.sku;
+    }
     return product.sku;
   }, [activeColorVariant, selectedSize, product.sku]);
 
@@ -500,14 +503,23 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
     setSelectedImageIndex(0);
 
     const targetVariant = product.color_variants?.find((v) => v.name === variantName);
-    if (targetVariant?.sizes && targetVariant.sizes.length > 0 && selectedSize) {
-      const curSizeStillInStock = targetVariant.sizes.some(
-        (s) => s.size.toLowerCase().trim() === selectedSize.toLowerCase().trim() && s.stock > 0
-      );
+    if (targetVariant?.sizes && targetVariant.sizes.length > 0) {
+      const curSizeStillInStock = selectedSize
+        ? targetVariant.sizes.some(
+            (s) => s.size.toLowerCase().trim() === selectedSize.toLowerCase().trim() && s.stock > 0
+          )
+        : false;
+      const curSizeExists = selectedSize
+        ? targetVariant.sizes.some(
+            (s) => s.size.toLowerCase().trim() === selectedSize.toLowerCase().trim()
+          )
+        : false;
       if (!curSizeStillInStock) {
         const firstInStockSize = targetVariant.sizes.find((s) => s.stock > 0);
         if (firstInStockSize) {
           setSelectedSize(firstInStockSize.size);
+        } else if (!curSizeExists && targetVariant.sizes[0]?.size) {
+          setSelectedSize(targetVariant.sizes[0].size);
         }
       }
     }

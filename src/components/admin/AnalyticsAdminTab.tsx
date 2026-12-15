@@ -32,6 +32,23 @@ function DeltaBadge({
       </span>
     );
   }
+  if (metric.previous <= 0 && metric.current > 0) {
+    return (
+      <span
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "4px",
+          fontSize: "11px",
+          fontWeight: 600,
+          color: "#0F7A50",
+        }}
+      >
+        <span>+{metric.current.toLocaleString("en-IN")} new</span>
+        <span style={{ fontWeight: 500, color: "#866951" }}>({comparisonLabel})</span>
+      </span>
+    );
+  }
   const isUp = metric.deltaPct > 0;
   const isFlat = metric.deltaPct === 0;
   return (
@@ -443,7 +460,7 @@ export default function AnalyticsAdminTab({
         </div>
 
         {/* Bars */}
-        <div className="admin-chart-scroll">
+        <div className="admin-chart-scroll" style={{ paddingLeft: "10px", paddingRight: "10px" }}>
           <div
             style={{
               display: "grid",
@@ -453,6 +470,7 @@ export default function AnalyticsAdminTab({
               alignItems: "end",
               height: "190px",
               paddingTop: "12px",
+              paddingBottom: "4px",
               borderBottom: "1px solid #E8DED3",
             }}
           >

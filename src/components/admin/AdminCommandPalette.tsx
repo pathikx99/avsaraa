@@ -28,6 +28,8 @@ interface AdminCommandPaletteProps {
   onSelectTab: (tab: AdminTabKey) => void;
   onSelectProduct: (product: Product) => void;
   onSetSearchQuery: (q: string) => void;
+  onAddProduct?: () => void;
+  onRefreshData?: () => void;
 }
 
 export default function AdminCommandPalette({
@@ -41,10 +43,49 @@ export default function AdminCommandPalette({
   onSelectTab,
   onSelectProduct,
   onSetSearchQuery,
+  onAddProduct,
+  onRefreshData,
 }: AdminCommandPaletteProps) {
   if (!isOpen) return null;
 
   const q = query.trim().toLowerCase();
+  const quickActions = [
+    ...(onAddProduct
+      ? [
+          {
+            id: "add_product",
+            label: "+ Add New Product",
+            hint: "Create a catalog item",
+            run: () => {
+              onClose();
+              onAddProduct();
+            },
+          },
+        ]
+      : []),
+    {
+      id: "create_promo",
+      label: "Create or Manage Promo Codes",
+      hint: "Offers & gift cards",
+      run: () => {
+        onSelectTab("coupons");
+        onClose();
+      },
+    },
+    ...(onRefreshData
+      ? [
+          {
+            id: "refresh_data",
+            label: "Refresh Store Data",
+            hint: "Sync latest orders & stock",
+            run: () => {
+              onClose();
+              onRefreshData();
+            },
+          },
+        ]
+      : []),
+  ].filter((a) => !q || a.label.toLowerCase().includes(q) || a.hint.toLowerCase().includes(q));
   const tabHits = (
     [
       { id: "analytics", label: "Sales Overview & Revenue Analytics" },
@@ -154,8 +195,41 @@ export default function AdminCommandPalette({
           </button>
         </div>
 
-        <div style={{ maxHeight: "380px", overflowY: "auto", padding: "10px" }}>
+        <div style={{ maxHeight: "420px", overflowY: "auto", padding: "10px" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {quickActions.length > 0 && (
+              <div>
+                <div style={{ fontSize: "10px", fontWeight: 700, color: "#866951", textTransform: "uppercase", padding: "4px 8px" }}>
+                  Quick Actions
+                </div>
+                {quickActions.map((act) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={act.run}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "transparent",
+                      cursor: "pointer",
+                      fontSize: "13px",
+                      color: "#261B13",
+                      fontWeight: 600,
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                    }}
+                  >
+                    <span>{act.label}</span>
+                    <span style={{ fontSize: "11px", color: "#866951", fontWeight: 500 }}>{act.hint}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {tabHits.length > 0 && (
               <div>
                 <div style={{ fontSize: "10px", fontWeight: 700, color: "#866951", textTransform: "uppercase", padding: "4px 8px" }}>

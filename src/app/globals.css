@@ -4044,8 +4044,14 @@ body {
 
 .admin-analytics-2col {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 12px;
+}
+
+@media (max-width: 420px) {
+  .admin-analytics-2col {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .admin-search-box {
@@ -4208,7 +4214,8 @@ body {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .admin-variant-color-grid {
-    grid-template-columns: minmax(0, 1fr) 88px auto;
+    grid-template-columns: minmax(0, 1fr) 96px auto;
+    align-items: end;
   }
 }
 

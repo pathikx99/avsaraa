@@ -75,6 +75,7 @@ export interface ColorVariant {
   name: string;
   hex: string;
   code?: string;
+  sku?: string;
   image_url?: string;
   primary_image?: string;
   gallery_images?: string[];

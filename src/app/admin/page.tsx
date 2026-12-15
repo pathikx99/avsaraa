@@ -45,12 +45,32 @@ import { isSuperAdminUser } from "@/lib/adminConstants";
 import { extractTrailingSequence, formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
 import { getProductCategories, normalizeProduct, productMatchesCategory } from "@/lib/productUtils";
 
-const OrdersAdminTab = dynamic(() => import("@/components/admin/OrdersAdminTab"), { ssr: false });
-const CouponsAdminTab = dynamic(() => import("@/components/admin/CouponsAdminTab"), { ssr: false });
-const AnalyticsAdminTab = dynamic(() => import("@/components/admin/AnalyticsAdminTab"), { ssr: false });
-const ProductsAdminTab = dynamic(() => import("@/components/admin/ProductsAdminTab"), { ssr: false });
-const CustomersAdminTab = dynamic(() => import("@/components/admin/CustomersAdminTab"), { ssr: false });
-const AuditLogsAdminTab = dynamic(() => import("@/components/admin/AuditLogsAdminTab"), { ssr: false });
+const AdminTabLoader = () => (
+  <div
+    style={{
+      backgroundColor: "#FFFFFF",
+      border: "1px solid #E8DED3",
+      borderRadius: "14px",
+      padding: "48px 24px",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "10px",
+      color: "#866951",
+      fontSize: "13.5px",
+    }}
+  >
+    <SpinnerIcon size={18} color="#866951" />
+    <span>Loading section...</span>
+  </div>
+);
+
+const OrdersAdminTab = dynamic(() => import("@/components/admin/OrdersAdminTab"), { ssr: false, loading: AdminTabLoader });
+const CouponsAdminTab = dynamic(() => import("@/components/admin/CouponsAdminTab"), { ssr: false, loading: AdminTabLoader });
+const AnalyticsAdminTab = dynamic(() => import("@/components/admin/AnalyticsAdminTab"), { ssr: false, loading: AdminTabLoader });
+const ProductsAdminTab = dynamic(() => import("@/components/admin/ProductsAdminTab"), { ssr: false, loading: AdminTabLoader });
+const CustomersAdminTab = dynamic(() => import("@/components/admin/CustomersAdminTab"), { ssr: false, loading: AdminTabLoader });
+const AuditLogsAdminTab = dynamic(() => import("@/components/admin/AuditLogsAdminTab"), { ssr: false, loading: AdminTabLoader });
 const AdminWaitlistModal = dynamic(() => import("@/components/admin/AdminWaitlistModal"), { ssr: false });
 const AdminCommandPalette = dynamic(() => import("@/components/admin/AdminCommandPalette"), { ssr: false });
 const VariantBuilderSection = dynamic(() => import("@/components/admin/VariantBuilderSection"), { ssr: false });
@@ -143,6 +163,16 @@ export default function AdminDashboardPage() {
   const [showBulkImportModal, setShowBulkImportModal] = useState(false);
   const [showCatalogFeedsModal, setShowCatalogFeedsModal] = useState(false);
   const [showCatalogToolsMenu, setShowCatalogToolsMenu] = useState(false);
+  const [showCustomerToolsMenu, setShowCustomerToolsMenu] = useState(false);
+  const [productModalStep, setProductModalStep] = useState<"basics" | "pricing" | "variants" | "details">("basics");
+  const shortcutHint = React.useSyncExternalStore(
+    () => () => {},
+    () =>
+      typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+        ? "⌘K"
+        : "Ctrl+K",
+    () => "Ctrl+K"
+  );
   const [showProductUrlInput, setShowProductUrlInput] = useState(false);
   const [bulkCsvFile, setBulkCsvFile] = useState<File | null>(null);
   const [bulkParsedProducts, setBulkParsedProducts] = useState<Array<Record<string, unknown>>>([]);
@@ -300,6 +330,7 @@ export default function AdminDashboardPage() {
         setShowCommandPalette(false);
         setShowWaitlistModal(false);
         setShowCatalogToolsMenu(false);
+        setShowCustomerToolsMenu(false);
         setViewingCustomer(null);
       }
     };
@@ -596,6 +627,7 @@ export default function AdminDashboardPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (showCatalogToolsMenu) setShowCatalogToolsMenu(false);
+      if (showCustomerToolsMenu) setShowCustomerToolsMenu(false);
       if (showSessionExpiredModal) {
         setShowSessionExpiredModal(false);
       } else if (previewMediaModal) {
@@ -630,6 +662,7 @@ export default function AdminDashboardPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     showCatalogToolsMenu,
+    showCustomerToolsMenu,
     showSessionExpiredModal,
     previewMediaModal,
     deletingProduct,
@@ -863,6 +896,7 @@ export default function AdminDashboardPage() {
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
     setShowProductUrlInput(false);
+    setProductModalStep("basics");
     setShowAddProductModal(true);
   };
 
@@ -899,6 +933,7 @@ export default function AdminDashboardPage() {
             name: v.name || "",
             hex: v.hex || "#8B0000",
             code: colCode,
+            sku: v.sku || (Array.isArray(v.sizes) && v.sizes[0]?.sku) || formatVariantSku(resolvedCategories[0] || product.category, v.name, "FS", editSeq, colCode),
             image_url: v.image_url || v.primary_image || "",
             gallery_images: Array.isArray(v.gallery_images) ? v.gallery_images : [],
             stock: v.stock !== undefined ? v.stock : undefined,
@@ -961,6 +996,7 @@ export default function AdminDashboardPage() {
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
     setShowProductUrlInput(false);
+    setProductModalStep("basics");
   };
 
   const openCloneProductModal = (product: Product) => {
@@ -972,6 +1008,7 @@ export default function AdminDashboardPage() {
       sku: "",
       color_variants: prev.color_variants.map((cv) => ({
         ...cv,
+        sku: "",
         sizes: cv.sizes?.map((s) => ({ ...s, sku: "" })),
       })),
     }));
@@ -1009,23 +1046,35 @@ export default function AdminDashboardPage() {
           ? cleanSizes.reduce((sum, s) => sum + s.stock, 0)
           : c.stock !== undefined
           ? Math.max(0, Number(c.stock) || 0)
-          : undefined;
+          : 0;
+        const colorSku =
+          cleanSizes[0]?.sku ||
+          (c.sku && c.sku.trim()) ||
+          formatVariantSku(primaryCat, c.name, "FS", nextStyleSequence, colCode);
         return {
           name: c.name.trim(),
           hex: c.hex.trim() || "#8B0000",
           code: colCode,
+          sku: colorSku,
           image_url: c.image_url.trim(),
           primary_image: c.image_url.trim(),
           gallery_images: c.gallery_images || [],
-          ...(cleanSizes.length > 0 ? { sizes: cleanSizes } : {}),
-          ...(colorStock !== undefined ? { stock: colorStock } : {}),
+          sizes: cleanSizes,
+          stock: colorStock,
         };
       });
 
     const hasVariantSizes = cleanColors.some((c) => Array.isArray(c.sizes) && c.sizes.length > 0);
+    const derivedAvailableSizes = hasVariantSizes
+      ? Array.from(
+          new Set(
+            cleanColors.flatMap((c) => (c.sizes || []).map((s) => s.size).filter(Boolean))
+          )
+        )
+      : productForm.available_sizes;
     const derivedSizeInventory: Record<string, number> = { ...productForm.size_inventory };
     if (hasVariantSizes) {
-      for (const sz of productForm.available_sizes) {
+      for (const sz of derivedAvailableSizes) {
         derivedSizeInventory[sz] = 0;
       }
       for (const c of cleanColors) {
@@ -1034,9 +1083,10 @@ export default function AdminDashboardPage() {
         }
       }
     }
-    const derivedStockCount = hasVariantSizes
-      ? cleanColors.reduce((sum, c) => sum + (c.stock || 0), 0)
-      : numStock;
+    const derivedStockCount =
+      cleanColors.length > 0
+        ? cleanColors.reduce((sum, c) => sum + (c.stock || 0), 0)
+        : numStock;
 
     return {
       ...(includeId ? { id: includeId } : {}),
@@ -1051,7 +1101,7 @@ export default function AdminDashboardPage() {
       occasion_tags: occasionTags,
       image_url: productForm.image_url,
       gallery_images: productForm.gallery_images,
-      available_sizes: productForm.available_sizes,
+      available_sizes: derivedAvailableSizes,
       size_inventory: derivedSizeInventory,
       color_variants: cleanColors,
       description: productForm.description,
@@ -1089,13 +1139,35 @@ export default function AdminDashboardPage() {
     };
   };
 
-  const handleCreateProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const validateProductForm = (): boolean => {
+    if (!productForm.name.trim()) {
+      setProductModalStep("basics");
+      showToast("Please enter a Product Name.", "error");
+      return false;
+    }
     if (!productForm.image_url.trim()) {
+      setProductModalStep("basics");
       setShowProductUrlInput(true);
       showToast("Please upload or paste a Main Product Photo.", "error");
-      return;
+      return false;
     }
+    const numPrice = Number(productForm.price);
+    if (!productForm.price || Number.isNaN(numPrice) || numPrice <= 0) {
+      setProductModalStep("pricing");
+      showToast("Please enter a valid Sale Price.", "error");
+      return false;
+    }
+    if (productForm.color_variants.some((v) => !v.name.trim())) {
+      setProductModalStep("variants");
+      showToast("Please enter a name for each colour variant or remove blank ones.", "error");
+      return false;
+    }
+    return true;
+  };
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateProductForm()) return;
     setIsSubmitting(true);
     try {
       const headers = await getAuthHeaders();
@@ -1139,11 +1211,7 @@ export default function AdminDashboardPage() {
   const handleUpdateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProduct) return;
-    if (!productForm.image_url.trim()) {
-      setShowProductUrlInput(true);
-      showToast("Please upload or paste a Main Product Photo.", "error");
-      return;
-    }
+    if (!validateProductForm()) return;
     setIsSubmitting(true);
     try {
       const headers = await getAuthHeaders();
@@ -2045,6 +2113,8 @@ export default function AdminDashboardPage() {
           (p.discount_percent && p.discount_percent > 0) ||
           (p.occasion_tags && p.occasion_tags.some((t) => t.toLowerCase().includes("promo") || t.toLowerCase().includes("sale")))
         );
+      } else if (categoryFilter === "PUBLISHED") {
+        matchCategory = !p.publish_status || p.publish_status === "published";
       } else if (categoryFilter === "DRAFTS") {
         matchCategory = Boolean(
           p.publish_status === "draft" || p.publish_status === "scheduled" || p.publish_status === "archived"
@@ -2170,6 +2240,9 @@ export default function AdminDashboardPage() {
     const paidOrders = adminOrders.filter((o) => o.payment_status === "Paid");
     const totalRevenue = paidOrders.reduce((acc, o) => acc + (Number(o.total_amount) || 0), 0);
     const avgOrderValue = paidOrders.length > 0 ? Math.round(totalRevenue / paidOrders.length) : 0;
+    const awaitingDispatchCount = adminOrders.filter(
+      (o) => o.order_status === "Confirmed" || o.order_status === "Processing"
+    ).length;
     const exchangeRequestedCount = adminOrders.filter((o) => o.order_status === "Exchange Requested").length;
     const inTransitCount = adminOrders.filter((o) => o.order_status === "Dispatched" || o.order_status === "Out for Delivery").length;
     const deliveredCount = adminOrders.filter((o) => o.order_status === "Delivered").length;
@@ -2178,6 +2251,7 @@ export default function AdminDashboardPage() {
       paidOrdersCount: paidOrders.length,
       totalRevenue,
       avgOrderValue,
+      awaitingDispatchCount,
       exchangeRequestedCount,
       inTransitCount,
       deliveredCount,
@@ -2570,16 +2644,17 @@ export default function AdminDashboardPage() {
                 border: "1px solid #CFBEAD",
                 cursor: "pointer",
               }}
-              title="Quick Search Orders, Products, Customers (Ctrl+K)"
+              title={`Quick Search Orders, Products, Customers (${shortcutHint})`}
             >
               <SearchIcon size={13} color="#866951" />
               <span>Search</span>
               <kbd style={{ fontSize: "10px", padding: "1px 5px", borderRadius: "4px", backgroundColor: "#FFFFFF", border: "1px solid #E8DED3", color: "#866951", fontFamily: "monospace" }}>
-                ⌘K
+                {shortcutHint}
               </kbd>
             </button>
 
-            {/* Quick Add Product Shortcut */}
+            {/* Quick Add Product Shortcut (hidden on Products tab where primary Add Product lives) */}
+            {activeTab !== "products" && (
             <button
               type="button"
               onClick={() => {
@@ -2604,6 +2679,7 @@ export default function AdminDashboardPage() {
               <PlusIcon size={13} color="#C5A059" />
               <span>Add Product</span>
             </button>
+            )}
 
             {/* Live Data Refresh Button */}
             <button
@@ -2717,6 +2793,7 @@ export default function AdminDashboardPage() {
             setActiveTab(tabId);
             setSearchQuery("");
             setShowCatalogToolsMenu(false);
+            setShowCustomerToolsMenu(false);
             if (tabId === "products") setCategoryFilter("ALL");
             if (tabId === "customers") setCustomerSegmentFilter("ALL");
             if (tabId === "inquiries") setInquiryStatusFilter("ALL");
@@ -2865,7 +2942,18 @@ export default function AdminDashboardPage() {
                 ))}
 
                 {/* Sidebar Store Pulse */}
-                <div
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (products.length === 0) {
+                      setActiveTab("products");
+                      openAddProductModal();
+                    } else {
+                      selectTab("products");
+                      if (inventoryStats.outOfStockCount > 0) setCategoryFilter("OUT_OF_STOCK");
+                      else if (inventoryStats.lowStockCount > 0) setCategoryFilter("LOW_STOCK");
+                    }
+                  }}
                   style={{
                     marginTop: "4px",
                     padding: "12px",
@@ -2874,21 +2962,37 @@ export default function AdminDashboardPage() {
                     border: "1px solid #E8DED3",
                     display: "flex",
                     flexDirection: "column",
-                    gap: "6px",
+                    gap: "5px",
+                    textAlign: "left",
+                    cursor: "pointer",
+                    width: "100%",
                   }}
                 >
                   <div style={{ fontSize: "10.5px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "#866951" }}>
                     Inventory Pulse
                   </div>
                   <div style={{ fontSize: "13px", fontWeight: 700, color: "#261B13" }}>
-                    {inventoryStats.totalStockSum} units in stock
+                    {products.length === 0 ? "No products yet" : `${inventoryStats.totalStockSum} units in stock`}
                   </div>
-                  <div style={{ fontSize: "11px", color: inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0 ? "#B91C1C" : "#0F7A50", fontWeight: 600 }}>
-                    {inventoryStats.outOfStockCount > 0 || inventoryStats.lowStockCount > 0
-                      ? `${inventoryStats.outOfStockCount} OOS · ${inventoryStats.lowStockCount} Low Stock`
-                      : "All products healthy"}
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color:
+                        products.length === 0
+                          ? "#866951"
+                          : inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0
+                          ? "#B91C1C"
+                          : "#0F7A50",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {products.length === 0
+                      ? "+ Add first product →"
+                      : inventoryStats.outOfStockCount > 0 || inventoryStats.lowStockCount > 0
+                      ? `${inventoryStats.outOfStockCount} OOS · ${inventoryStats.lowStockCount} Low Stock →`
+                      : "All products stocked"}
                   </div>
-                </div>
+                </button>
               </aside>
 
               {/* Main Workspace Column */}
@@ -3096,65 +3200,71 @@ export default function AdminDashboardPage() {
 
                     {activeTab === "customers" && (
                       <>
-                        <button
-                          type="button"
-                          onClick={handleRunPostDeliveryNudge}
-                          disabled={isTriggeringPostDeliveryNudge}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            padding: "9px 14px",
-                            backgroundColor: "#FAF7F2",
-                            color: "#543E2E",
-                            borderRadius: "10px",
-                            fontSize: "12.5px",
-                            fontWeight: 600,
-                            border: "1px solid #CFBEAD",
-                            cursor: isTriggeringPostDeliveryNudge ? "wait" : "pointer",
-                          }}
-                        >
-                          <span>{isTriggeringPostDeliveryNudge ? "⏳ Sending..." : "✨ Exchange & Review Nudges"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleRunAbandonedCartRecovery}
-                          disabled={isTriggeringAbandonedCarts}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            padding: "9px 14px",
-                            backgroundColor: "#FAF7F2",
-                            color: "#543E2E",
-                            borderRadius: "10px",
-                            fontSize: "12.5px",
-                            fontWeight: 600,
-                            border: "1px solid #CFBEAD",
-                            cursor: isTriggeringAbandonedCarts ? "wait" : "pointer",
-                          }}
-                        >
-                          <span>{isTriggeringAbandonedCarts ? "⏳ Sending..." : "🛒 Recover Abandoned Carts"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleExportCustomersCsv}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            padding: "9px 14px",
-                            backgroundColor: "#FFFFFF",
-                            color: "#261B13",
-                            borderRadius: "10px",
-                            fontSize: "12.5px",
-                            fontWeight: 600,
-                            border: "1px solid #CFBEAD",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <span>📥 Export CSV</span>
-                        </button>
+                        <div className="admin-tools-menu">
+                          <button
+                            type="button"
+                            aria-expanded={showCustomerToolsMenu}
+                            onClick={() => setShowCustomerToolsMenu((prev) => !prev)}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              padding: "9px 14px",
+                              backgroundColor: "#FFFFFF",
+                              color: "#543E2E",
+                              borderRadius: "10px",
+                              fontSize: "12.5px",
+                              fontWeight: 600,
+                              border: "1px solid #CFBEAD",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span>Customer Tools</span>
+                            <span style={{ fontSize: "10px" }}>{showCustomerToolsMenu ? "▲" : "▼"}</span>
+                          </button>
+                          {showCustomerToolsMenu && (
+                            <div className="admin-tools-popover" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="admin-tools-menu-item"
+                                disabled={isTriggeringPostDeliveryNudge}
+                                onClick={() => {
+                                  setShowCustomerToolsMenu(false);
+                                  void handleRunPostDeliveryNudge();
+                                }}
+                              >
+                                <span>{isTriggeringPostDeliveryNudge ? "⏳" : "✨"}</span>
+                                <span>{isTriggeringPostDeliveryNudge ? "Sending Nudges..." : "Send Exchange & Review Nudges"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="admin-tools-menu-item"
+                                disabled={isTriggeringAbandonedCarts}
+                                onClick={() => {
+                                  setShowCustomerToolsMenu(false);
+                                  void handleRunAbandonedCartRecovery();
+                                }}
+                              >
+                                <span>{isTriggeringAbandonedCarts ? "⏳" : "🛒"}</span>
+                                <span>{isTriggeringAbandonedCarts ? "Sending Recovery..." : "Recover Abandoned Carts"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="admin-tools-menu-item"
+                                onClick={() => {
+                                  setShowCustomerToolsMenu(false);
+                                  handleExportCustomersCsv();
+                                }}
+                              >
+                                <span>📥</span>
+                                <span>Export Customers CSV</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={openAddCustomerModal}
@@ -3201,7 +3311,7 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                {/* Executive KPI Metric Cards (shown cleanly on Sales Overview) */}
+                {/* Action Center & Store Shortcuts (shown cleanly on Sales Overview) */}
                 {activeTab === "analytics" && (
                   <div
                     className="admin-kpi-grid"
@@ -3209,52 +3319,7 @@ export default function AdminDashboardPage() {
                       marginBottom: "22px",
                     }}
                   >
-                    {/* Card 1: Gross Revenue */}
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => selectTab("analytics")}
-                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectTab("analytics"); } }}
-                      style={{
-                        backgroundColor: "#FFFFFF",
-                        border: "1px solid #E8DED3",
-                        borderRadius: "14px",
-                        padding: "16px 18px",
-                        boxShadow: "0 3px 12px rgba(38,27,19,0.03)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <div>
-                        <span style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951", fontWeight: 700 }}>
-                          Total Sales
-                        </span>
-                        <div style={{ fontSize: "23px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
-                          ₹{orderStats.totalRevenue.toLocaleString("en-IN")}
-                        </div>
-                        <span style={{ fontSize: "11px", color: "#0F7A50", fontWeight: 600 }}>
-                          {orderStats.paidOrdersCount} Paid Orders · ₹{orderStats.avgOrderValue} Avg Order
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          width: "42px",
-                          height: "42px",
-                          borderRadius: "12px",
-                          backgroundColor: "#FAF5E8",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                        }}
-                      >
-                        <DiamondCrownIcon size={20} color="#C5A059" />
-                      </div>
-                    </div>
-
-                    {/* Card 2: Orders & Fulfillment */}
+                    {/* Card 1: Orders Needing Attention */}
                     <div
                       role="button"
                       tabIndex={0}
@@ -3262,33 +3327,36 @@ export default function AdminDashboardPage() {
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectTab("orders"); } }}
                       style={{
                         backgroundColor: "#FFFFFF",
-                        border: "1px solid #E8DED3",
+                        border: orderStats.exchangeRequestedCount > 0 ? "1px solid #F59E0B" : "1px solid #E8DED3",
                         borderRadius: "14px",
                         padding: "16px 18px",
                         boxShadow: "0 3px 12px rgba(38,27,19,0.03)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
+                        gap: "12px",
                         cursor: "pointer",
                       }}
                     >
-                      <div>
+                      <div style={{ minWidth: 0 }}>
                         <span style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951", fontWeight: 700 }}>
-                          Orders
+                          Orders to Handle
                         </span>
-                        <div style={{ fontSize: "23px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
-                          {adminOrders.length}
+                        <div style={{ fontSize: "22px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
+                          {orderStats.awaitingDispatchCount + orderStats.exchangeRequestedCount} Pending
                         </div>
-                        <span style={{ fontSize: "11px", color: orderStats.exchangeRequestedCount > 0 ? "#B37A2C" : "#1E5E3A", fontWeight: 600 }}>
+                        <span style={{ fontSize: "11.5px", color: orderStats.exchangeRequestedCount > 0 ? "#B37A2C" : "#0F7A50", fontWeight: 600 }}>
                           {orderStats.exchangeRequestedCount > 0
-                            ? `${orderStats.exchangeRequestedCount} Exchange Requested`
-                            : `${orderStats.inTransitCount} On the Way · ${orderStats.deliveredCount} Delivered`}
+                            ? `${orderStats.awaitingDispatchCount} to ship · ${orderStats.exchangeRequestedCount} exchange →`
+                            : orderStats.awaitingDispatchCount > 0
+                            ? `${orderStats.awaitingDispatchCount} ready to pack & ship →`
+                            : `${adminOrders.length} total orders · View all →`}
                         </span>
                       </div>
                       <div
                         style={{
-                          width: "42px",
-                          height: "42px",
+                          width: "40px",
+                          height: "40px",
                           borderRadius: "12px",
                           backgroundColor: "#F7F2EE",
                           display: "flex",
@@ -3297,45 +3365,72 @@ export default function AdminDashboardPage() {
                           flexShrink: 0,
                         }}
                       >
-                        <DeliveryVanIcon size={20} color="#866951" />
+                        <DeliveryVanIcon size={19} color="#866951" />
                       </div>
                     </div>
 
-                    {/* Card 3: Products in Catalog */}
+                    {/* Card 2: Stock Alerts */}
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={() => selectTab("products")}
-                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectTab("products"); } }}
+                      onClick={() => {
+                        if (products.length === 0) {
+                          setActiveTab("products");
+                          openAddProductModal();
+                        } else {
+                          selectTab("products");
+                          if (inventoryStats.outOfStockCount > 0) setCategoryFilter("OUT_OF_STOCK");
+                          else if (inventoryStats.lowStockCount > 0) setCategoryFilter("LOW_STOCK");
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          selectTab("products");
+                        }
+                      }}
                       style={{
                         backgroundColor: "#FFFFFF",
-                        border: "1px solid #E8DED3",
+                        border: inventoryStats.outOfStockCount > 0 ? "1px solid #FCA5A5" : "1px solid #E8DED3",
                         borderRadius: "14px",
                         padding: "16px 18px",
                         boxShadow: "0 3px 12px rgba(38,27,19,0.03)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
+                        gap: "12px",
                         cursor: "pointer",
                       }}
                     >
-                      <div>
+                      <div style={{ minWidth: 0 }}>
                         <span style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951", fontWeight: 700 }}>
-                          Products &amp; Stock
+                          Catalog &amp; Stock
                         </span>
-                        <div style={{ fontSize: "23px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
-                          {products.length} Items
+                        <div style={{ fontSize: "22px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
+                          {products.length === 0
+                            ? "Empty Catalog"
+                            : inventoryStats.outOfStockCount + inventoryStats.lowStockCount > 0
+                            ? `${inventoryStats.outOfStockCount + inventoryStats.lowStockCount} Stock Alerts`
+                            : `${products.length} Products`}
                         </div>
-                        <span style={{ fontSize: "11px", color: inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0 ? "#B91C1C" : "#866951", fontWeight: 600 }}>
-                          {inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0
-                            ? `${inventoryStats.outOfStockCount} Out of Stock · ${inventoryStats.lowStockCount} Low Stock`
-                            : `${inventoryStats.totalStockSum} Items in Stock`}
+                        <span
+                          style={{
+                            fontSize: "11.5px",
+                            color: inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0 ? "#B91C1C" : "#0F7A50",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {products.length === 0
+                            ? "+ Click to add your first item →"
+                            : inventoryStats.lowStockCount > 0 || inventoryStats.outOfStockCount > 0
+                            ? `${inventoryStats.outOfStockCount} sold out · ${inventoryStats.lowStockCount} low →`
+                            : `${inventoryStats.totalStockSum} units ready to sell →`}
                         </span>
                       </div>
                       <div
                         style={{
-                          width: "42px",
-                          height: "42px",
+                          width: "40px",
+                          height: "40px",
                           borderRadius: "12px",
                           backgroundColor: "#EBF8F2",
                           display: "flex",
@@ -3344,88 +3439,47 @@ export default function AdminDashboardPage() {
                           flexShrink: 0,
                         }}
                       >
-                        <ShoppingBagIcon size={20} color="#0F7A50" />
+                        <ShoppingBagIcon size={19} color="#0F7A50" />
                       </div>
                     </div>
 
-                    {/* Card 4: Customer Accounts */}
+                    {/* Card 3: Customer Messages */}
                     <div
                       role="button"
                       tabIndex={0}
-                      onClick={() => selectTab("customers")}
-                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectTab("customers"); } }}
-                      style={{
-                        backgroundColor: "#FFFFFF",
-                        border: "1px solid #E8DED3",
-                        borderRadius: "14px",
-                        padding: "16px 18px",
-                        boxShadow: "0 3px 12px rgba(38,27,19,0.03)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        cursor: "pointer",
+                      onClick={() => {
+                        selectTab("inquiries");
+                        if (inquiryStats.unreadCount > 0) setInquiryStatusFilter("Unread");
                       }}
-                    >
-                      <div>
-                        <span style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951", fontWeight: 700 }}>
-                          Customers
-                        </span>
-                        <div style={{ fontSize: "23px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
-                          {customerProfiles.length}
-                        </div>
-                        <span style={{ fontSize: "11px", color: "#866951", fontWeight: 600 }}>
-                          {crmMetrics.vipCount} VIP · {crmMetrics.repeatBuyers} Repeat Buyers
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          width: "42px",
-                          height: "42px",
-                          borderRadius: "12px",
-                          backgroundColor: "#EFF6FF",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                        }}
-                      >
-                        <UserIcon size={20} color="#2563EB" />
-                      </div>
-                    </div>
-
-                    {/* Card 5: Inquiries & Leads */}
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => selectTab("inquiries")}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectTab("inquiries"); } }}
                       style={{
                         backgroundColor: "#FFFFFF",
-                        border: "1px solid #E8DED3",
+                        border: inquiryStats.unreadCount > 0 ? "1px solid #C4B5FD" : "1px solid #E8DED3",
                         borderRadius: "14px",
                         padding: "16px 18px",
                         boxShadow: "0 3px 12px rgba(38,27,19,0.03)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
+                        gap: "12px",
                         cursor: "pointer",
                       }}
                     >
-                      <div>
+                      <div style={{ minWidth: 0 }}>
                         <span style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951", fontWeight: 700 }}>
-                          Messages &amp; Subscribers
+                          Customer Inbox
                         </span>
-                        <div style={{ fontSize: "23px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
-                          {inquiries.length + subscribers.length}
+                        <div style={{ fontSize: "22px", fontWeight: 700, color: "#261B13", marginTop: "4px" }}>
+                          {inquiryStats.unreadCount > 0 ? `${inquiryStats.unreadCount} Unread` : "All Caught Up"}
                         </div>
-                        <span style={{ fontSize: "11px", color: inquiryStats.unreadCount > 0 ? "#B91C1C" : "#866951", fontWeight: 600 }}>
-                          {inquiryStats.unreadCount > 0 ? `${inquiryStats.unreadCount} Unread Messages` : "All Replies Sent"}
+                        <span style={{ fontSize: "11.5px", color: inquiryStats.unreadCount > 0 ? "#B91C1C" : "#6E5B4E", fontWeight: 600 }}>
+                          {inquiries.length} inquiries · {subscribers.length} subscribers →
                         </span>
                       </div>
                       <div
                         style={{
-                          width: "42px",
-                          height: "42px",
+                          width: "40px",
+                          height: "40px",
                           borderRadius: "12px",
                           backgroundColor: "#F5F3FF",
                           display: "flex",
@@ -3434,7 +3488,67 @@ export default function AdminDashboardPage() {
                           flexShrink: 0,
                         }}
                       >
-                        <MailIcon size={20} color="#7C3AED" />
+                        <MailIcon size={19} color="#7C3AED" />
+                      </div>
+                    </div>
+
+                    {/* Card 4: One-Click Tasks */}
+                    <div
+                      style={{
+                        backgroundColor: "#FFFFFF",
+                        border: "1px solid #E8DED3",
+                        borderRadius: "14px",
+                        padding: "14px 16px",
+                        boxShadow: "0 3px 12px rgba(38,27,19,0.03)",
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "space-between",
+                        gap: "10px",
+                      }}
+                    >
+                      <span style={{ fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#866951", fontWeight: 700 }}>
+                        Quick Shortcuts
+                      </span>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab("products");
+                            openAddProductModal();
+                          }}
+                          style={{
+                            flex: "1 1 auto",
+                            padding: "8px 10px",
+                            borderRadius: "8px",
+                            backgroundColor: "#261B13",
+                            color: "#FAF7F2",
+                            border: "none",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          + Add Product
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => selectTab("coupons")}
+                          style={{
+                            flex: "1 1 auto",
+                            padding: "8px 10px",
+                            borderRadius: "8px",
+                            backgroundColor: "#FAF7F2",
+                            color: "#261B13",
+                            border: "1px solid #CFBEAD",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          Promo Codes
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -3588,30 +3702,25 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {/* Quick Filter Tag Chips for Single-Click Navigation */}
+            {/* Quick Filter Tag Chips for Single-Click Status/Stock Navigation */}
             {activeTab === "products" && (
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", paddingTop: "4px", borderTop: "1px dashed #E8DED3" }}>
                 <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.04em", marginRight: "4px" }}>
-                  Quick Filters:
+                  Status &amp; Stock:
                 </span>
                 {[
                   { key: "ALL", label: `All (${products.length})` },
-                  { key: "PROMO", label: "🏷️ Promo / Sale" },
-                  { key: "DRAFTS", label: `📝 Drafts & Archived (${products.filter((p) => p.publish_status && p.publish_status !== "published").length})` },
+                  { key: "PUBLISHED", label: `● Live (${products.filter((p) => !p.publish_status || p.publish_status === "published").length})` },
+                  { key: "DRAFTS", label: `📝 Drafts & Hidden (${products.filter((p) => p.publish_status && p.publish_status !== "published").length})` },
                   { key: "LOW_STOCK", label: `⚠️ Low Stock (${inventoryStats.lowStockCount})` },
                   { key: "OUT_OF_STOCK", label: `● Sold Out (${inventoryStats.outOfStockCount})` },
-                  { key: "Sarees", label: "Sarees" },
-                  { key: "Dresses", label: "Dresses" },
-                  { key: "Co-ords", label: "Co-ords" },
-                  { key: "Men's Wear", label: "Men's" },
-                  { key: "Perfumes", label: "Perfumes" },
-                  { key: "Jewelry", label: "Jewelry" },
-                  { key: "UNDER_1299", label: "Under ₹1,299" },
+                  { key: "PROMO", label: "🏷️ On Sale" },
                 ].map((chip) => {
                   const isSel = categoryFilter === chip.key;
                   return (
                     <button
                       key={chip.key}
+                      type="button"
                       onClick={() => setCategoryFilter(chip.key)}
                       style={{
                         fontSize: "11px",
@@ -3626,6 +3735,38 @@ export default function AdminDashboardPage() {
                       }}
                     >
                       {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {activeTab === "inquiries" && (
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", paddingTop: "4px", borderTop: "1px dashed #E8DED3" }}>
+                <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", letterSpacing: "0.04em", marginRight: "4px" }}>
+                  Status:
+                </span>
+                {(["ALL", "Unread", "In Progress", "Resolved", "Archived"] as const).map((statusKey) => {
+                  const isSel = inquiryStatusFilter === statusKey;
+                  const count = statusKey === "ALL" ? inquiries.length : inquiries.filter((i) => i.status === statusKey).length;
+                  return (
+                    <button
+                      key={statusKey}
+                      type="button"
+                      onClick={() => setInquiryStatusFilter(statusKey)}
+                      style={{
+                        fontSize: "11px",
+                        padding: "3px 10px",
+                        borderRadius: "14px",
+                        fontWeight: isSel ? 700 : 500,
+                        backgroundColor: isSel ? "#261B13" : "#FAF7F2",
+                        color: isSel ? "#FAF7F2" : "#6E5B4E",
+                        border: isSel ? "1px solid #261B13" : "1px solid #CFBEAD",
+                        cursor: "pointer",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {statusKey === "ALL" ? `All (${count})` : `${statusKey} (${count})`}
                     </button>
                   );
                 })}
@@ -3924,7 +4065,7 @@ export default function AdminDashboardPage() {
                       <th style={{ padding: "12px 18px", fontWeight: 700 }}>Status</th>
                       <th style={{ padding: "12px 18px", fontWeight: 700 }}>Source</th>
                       <th style={{ padding: "12px 18px", fontWeight: 700 }}>Date Subscribed</th>
-                      <th style={{ padding: "12px 18px", fontWeight: 700, textAlign: "right" }}>Action</th>
+                      <th style={{ padding: "12px 18px", fontWeight: 700, textAlign: "right" }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -4107,7 +4248,7 @@ export default function AdminDashboardPage() {
                 </button>
               </div>
 
-              {/* Authority Badge */}
+              {/* Helper Hint */}
               <div
                 style={{
                   display: "inline-flex",
@@ -4115,14 +4256,10 @@ export default function AdminDashboardPage() {
                   gap: "6px",
                   fontSize: "12px",
                   color: "#866951",
-                  backgroundColor: "#FFFFFF",
-                  padding: "6px 12px",
-                  borderRadius: "8px",
-                  border: "1px solid #E8DED3",
                 }}
               >
                 <ShieldCheckIcon size={14} color="#6F42C1" />
-                <span>Manage &amp; Remove Reviews</span>
+                <span>Hide or remove reviews below</span>
               </div>
             </div>
 
@@ -4735,7 +4872,7 @@ export default function AdminDashboardPage() {
       )}
 
       {/* ===================================================================== */}
-      {/* MODAL 2: ADD / EDIT PRODUCT                                           */}
+      {/* MODAL 2: ADD / EDIT PRODUCT (4-STEP TABBED WORKFLOW)                  */}
       {/* ===================================================================== */}
       {(showAddProductModal || editingProduct) && (
         <div
@@ -4747,14 +4884,19 @@ export default function AdminDashboardPage() {
             }
           }}
         >
-          <div className="admin-modal-card admin-modal-xl">
-            <div className="admin-modal-header" style={{ alignItems: "center", marginBottom: "18px", paddingBottom: "14px", borderBottom: "1px solid #E8DED3" }}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-modal-title"
+            className="admin-modal-card admin-modal-xl"
+          >
+            <div className="admin-modal-header" style={{ alignItems: "center", marginBottom: "14px", paddingBottom: "14px", borderBottom: "1px solid #E8DED3" }}>
               <div>
-                <h3 style={{ fontSize: "20px", fontWeight: 700, color: "#261B13", margin: 0 }}>
+                <h3 id="product-modal-title" style={{ fontSize: "20px", fontWeight: 700, color: "#261B13", margin: 0 }}>
                   {editingProduct ? "Edit Product" : "Add New Product"}
                 </h3>
                 <p style={{ fontSize: "12px", color: "#866951", margin: "3px 0 0" }}>
-                  Fill in the essentials, upload photos, and set sizes or colour variants.
+                  Step through the tabs below, or save anytime once Name, Photo, and Price are filled.
                 </p>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -4779,683 +4921,879 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            <form onSubmit={editingProduct ? handleUpdateProduct : handleCreateProduct}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                    Product Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={productForm.name}
-                    onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
-                    placeholder={
-                      (productForm.categories[0] || productForm.category) === "Perfumes"
-                        ? "e.g. Royal Saffron & Mysore Sandalwood EDP"
-                        : (productForm.categories[0] || productForm.category) === "Jewelry"
-                        ? "e.g. Heritage Antique Gold Kundan Choker Set"
-                        : (productForm.categories[0] || productForm.category) === "Men's Wear"
-                        ? "e.g. Ivory Raw Silk Ceremonial Kurta Set"
-                        : "e.g. Royal Banarasi Katan Silk Saree"
-                    }
+            {/* Guided 4-Tab Step Bar */}
+            <div
+              role="tablist"
+              aria-label="Product editor sections"
+              style={{
+                display: "flex",
+                gap: "6px",
+                flexWrap: "wrap",
+                padding: "5px",
+                backgroundColor: "#EFE8E1",
+                borderRadius: "12px",
+                marginBottom: "18px",
+              }}
+            >
+              {(
+                [
+                  {
+                    id: "basics",
+                    label: "1. Basics & Photos",
+                    ready: Boolean(productForm.name.trim() && productForm.image_url.trim()),
+                  },
+                  {
+                    id: "pricing",
+                    label: "2. Price & Sizes",
+                    ready: Boolean(productForm.price && Number(productForm.price) > 0),
+                  },
+                  {
+                    id: "variants",
+                    label: `3. Colours (${productForm.color_variants.length})`,
+                    ready: productForm.color_variants.length > 0,
+                  },
+                  {
+                    id: "details",
+                    label: "4. Details & Tax",
+                    ready: Boolean(productForm.fabric.trim() || productForm.hsn_code.trim()),
+                  },
+                ] as const
+              ).map((step) => {
+                const isCurrent = productModalStep === step.id;
+                return (
+                  <button
+                    key={step.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isCurrent}
+                    onClick={() => setProductModalStep(step.id)}
                     style={{
-                      width: "100%",
-                      padding: "10px 14px",
+                      flex: "1 1 130px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "6px",
+                      padding: "8px 12px",
                       borderRadius: "8px",
-                      border: "1px solid #CFBEAD",
-                      backgroundColor: "#FCFAF7",
-                      fontSize: "14px",
-                      color: "#261B13",
+                      border: "none",
+                      backgroundColor: isCurrent ? "#261B13" : "transparent",
+                      color: isCurrent ? "#FAF7F2" : "#5A4535",
+                      fontSize: "12.5px",
+                      fontWeight: isCurrent ? 700 : 600,
+                      cursor: "pointer",
+                      transition: "all 0.15s ease",
+                      whiteSpace: "nowrap",
                     }}
-                  />
-                </div>
+                  >
+                    <span>{step.label}</span>
+                    {step.ready && (
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          color: isCurrent ? "#4ADE80" : "#0F7A50",
+                          fontWeight: 700,
+                        }}
+                        aria-hidden="true"
+                      >
+                        ✓
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-                <div className="admin-form-grid-2">
-                  <div>
-                    <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                      Categories * <span style={{ fontWeight: 400, fontSize: "11px" }}>(Pick 1 or more · 1st is main)</span>
-                    </label>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "10px", borderRadius: "8px", border: "1px solid #CFBEAD", backgroundColor: "#FCFAF7" }}>
+            <form onSubmit={editingProduct ? handleUpdateProduct : handleCreateProduct} noValidate>
+              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                {/* STEP 1: BASICS & PHOTOS */}
+                {productModalStep === "basics" && (
+                  <>
+                    <div className="admin-form-grid-2">
                       <div>
-                        <span style={{ display: "block", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#866951", marginBottom: "5px" }}>
-                          Women&apos;s Apparel (Main)
-                        </span>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                          {WOMEN_APPAREL_CATEGORIES.map((cat) => {
-                            const selected = productForm.categories.includes(cat);
-                            const isPrimary = productForm.categories[0] === cat;
-                            return (
-                              <button
-                                key={cat}
-                                type="button"
-                                onClick={() => {
-                                  setProductForm((prev) => {
-                                    const womenOnlyPrev = prev.categories.filter(
-                                      (c) => !SECONDARY_SECTION_CATEGORIES.includes(c)
-                                    );
-                                    const already = womenOnlyPrev.includes(cat);
-                                    if (already && womenOnlyPrev.length === 1) return prev;
-                                    const nextCats = already
-                                      ? womenOnlyPrev.filter((c) => c !== cat)
-                                      : [...womenOnlyPrev, cat];
-                                    const nextPrimary = nextCats[0] || cat;
-                                    const autoWomenPatch: Partial<typeof prev> =
-                                      !editingProduct && SECONDARY_SECTION_CATEGORIES.includes(prev.category)
-                                        ? {
-                                            hsn_code: nextPrimary === "Sarees" ? "5007" : "6204",
-                                            gst_rate: "5",
-                                            available_sizes: nextPrimary === "Sarees" ? ["Free Size"] : ["S", "M", "L", "XL"],
-                                            size_inventory:
-                                              nextPrimary === "Sarees"
-                                                ? { "Free Size": 10 }
-                                                : { S: 10, M: 10, L: 10, XL: 10 },
-                                          }
-                                        : {};
-                                    return {
-                                      ...prev,
-                                      ...autoWomenPatch,
-                                      categories: nextCats.length > 0 ? nextCats : [cat],
-                                      category: nextPrimary,
-                                    };
-                                  });
-                                }}
-                                style={{
-                                  padding: "4px 10px",
-                                  borderRadius: "999px",
-                                  border: selected ? "1px solid #261B13" : "1px solid #CFBEAD",
-                                  backgroundColor: selected ? "#261B13" : "#FFFFFF",
-                                  color: selected ? "#FAF7F2" : "#5A4535",
-                                  fontSize: "11.5px",
-                                  fontWeight: 600,
-                                  cursor: "pointer",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "4px",
-                                }}
-                              >
-                                <span>{cat}</span>
-                                {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      <div style={{ borderTop: "1px dashed #DFD2C4", paddingTop: "7px" }}>
-                        <span style={{ display: "block", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#866951", marginBottom: "5px" }}>
-                          Other Sections (Men&apos;s · Perfumes · Jewelry)
-                        </span>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                          {SECONDARY_SECTION_CATEGORIES.map((cat) => {
-                            const selected = productForm.categories.includes(cat);
-                            const isPrimary = productForm.categories[0] === cat;
-                            return (
-                              <button
-                                key={cat}
-                                type="button"
-                                onClick={() => {
-                                  setProductForm((prev) => {
-                                    const already = prev.categories.includes(cat) && prev.categories[0] === cat;
-                                    if (already) return prev;
-                                    const nextCats: ProductCategory[] = [cat];
-                                    const nextPrimary = cat;
-                                    const autoTaxPatch: Partial<typeof prev> =
-                                      !editingProduct
-                                        ? nextPrimary === "Perfumes"
-                                          ? {
-                                              hsn_code: "3303",
-                                              gst_rate: "18",
-                                              available_sizes: ["30 ml", "50 ml", "100 ml"],
-                                              size_inventory: { "30 ml": 15, "50 ml": 15, "100 ml": 10 },
-                                              extra_specs: { ...prev.extra_specs, surface_only: true },
-                                            }
-                                          : nextPrimary === "Jewelry"
-                                          ? {
-                                              hsn_code: "7117",
-                                              gst_rate: "3",
-                                              available_sizes: ["Free Size"],
-                                              size_inventory: { "Free Size": 15 },
-                                            }
-                                          : nextPrimary === "Men's Wear"
-                                          ? {
-                                              hsn_code: "6205",
-                                              gst_rate: "5",
-                                              available_sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"],
-                                              size_inventory: { "38 (S)": 10, "40 (M)": 10, "42 (L)": 10, "44 (XL)": 10 },
-                                            }
-                                          : {}
-                                        : {};
-                                    return {
-                                      ...prev,
-                                      ...autoTaxPatch,
-                                      categories: nextCats,
-                                      category: nextPrimary,
-                                    };
-                                  });
-                                }}
-                                style={{
-                                  padding: "4px 10px",
-                                  borderRadius: "999px",
-                                  border: selected ? "1px solid #866951" : "1px solid #CFBEAD",
-                                  backgroundColor: selected ? "#866951" : "#FFFFFF",
-                                  color: selected ? "#FAF7F2" : "#5A4535",
-                                  fontSize: "11.5px",
-                                  fontWeight: 600,
-                                  cursor: "pointer",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "4px",
-                                }}
-                              >
-                                <span>{cat}</span>
-                                {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                      Offer Badge
-                    </label>
-                    <select
-                      value={productForm.promo_tag}
-                      onChange={(e) => setProductForm({ ...productForm, promo_tag: e.target.value })}
-                      style={{
-                        width: "100%",
-                        padding: "10px 14px",
-                        borderRadius: "8px",
-                        border: "1px solid #CFBEAD",
-                        backgroundColor: "#FCFAF7",
-                        fontSize: "14px",
-                        color: "#261B13",
-                      }}
-                    >
-                      <option value="">None (Standard Catalog)</option>
-                      <option value="Special Promo">🏷️ Special Promo</option>
-                      <option value="Festive Offer">✨ Festive Offer</option>
-                      <option value="Sale">🔥 Sale</option>
-                      <option value="Under ₹1,299">💎 Under ₹1,299</option>
-                      <option value="Flash Deal">⚡ Flash Deal</option>
-                      <option value="Limited Deal">⏳ Limited Deal</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                    Occasion Tags
-                  </label>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {OCCASIONS_LIST.map((occ) => {
-                      const active = productForm.occasion_tags.some(
-                        (t) => t.toLowerCase() === occ.title.toLowerCase()
-                      );
-                      return (
-                        <button
-                          key={occ.id}
-                          type="button"
-                          onClick={() => {
-                            setProductForm((prev) => {
-                              const exists = prev.occasion_tags.some(
-                                (t) => t.toLowerCase() === occ.title.toLowerCase()
-                              );
-                              return {
-                                ...prev,
-                                occasion_tags: exists
-                                  ? prev.occasion_tags.filter((t) => t.toLowerCase() !== occ.title.toLowerCase())
-                                  : [...prev.occasion_tags, occ.title],
-                              };
-                            });
-                          }}
+                        <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
+                          Product Name *
+                        </label>
+                        <input
+                          type="text"
+                          value={productForm.name}
+                          onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
+                          placeholder={
+                            (productForm.categories[0] || productForm.category) === "Perfumes"
+                              ? "e.g. Royal Saffron & Mysore Sandalwood EDP"
+                              : (productForm.categories[0] || productForm.category) === "Jewelry"
+                              ? "e.g. Heritage Antique Gold Kundan Choker Set"
+                              : (productForm.categories[0] || productForm.category) === "Men's Wear"
+                              ? "e.g. Ivory Raw Silk Ceremonial Kurta Set"
+                              : "e.g. Royal Banarasi Katan Silk Saree"
+                          }
                           style={{
-                            padding: "4px 10px",
-                            borderRadius: "999px",
-                            border: active ? "1px solid #866951" : "1px solid #CFBEAD",
-                            backgroundColor: active ? "#866951" : "#FFFFFF",
-                            color: active ? "#FAF7F2" : "#5A4535",
-                            fontSize: "11px",
-                            fontWeight: 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          {active ? "✓ " : ""}{occ.title}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Storefront Visibility (Draft / Scheduled / Published / Archived) */}
-                <div style={{ padding: "12px 14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
-                  <span style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.06em" }}>
-                    Storefront Visibility
-                  </span>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                    {(
-                      [
-                        { value: "published", label: "● Live (Published)" },
-                        { value: "draft", label: "📝 Draft (Hidden)" },
-                        { value: "scheduled", label: "⏰ Scheduled" },
-                        { value: "archived", label: "📦 Archived" },
-                      ] as const
-                    ).map((opt) => {
-                      const active = productForm.publish_status === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setProductForm((prev) => ({ ...prev, publish_status: opt.value }))}
-                          style={{
-                            padding: "6px 12px",
+                            width: "100%",
+                            padding: "10px 14px",
                             borderRadius: "8px",
-                            border: active ? "1px solid #261B13" : "1px solid #CFBEAD",
-                            backgroundColor: active ? "#261B13" : "#FFFFFF",
-                            color: active ? "#FAF7F2" : "#543E2E",
-                            fontSize: "12px",
-                            fontWeight: 600,
-                            cursor: "pointer",
+                            border: "1px solid #CFBEAD",
+                            backgroundColor: "#FCFAF7",
+                            fontSize: "14px",
+                            color: "#261B13",
                           }}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
-                  <span style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "10px", letterSpacing: "0.06em" }}>
-                    Price, Discount &amp; Stock
-                  </span>
-                  <div className="admin-form-grid-4">
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                        Sale Price (₹) *
-                      </label>
-                      <input
-                        type="number"
-                        required
-                        min="0"
-                        step="0.01"
-                        value={productForm.price}
-                        onChange={(e) => {
-                          const p = e.target.value;
-                          const numP = Number(p);
-                          const numM = Number(productForm.mrp);
-                          let disc = productForm.discount_percent;
-                          if (numM > numP && numP > 0) {
-                            disc = String(Math.round(((numM - numP) / numM) * 100));
-                          }
-                          setProductForm({ ...productForm, price: p, discount_percent: disc });
-                        }}
-                        placeholder="e.g. 24999"
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          fontWeight: 600,
-                          color: "#261B13",
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Regular Price (MRP ₹)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={productForm.mrp}
-                        onChange={(e) => {
-                          const m = e.target.value;
-                          const numM = Number(m);
-                          const numP = Number(productForm.price);
-                          let disc = productForm.discount_percent;
-                          if (numM > numP && numP > 0) {
-                            disc = String(Math.round(((numM - numP) / numM) * 100));
-                          }
-                          setProductForm({ ...productForm, mrp: m, discount_percent: disc });
-                        }}
-                        placeholder="e.g. 31999"
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#866951",
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Discount (%)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={productForm.discount_percent}
-                        onChange={(e) => setProductForm({ ...productForm, discount_percent: e.target.value })}
-                        placeholder="0"
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#261B13",
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        {productForm.color_variants.some((v) => v.sizes && v.sizes.length > 0)
-                          ? "Total Stock (Auto-summed)"
-                          : "Stock Quantity"}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        readOnly={productForm.color_variants.some((v) => v.sizes && v.sizes.length > 0)}
-                        value={productForm.stock_count}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const numVal = Math.max(0, Number(val) || 0);
-                          setProductForm((prev) => ({
-                            ...prev,
-                            stock_count: val,
-                            ...(prev.available_sizes.length === 1
-                              ? { size_inventory: { [prev.available_sizes[0]]: numVal } }
-                              : {}),
-                          }));
-                        }}
-                        placeholder="10"
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: productForm.color_variants.some((v) => v.sizes && v.sizes.length > 0)
-                            ? "#F2EBE3"
-                            : "#FFFFFF",
-                          fontSize: "13px",
-                          fontWeight: 600,
-                          color: "#261B13",
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="admin-form-grid-wide-2">
-                <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
-                    <div>
-                      <label style={{ fontSize: "12px", fontWeight: 700, color: "#261B13", display: "block" }}>
-                        Main Product Photo *
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setShowProductUrlInput((prev) => !prev)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          padding: 0,
-                          fontSize: "11px",
-                          color: "#866951",
-                          textDecoration: "underline",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {showProductUrlInput ? "Hide image URL" : "Or paste image URL"}
-                      </button>
-                    </div>
-                    <label
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        padding: "6px 12px",
-                        borderRadius: "8px",
-                        backgroundColor: isUploadingProductPhoto ? "#CFBEAD" : "#261B13",
-                        color: "#FAF7F2",
-                        fontSize: "11.5px",
-                        fontWeight: 600,
-                        cursor: isUploadingProductPhoto ? "not-allowed" : "pointer",
-                        userSelect: "none",
-                        transition: "background-color 0.2s ease",
-                      }}
-                    >
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/jpg"
-                        disabled={isUploadingProductPhoto}
-                        onChange={handleUploadProductPhoto}
-                        style={{ display: "none" }}
-                      />
-                      <span>{isUploadingProductPhoto ? "Uploading..." : productForm.image_url ? "Change Photo" : "📷 Upload Photo"}</span>
-                    </label>
-                  </div>
-
-                  {showProductUrlInput && (
-                    <input
-                      type="text"
-                      value={productForm.image_url}
-                      onChange={(e) => setProductForm({ ...productForm, image_url: e.target.value })}
-                      placeholder="https://... (Paste image URL)"
-                      style={{
-                        width: "100%",
-                        padding: "8px 12px",
-                        borderRadius: "8px",
-                        border: "1px solid #CFBEAD",
-                        backgroundColor: "#FFFFFF",
-                        fontSize: "13px",
-                        color: "#261B13",
-                        marginBottom: "8px",
-                      }}
-                    />
-                  )}
-
-                  {productPhotoUploadNotice && (
-                    <div style={{ fontSize: "11px", color: "#1E5E3A", marginTop: "4px", fontWeight: 600 }}>
-                      {productPhotoUploadNotice}
-                    </div>
-                  )}
-
-                  {productForm.image_url ? (
-                    <div style={{ marginTop: "6px", display: "flex", alignItems: "center", gap: "12px", padding: "8px", backgroundColor: "#FFFFFF", borderRadius: "8px", border: "1px solid #E8DED3" }}>
-                      <div
-                        style={{
-                          width: "52px",
-                          height: "66px",
-                          borderRadius: "6px",
-                          overflow: "hidden",
-                          border: "1px solid #CFBEAD",
-                          position: "relative",
-                          backgroundColor: "#F2EBE3",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={productForm.image_url}
-                          alt="Preview"
-                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
                         />
                       </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: "12px", fontWeight: 600, color: "#0F7A50" }}>✓ Main cover photo ready</div>
-                        <div style={{ fontSize: "11px", color: "#866951", marginTop: "2px" }}>Automatically optimized for fast storefront loading.</div>
+
+                      <div>
+                        <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
+                          Storefront Visibility
+                        </label>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px" }}>
+                          {(
+                            [
+                              { value: "published", label: "● Live (Published)" },
+                              { value: "draft", label: "📝 Draft (Hidden)" },
+                              { value: "scheduled", label: "⏰ Scheduled" },
+                              { value: "archived", label: "📦 Archived" },
+                            ] as const
+                          ).map((opt) => {
+                            const active = productForm.publish_status === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => setProductForm((prev) => ({ ...prev, publish_status: opt.value }))}
+                                style={{
+                                  padding: "7px 10px",
+                                  borderRadius: "8px",
+                                  border: active ? "1px solid #261B13" : "1px solid #CFBEAD",
+                                  backgroundColor: active ? "#261B13" : "#FFFFFF",
+                                  color: active ? "#FAF7F2" : "#543E2E",
+                                  fontSize: "11.5px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  textAlign: "left",
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
-                  ) : (
-                    <div style={{ padding: "14px", borderRadius: "8px", border: "1px dashed #CFBEAD", backgroundColor: "#FFFFFF", textAlign: "center", fontSize: "12px", color: "#866951" }}>
-                      Upload a main cover photo (JPG, PNG, or WebP)
-                    </div>
-                  )}
-                </div>
 
-                {/* Additional Gallery Photos Section */}
-                <div style={{ padding: "14px", backgroundColor: "#F7F3EE", borderRadius: "10px", border: "1px dashed #CFBEAD" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
                     <div>
-                      <label style={{ fontSize: "12px", fontWeight: 600, color: "#866951", display: "block" }}>
-                        Extra Product Photos ({productForm.gallery_images?.length || 0})
-                      </label>
-                      <span style={{ fontSize: "10.5px", color: "#866951" }}>
-                        Optional side, back, or close-up photos
-                      </span>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px", marginBottom: "6px" }}>
+                        <label style={{ fontSize: "12px", fontWeight: 600, color: "#866951" }}>
+                          Category * <span style={{ fontWeight: 400, fontSize: "11px" }}>(Primary: <strong>{productForm.categories[0] || productForm.category}</strong>)</span>
+                        </label>
+                        <span style={{ fontSize: "11px", color: "#866951" }}>
+                          Sets default sizes &amp; GST automatically
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "12px", borderRadius: "10px", border: "1px solid #CFBEAD", backgroundColor: "#FCFAF7" }}>
+                        <div>
+                          <span style={{ display: "block", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#866951", marginBottom: "5px" }}>
+                            Women&apos;s Apparel (Select 1 or more)
+                          </span>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                            {WOMEN_APPAREL_CATEGORIES.map((cat) => {
+                              const selected = productForm.categories.includes(cat);
+                              const isPrimary = productForm.categories[0] === cat;
+                              return (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => {
+                                    setProductForm((prev) => {
+                                      const womenOnlyPrev = prev.categories.filter(
+                                        (c) => !SECONDARY_SECTION_CATEGORIES.includes(c)
+                                      );
+                                      const already = womenOnlyPrev.includes(cat);
+                                      if (already && womenOnlyPrev.length === 1) return prev;
+                                      const nextCats = already
+                                        ? womenOnlyPrev.filter((c) => c !== cat)
+                                        : [...womenOnlyPrev, cat];
+                                      const nextPrimary = nextCats[0] || cat;
+                                      const autoWomenPatch: Partial<typeof prev> =
+                                        !editingProduct && SECONDARY_SECTION_CATEGORIES.includes(prev.category)
+                                          ? {
+                                              hsn_code: nextPrimary === "Sarees" ? "5007" : "6204",
+                                              gst_rate: "5",
+                                              available_sizes: nextPrimary === "Sarees" ? ["Free Size"] : ["S", "M", "L", "XL"],
+                                              size_inventory:
+                                                nextPrimary === "Sarees"
+                                                  ? { "Free Size": 10 }
+                                                  : { S: 10, M: 10, L: 10, XL: 10 },
+                                            }
+                                          : {};
+                                      return {
+                                        ...prev,
+                                        ...autoWomenPatch,
+                                        categories: nextCats.length > 0 ? nextCats : [cat],
+                                        category: nextPrimary,
+                                      };
+                                    });
+                                  }}
+                                  style={{
+                                    padding: "5px 11px",
+                                    borderRadius: "999px",
+                                    border: selected ? "1px solid #261B13" : "1px solid #CFBEAD",
+                                    backgroundColor: selected ? "#261B13" : "#FFFFFF",
+                                    color: selected ? "#FAF7F2" : "#5A4535",
+                                    fontSize: "12px",
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "4px",
+                                  }}
+                                >
+                                  <span>{cat}</span>
+                                  {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div style={{ borderTop: "1px dashed #DFD2C4", paddingTop: "8px" }}>
+                          <span style={{ display: "block", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#866951", marginBottom: "5px" }}>
+                            Other Sections (Men&apos;s · Perfumes · Jewelry)
+                          </span>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                            {SECONDARY_SECTION_CATEGORIES.map((cat) => {
+                              const selected = productForm.categories.includes(cat);
+                              const isPrimary = productForm.categories[0] === cat;
+                              return (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => {
+                                    setProductForm((prev) => {
+                                      const already = prev.categories.includes(cat) && prev.categories[0] === cat;
+                                      if (already) return prev;
+                                      const nextCats: ProductCategory[] = [cat];
+                                      const nextPrimary = cat;
+                                      const autoTaxPatch: Partial<typeof prev> =
+                                        !editingProduct
+                                          ? nextPrimary === "Perfumes"
+                                            ? {
+                                                hsn_code: "3303",
+                                                gst_rate: "18",
+                                                available_sizes: ["30 ml", "50 ml", "100 ml"],
+                                                size_inventory: { "30 ml": 15, "50 ml": 15, "100 ml": 10 },
+                                                extra_specs: { ...prev.extra_specs, surface_only: true },
+                                              }
+                                            : nextPrimary === "Jewelry"
+                                            ? {
+                                                hsn_code: "7117",
+                                                gst_rate: "3",
+                                                available_sizes: ["Free Size"],
+                                                size_inventory: { "Free Size": 15 },
+                                              }
+                                            : nextPrimary === "Men's Wear"
+                                            ? {
+                                                hsn_code: "6205",
+                                                gst_rate: "5",
+                                                available_sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"],
+                                                size_inventory: { "38 (S)": 10, "40 (M)": 10, "42 (L)": 10, "44 (XL)": 10 },
+                                              }
+                                            : {}
+                                          : {};
+                                      return {
+                                        ...prev,
+                                        ...autoTaxPatch,
+                                        categories: nextCats,
+                                        category: nextPrimary,
+                                      };
+                                    });
+                                  }}
+                                  style={{
+                                    padding: "5px 11px",
+                                    borderRadius: "999px",
+                                    border: selected ? "1px solid #866951" : "1px solid #CFBEAD",
+                                    backgroundColor: selected ? "#866951" : "#FFFFFF",
+                                    color: selected ? "#FAF7F2" : "#5A4535",
+                                    fontSize: "12px",
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "4px",
+                                  }}
+                                >
+                                  <span>{cat}</span>
+                                  {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <label
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        padding: "5px 10px",
-                        borderRadius: "6px",
-                        backgroundColor: isUploadingGallery ? "#CFBEAD" : "#866951",
-                        color: "#FAF7F2",
-                        fontSize: "11.5px",
-                        fontWeight: 600,
-                        cursor: isUploadingGallery ? "not-allowed" : "pointer",
-                        userSelect: "none",
-                        transition: "background-color 0.2s ease",
-                      }}
-                    >
-                      <input
-                        type="file"
-                        multiple
-                        accept="image/jpeg,image/png,image/webp,image/jpg"
-                        disabled={isUploadingGallery}
-                        onChange={handleUploadGalleryPhotos}
-                        style={{ display: "none" }}
-                      />
-                      <span>{isUploadingGallery ? "Uploading..." : "📷 + Add Photos"}</span>
-                    </label>
-                  </div>
 
-                  {galleryUploadNotice && (
-                    <div style={{ fontSize: "11px", color: "#1E5E3A", marginBottom: "8px", fontWeight: 600 }}>
-                      {galleryUploadNotice}
-                    </div>
-                  )}
-
-                  {productForm.gallery_images && productForm.gallery_images.length > 0 ? (
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(70px, 1fr))", gap: "8px", marginTop: "8px" }}>
-                      {productForm.gallery_images.map((imgUrl, idx) => (
-                        <div
-                          key={idx}
-                          style={{
-                            position: "relative",
-                            width: "100%",
-                            paddingTop: "125%",
-                            borderRadius: "6px",
-                            overflow: "hidden",
-                            border: "1px solid #CFBEAD",
-                            backgroundColor: "#EDE4D8",
-                          }}
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={imgUrl}
-                            alt={`Gallery ${idx + 1}`}
+                    <div className="admin-form-grid-wide-2">
+                      <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                          <div>
+                            <label style={{ fontSize: "12px", fontWeight: 700, color: "#261B13", display: "block" }}>
+                              Main Product Photo *
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setShowProductUrlInput((prev) => !prev)}
+                              style={{
+                                background: "none",
+                                border: "none",
+                                padding: 0,
+                                fontSize: "11px",
+                                color: "#866951",
+                                textDecoration: "underline",
+                                cursor: "pointer",
+                              }}
+                            >
+                              {showProductUrlInput ? "Hide image URL" : "Or paste image URL"}
+                            </button>
+                          </div>
+                          <label
                             style={{
-                              position: "absolute",
-                              top: 0,
-                              left: 0,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              padding: "6px 12px",
+                              borderRadius: "8px",
+                              backgroundColor: isUploadingProductPhoto ? "#CFBEAD" : "#261B13",
+                              color: "#FAF7F2",
+                              fontSize: "11.5px",
+                              fontWeight: 600,
+                              cursor: isUploadingProductPhoto ? "not-allowed" : "pointer",
+                              userSelect: "none",
+                              transition: "background-color 0.2s ease",
+                            }}
+                          >
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,image/jpg"
+                              disabled={isUploadingProductPhoto}
+                              onChange={handleUploadProductPhoto}
+                              style={{ display: "none" }}
+                            />
+                            <span>{isUploadingProductPhoto ? "Uploading..." : productForm.image_url ? "Change Photo" : "📷 Upload Photo"}</span>
+                          </label>
+                        </div>
+
+                        {showProductUrlInput && (
+                          <input
+                            type="text"
+                            value={productForm.image_url}
+                            onChange={(e) => setProductForm({ ...productForm, image_url: e.target.value })}
+                            placeholder="https://... (Paste image URL)"
+                            style={{
                               width: "100%",
-                              height: "100%",
-                              objectFit: "cover",
+                              padding: "8px 12px",
+                              borderRadius: "8px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "13px",
+                              color: "#261B13",
+                              marginBottom: "8px",
                             }}
                           />
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveGalleryImage(idx)}
-                            title="Remove image"
+                        )}
+
+                        {productPhotoUploadNotice && (
+                          <div style={{ fontSize: "11px", color: "#1E5E3A", marginTop: "4px", fontWeight: 600 }}>
+                            {productPhotoUploadNotice}
+                          </div>
+                        )}
+
+                        {productForm.image_url ? (
+                          <div style={{ marginTop: "6px", display: "flex", alignItems: "center", gap: "12px", padding: "8px", backgroundColor: "#FFFFFF", borderRadius: "8px", border: "1px solid #E8DED3" }}>
+                            <div
+                              style={{
+                                width: "52px",
+                                height: "66px",
+                                borderRadius: "6px",
+                                overflow: "hidden",
+                                border: "1px solid #CFBEAD",
+                                position: "relative",
+                                backgroundColor: "#F2EBE3",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={productForm.image_url}
+                                alt="Preview"
+                                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                              />
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: "12px", fontWeight: 600, color: "#0F7A50" }}>✓ Main cover photo ready</div>
+                              <div style={{ fontSize: "11px", color: "#866951", marginTop: "2px" }}>Automatically optimized for fast storefront loading.</div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ padding: "14px", borderRadius: "8px", border: "1px dashed #CFBEAD", backgroundColor: "#FFFFFF", textAlign: "center", fontSize: "12px", color: "#866951" }}>
+                            Upload a main cover photo (JPG, PNG, or WebP)
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Additional Gallery Photos Section */}
+                      <div style={{ padding: "14px", backgroundColor: "#F7F3EE", borderRadius: "10px", border: "1px dashed #CFBEAD" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                          <div>
+                            <label style={{ fontSize: "12px", fontWeight: 600, color: "#866951", display: "block" }}>
+                              Extra Product Photos ({productForm.gallery_images?.length || 0})
+                            </label>
+                            <span style={{ fontSize: "10.5px", color: "#866951" }}>
+                              Optional side, back, or close-up photos
+                            </span>
+                          </div>
+                          <label
                             style={{
-                              position: "absolute",
-                              top: "3px",
-                              right: "3px",
-                              backgroundColor: "rgba(38, 27, 19, 0.75)",
-                              color: "#FFFFFF",
-                              border: "none",
-                              borderRadius: "50%",
-                              width: "18px",
-                              height: "18px",
-                              fontSize: "10px",
-                              display: "flex",
+                              display: "inline-flex",
                               alignItems: "center",
-                              justifyContent: "center",
-                              cursor: "pointer",
+                              gap: "6px",
+                              padding: "5px 10px",
+                              borderRadius: "6px",
+                              backgroundColor: isUploadingGallery ? "#CFBEAD" : "#866951",
+                              color: "#FAF7F2",
+                              fontSize: "11.5px",
+                              fontWeight: 600,
+                              cursor: isUploadingGallery ? "not-allowed" : "pointer",
+                              userSelect: "none",
+                              transition: "background-color 0.2s ease",
                             }}
                           >
-                            ✕
-                          </button>
-                          <span
-                            style={{
-                              position: "absolute",
-                              bottom: "2px",
-                              left: "3px",
-                              fontSize: "9px",
-                              color: "#FFFFFF",
-                              backgroundColor: "rgba(0,0,0,0.5)",
-                              padding: "1px 4px",
-                              borderRadius: "3px",
-                            }}
-                          >
-                            #{idx + 1}
-                          </span>
+                            <input
+                              type="file"
+                              multiple
+                              accept="image/jpeg,image/png,image/webp,image/jpg"
+                              disabled={isUploadingGallery}
+                              onChange={handleUploadGalleryPhotos}
+                              style={{ display: "none" }}
+                            />
+                            <span>{isUploadingGallery ? "Uploading..." : "📷 + Add Photos"}</span>
+                          </label>
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: "11px", color: "#866951", fontStyle: "italic", textAlign: "center", padding: "8px 0" }}>
-                      No extra photos added yet. Click &quot;+ Add Photos&quot; to upload more views.
-                    </div>
-                  )}
-                </div>
-                </div>
 
-                <VariantBuilderSection
-                  productName={productForm.name}
-                  primaryCategory={productForm.categories[0] || productForm.category}
-                  styleSequence={nextStyleSequence}
-                  mainImageUrl={productForm.image_url}
-                  availableSizes={productForm.available_sizes}
-                  sizeInventory={productForm.size_inventory}
-                  colorVariants={productForm.color_variants}
-                  uploadingColorVariantIdx={uploadingColorVariantIdx}
-                  setUploadingColorVariantIdx={setUploadingColorVariantIdx}
-                  onChange={(patch) => setProductForm((prev) => ({ ...prev, ...patch }))}
-                  showToast={showToast}
-                  getUploadAuthHeaders={getUploadAuthHeaders}
-                  onAuthExpired={handleSessionExpired}
-                />
+                        {galleryUploadNotice && (
+                          <div style={{ fontSize: "11px", color: "#1E5E3A", marginBottom: "8px", fontWeight: 600 }}>
+                            {galleryUploadNotice}
+                          </div>
+                        )}
 
-                {(() => {
+                        {productForm.gallery_images && productForm.gallery_images.length > 0 ? (
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(70px, 1fr))", gap: "8px", marginTop: "8px" }}>
+                            {productForm.gallery_images.map((imgUrl, idx) => (
+                              <div
+                                key={idx}
+                                style={{
+                                  position: "relative",
+                                  width: "100%",
+                                  paddingTop: "125%",
+                                  borderRadius: "6px",
+                                  overflow: "hidden",
+                                  border: "1px solid #CFBEAD",
+                                  backgroundColor: "#EDE4D8",
+                                }}
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={imgUrl}
+                                  alt={`Gallery ${idx + 1}`}
+                                  style={{
+                                    position: "absolute",
+                                    top: 0,
+                                    left: 0,
+                                    width: "100%",
+                                    height: "100%",
+                                    objectFit: "cover",
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveGalleryImage(idx)}
+                                  title="Remove image"
+                                  style={{
+                                    position: "absolute",
+                                    top: "3px",
+                                    right: "3px",
+                                    backgroundColor: "rgba(38, 27, 19, 0.75)",
+                                    color: "#FFFFFF",
+                                    border: "none",
+                                    borderRadius: "50%",
+                                    width: "18px",
+                                    height: "18px",
+                                    fontSize: "10px",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  ✕
+                                </button>
+                                <span
+                                  style={{
+                                    position: "absolute",
+                                    bottom: "2px",
+                                    left: "3px",
+                                    fontSize: "9px",
+                                    color: "#FFFFFF",
+                                    backgroundColor: "rgba(0,0,0,0.5)",
+                                    padding: "1px 4px",
+                                    borderRadius: "3px",
+                                  }}
+                                >
+                                  #{idx + 1}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: "11px", color: "#866951", fontStyle: "italic", textAlign: "center", padding: "8px 0" }}>
+                            No extra photos added yet. Click &quot;+ Add Photos&quot; to upload more views.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
+                        Product Description
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={productForm.description}
+                        onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}
+                        placeholder={
+                          (productForm.categories[0] || productForm.category) === "Perfumes"
+                            ? "Scent story, botanical extracts, sillage, and keepsake box details..."
+                            : (productForm.categories[0] || productForm.category) === "Jewelry"
+                            ? "Craftsmanship, stone setting, finish, weight, and festive styling notes..."
+                            : (productForm.categories[0] || productForm.category) === "Men's Wear"
+                            ? "Fabric weave, collar finish, pocket details, and tailored fit..."
+                            : "Fabric details, weave style, fit, and care highlights..."
+                        }
+                        style={{
+                          width: "100%",
+                          padding: "10px 14px",
+                          borderRadius: "8px",
+                          border: "1px solid #CFBEAD",
+                          backgroundColor: "#FCFAF7",
+                          fontSize: "13px",
+                          color: "#261B13",
+                          resize: "vertical",
+                        }}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* STEP 2: PRICE, OFFERS & SIZES */}
+                {productModalStep === "pricing" && (
+                  <>
+                    <div style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
+                      <span style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "10px", letterSpacing: "0.06em" }}>
+                        Pricing, Discount &amp; Stock
+                      </span>
+                      <div className="admin-form-grid-4">
+                        <div>
+                          <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                            Sale Price (₹) *
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={productForm.price}
+                            onChange={(e) => {
+                              const p = e.target.value;
+                              const numP = Number(p);
+                              const numM = Number(productForm.mrp);
+                              let disc = productForm.discount_percent;
+                              if (numM > numP && numP > 0) {
+                                disc = String(Math.round(((numM - numP) / numM) * 100));
+                              } else if (numM > 0 && numP >= numM) {
+                                disc = "0";
+                              }
+                              setProductForm({ ...productForm, price: p, discount_percent: disc });
+                            }}
+                            placeholder="e.g. 2499"
+                            style={{
+                              width: "100%",
+                              padding: "9px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "13.5px",
+                              fontWeight: 700,
+                              color: "#261B13",
+                            }}
+                          />
+                        </div>
+
+                        <div>
+                          <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            Regular Price / MRP (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={productForm.mrp}
+                            onChange={(e) => {
+                              const m = e.target.value;
+                              const numM = Number(m);
+                              const numP = Number(productForm.price);
+                              let disc = productForm.discount_percent;
+                              if (numM > numP && numP > 0) {
+                                disc = String(Math.round(((numM - numP) / numM) * 100));
+                              }
+                              setProductForm({ ...productForm, mrp: m, discount_percent: disc });
+                            }}
+                            placeholder="Optional (e.g. 3199)"
+                            style={{
+                              width: "100%",
+                              padding: "9px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "13px",
+                              color: "#866951",
+                            }}
+                          />
+                        </div>
+
+                        <div>
+                          <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            Discount (%)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            value={productForm.discount_percent}
+                            onChange={(e) => {
+                              const d = e.target.value;
+                              const numD = Math.min(100, Math.max(0, Number(d) || 0));
+                              const numM = Number(productForm.mrp);
+                              const nextPrice = numM > 0 ? String(Math.round(numM * (1 - numD / 100))) : productForm.price;
+                              setProductForm({ ...productForm, discount_percent: d, price: nextPrice });
+                            }}
+                            placeholder="0"
+                            style={{
+                              width: "100%",
+                              padding: "9px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "13px",
+                              color: "#261B13",
+                            }}
+                          />
+                        </div>
+
+                        <div>
+                          <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            {productForm.color_variants.length > 0 || productForm.available_sizes.length > 1
+                              ? "Total Stock (Auto)"
+                              : "Stock Quantity"}
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            readOnly={productForm.color_variants.length > 0 || productForm.available_sizes.length > 1}
+                            value={productForm.stock_count}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const numVal = Math.max(0, Number(val) || 0);
+                              setProductForm((prev) => ({
+                                ...prev,
+                                stock_count: val,
+                                ...(prev.available_sizes.length === 1
+                                  ? { size_inventory: { [prev.available_sizes[0]]: numVal } }
+                                  : {}),
+                              }));
+                            }}
+                            placeholder="10"
+                            style={{
+                              width: "100%",
+                              padding: "9px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor:
+                                productForm.color_variants.length > 0 || productForm.available_sizes.length > 1
+                                  ? "#F2EBE3"
+                                  : "#FFFFFF",
+                              fontSize: "13px",
+                              fontWeight: 600,
+                              color: "#261B13",
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="admin-form-grid-2">
+                      <div>
+                        <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
+                          Offer Badge
+                        </label>
+                        <select
+                          value={productForm.promo_tag}
+                          onChange={(e) => setProductForm({ ...productForm, promo_tag: e.target.value })}
+                          style={{
+                            width: "100%",
+                            padding: "10px 14px",
+                            borderRadius: "8px",
+                            border: "1px solid #CFBEAD",
+                            backgroundColor: "#FCFAF7",
+                            fontSize: "13.5px",
+                            color: "#261B13",
+                          }}
+                        >
+                          <option value="">None (Standard Catalog)</option>
+                          <option value="Special Promo">🏷️ Special Promo</option>
+                          <option value="Festive Offer">✨ Festive Offer</option>
+                          <option value="Sale">🔥 Sale</option>
+                          <option value="Under ₹1,299">💎 Under ₹1,299</option>
+                          <option value="Flash Deal">⚡ Flash Deal</option>
+                          <option value="Limited Deal">⏳ Limited Deal</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
+                          Occasion Tags
+                        </label>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", padding: "8px", borderRadius: "8px", border: "1px solid #E8DED3", backgroundColor: "#FCFAF7" }}>
+                          {OCCASIONS_LIST.map((occ) => {
+                            const active = productForm.occasion_tags.some(
+                              (t) => t.toLowerCase() === occ.title.toLowerCase()
+                            );
+                            return (
+                              <button
+                                key={occ.id}
+                                type="button"
+                                onClick={() => {
+                                  setProductForm((prev) => {
+                                    const exists = prev.occasion_tags.some(
+                                      (t) => t.toLowerCase() === occ.title.toLowerCase()
+                                    );
+                                    return {
+                                      ...prev,
+                                      occasion_tags: exists
+                                        ? prev.occasion_tags.filter((t) => t.toLowerCase() !== occ.title.toLowerCase())
+                                        : [...prev.occasion_tags, occ.title],
+                                    };
+                                  });
+                                }}
+                                style={{
+                                  padding: "4px 9px",
+                                  borderRadius: "999px",
+                                  border: active ? "1px solid #866951" : "1px solid #CFBEAD",
+                                  backgroundColor: active ? "#866951" : "#FFFFFF",
+                                  color: active ? "#FAF7F2" : "#5A4535",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {active ? "✓ " : ""}{occ.title}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {productForm.color_variants.length > 0 && (
+                      <div
+                        style={{
+                          padding: "12px 14px",
+                          borderRadius: "10px",
+                          backgroundColor: "#FFFBEB",
+                          border: "1px solid #FDE68A",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: "10px",
+                          fontSize: "12.5px",
+                          color: "#92400E",
+                        }}
+                      >
+                        <span>
+                          Total stock (<strong>{productForm.stock_count || 0} pcs</strong>) is automatically summed from your <strong>{productForm.color_variants.length}</strong> colour {productForm.color_variants.length === 1 ? "variant" : "variants"} — each colour can have its own sizes, stock &amp; SKUs.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setProductModalStep("variants")}
+                          style={{
+                            padding: "5px 10px",
+                            borderRadius: "6px",
+                            border: "1px solid #D97706",
+                            backgroundColor: "#FFFFFF",
+                            color: "#92400E",
+                            fontSize: "11.5px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Edit Colour Sizes &amp; SKUs →
+                        </button>
+                      </div>
+                    )}
+
+                    <VariantBuilderSection
+                      section="sizes"
+                      productName={productForm.name}
+                      primaryCategory={productForm.categories[0] || productForm.category}
+                      styleSequence={nextStyleSequence}
+                      mainImageUrl={productForm.image_url}
+                      availableSizes={productForm.available_sizes}
+                      sizeInventory={productForm.size_inventory}
+                      colorVariants={productForm.color_variants}
+                      uploadingColorVariantIdx={uploadingColorVariantIdx}
+                      setUploadingColorVariantIdx={setUploadingColorVariantIdx}
+                      onChange={(patch) => setProductForm((prev) => ({ ...prev, ...patch }))}
+                      showToast={showToast}
+                      getUploadAuthHeaders={getUploadAuthHeaders}
+                      onAuthExpired={handleSessionExpired}
+                    />
+                  </>
+                )}
+
+                {/* STEP 3: COLOURS & VARIANTS */}
+                {productModalStep === "variants" && (
+                  <VariantBuilderSection
+                    section="variants"
+                    productName={productForm.name}
+                    primaryCategory={productForm.categories[0] || productForm.category}
+                    styleSequence={nextStyleSequence}
+                    mainImageUrl={productForm.image_url}
+                    availableSizes={productForm.available_sizes}
+                    sizeInventory={productForm.size_inventory}
+                    colorVariants={productForm.color_variants}
+                    uploadingColorVariantIdx={uploadingColorVariantIdx}
+                    setUploadingColorVariantIdx={setUploadingColorVariantIdx}
+                    onChange={(patch) => setProductForm((prev) => ({ ...prev, ...patch }))}
+                    showToast={showToast}
+                    getUploadAuthHeaders={getUploadAuthHeaders}
+                    onAuthExpired={handleSessionExpired}
+                  />
+                )}
+
+                {/* STEP 4: FABRIC, ORIGIN & TAX DETAILS */}
+                {productModalStep === "details" && (() => {
                   const activeCat = productForm.categories[0] || productForm.category;
                   const isPerfumeCat = activeCat === "Perfumes";
                   const isJewelryCat = activeCat === "Jewelry";
                   const isMensCat = activeCat === "Men's Wear";
                   const sectionHeading = isPerfumeCat
-                    ? "FRAGRANCE NOTES, ORIGIN & TAX DETAILS"
+                    ? "Fragrance Notes, Origin & Tax Details"
                     : isJewelryCat
-                    ? "JEWELRY CRAFT, HYGIENE & TAX DETAILS"
-                    : "FABRIC, ORIGIN & TAX DETAILS (OPTIONAL)";
+                    ? "Jewelry Craft, Hygiene & Tax Details"
+                    : "Fabric, Origin & Tax Details (Optional)";
                   const filteredHsnPresets = HSN_CODE_PRESETS.filter((h) =>
                     isPerfumeCat
                       ? h.code === "3303"
@@ -5466,374 +5804,389 @@ export default function AdminDashboardPage() {
                       : !["3303", "7113", "7117"].includes(h.code)
                   );
                   return (
-                <details
-                  open={isPerfumeCat || isJewelryCat}
-                  style={{ padding: "14px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}
-                >
-                  <summary style={{ fontSize: "12px", fontWeight: 700, color: "#543E2E", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", listStyle: "none" }}>
-                    <span>{sectionHeading}</span>
-                    <span style={{ fontSize: "11px", fontWeight: 600, color: "#866951" }}>
-                      {productForm.hsn_code ? `HSN ${productForm.hsn_code}` : "HSN Auto"} · {productForm.gst_rate === "0" ? "No GST" : `${productForm.gst_rate || 5}% GST`} ▾
-                    </span>
-                  </summary>
-                  <div style={{ marginTop: "12px" }}>
-                  {!isPerfumeCat && !isJewelryCat && (
-                  <div className="admin-form-grid-2" style={{ marginBottom: "10px" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                        Fabric Material
-                      </label>
-                      <input
-                        type="text"
-                        value={productForm.fabric}
-                        onChange={(e) => setProductForm({ ...productForm, fabric: e.target.value })}
-                        placeholder={
-                          isMensCat
-                            ? "e.g. Pure Indian Raw Silk & Handloom Linen"
-                            : "e.g. Pure Mulberry Katan Silk / Chanderi Blend"
-                        }
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#261B13",
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                        Weave / Work / Detailing
-                      </label>
-                      <input
-                        type="text"
-                        value={productForm.weave}
-                        onChange={(e) => setProductForm({ ...productForm, weave: e.target.value })}
-                        placeholder={
-                          isMensCat
-                            ? "e.g. Mandarin Collar & Pintuck Placket"
-                            : "e.g. Real Gold Zari Kadhwa Weave & Floral Jaal"
-                        }
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#261B13",
-                        }}
-                      />
-                    </div>
-                  </div>
-                  )}
+                    <div style={{ padding: "16px", backgroundColor: "#FAF7F2", borderRadius: "10px", border: "1px solid #E8DED3" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "14px" }}>
+                        <span style={{ fontSize: "13px", fontWeight: 700, color: "#261B13" }}>
+                          {sectionHeading}
+                        </span>
+                        <span style={{ fontSize: "11.5px", fontWeight: 600, color: "#866951" }}>
+                          {productForm.hsn_code ? `HSN ${productForm.hsn_code}` : "HSN Auto"} · {productForm.gst_rate === "0" ? "No GST" : `${productForm.gst_rate || 5}% GST`}
+                        </span>
+                      </div>
 
-                  <div style={{ marginBottom: "10px" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                        {isPerfumeCat ? "Distillery / Origin" : isJewelryCat ? "Karigar Studio / Origin" : "Made In / Origin"}
-                      </label>
-                      <input
-                        type="text"
-                        value={productForm.cluster_origin}
-                        onChange={(e) => setProductForm({ ...productForm, cluster_origin: e.target.value })}
-                        placeholder={
-                          isPerfumeCat
-                            ? "e.g. Kannauj Botanical Distillery & Fragrance Atelier"
-                            : isJewelryCat
-                            ? "e.g. Jaipur Kundan & Heritage Karigar Guild"
-                            : isMensCat
-                            ? "e.g. Gujarat Raw Silk Studio, India"
-                            : "e.g. Artisan Zari Guild & Varanasi Weaving Cluster"
-                        }
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#261B13",
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {isPerfumeCat && (
-                    <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
-                      <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
-                        Fragrance Pyramid &amp; Shipping Specs
-                      </div>
-                      <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.fragrance_family}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, fragrance_family: e.target.value } })}
-                          placeholder="Fragrance Family (e.g. Amber · Saffron · Oud)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.concentration}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, concentration: e.target.value } })}
-                          placeholder="Concentration (e.g. Eau de Parfum 20%)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                      </div>
-                      <div className="admin-form-grid-3" style={{ marginBottom: "8px" }}>
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.top_notes}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, top_notes: e.target.value } })}
-                          placeholder="Top Notes (e.g. Saffron, Bergamot)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.heart_notes}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, heart_notes: e.target.value } })}
-                          placeholder="Heart Notes (e.g. Kannauj Rose)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.base_notes}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_notes: e.target.value } })}
-                          placeholder="Base Notes (e.g. Mysore Sandalwood)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                      </div>
-                      <div className="admin-form-grid-2" style={{ alignItems: "center" }}>
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.longevity}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, longevity: e.target.value } })}
-                          placeholder="Longevity (e.g. 8–12 Hours on Skin)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                        <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
-                          <input
-                            type="checkbox"
-                            checked={productForm.extra_specs.surface_only}
-                            onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, surface_only: e.target.checked } })}
-                          />
-                          <span>Surface-Only Courier (Alcohol / Liquid EDP)</span>
-                        </label>
-                      </div>
-                    </div>
-                  )}
-
-                  {isJewelryCat && (
-                    <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
-                      <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
-                        Jewelry Craft &amp; Hygiene Specs
-                      </div>
-                      <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.base_metal}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_metal: e.target.value } })}
-                          placeholder="Base Metal (e.g. Lead-Free Brass Alloy)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.plating}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, plating: e.target.value } })}
-                          placeholder="Plating / Finish (e.g. 22k Antique Gold)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                      </div>
-                      <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.stone_type}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, stone_type: e.target.value } })}
-                          placeholder="Stone / Craft (e.g. Uncut Polki & Pearls)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                        <input
-                          type="text"
-                          value={productForm.extra_specs.closure_type}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, closure_type: e.target.value } })}
-                          placeholder="Closure Type (e.g. Adjustable Dori / Push-Back)"
-                          style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                        />
-                      </div>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
-                        <input
-                          type="checkbox"
-                          checked={productForm.extra_specs.pierced_hygiene}
-                          onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, pierced_hygiene: e.target.checked } })}
-                        />
-                        <span>Pierced Earring / Ear Ornament (Non-exchangeable once hygiene seal is broken)</span>
-                      </label>
-                    </div>
-                  )}
-
-                  <div className="admin-form-grid-3">
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Product Code (SKU)
-                      </label>
-                      <input
-                        type="text"
-                        value={productForm.sku}
-                        onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
-                        placeholder={
-                          isPerfumeCat
-                            ? `Auto (e.g. AVS-PRF-EDP-50ML-${String(nextStyleSequence).padStart(4, "0")})`
-                            : isJewelryCat
-                            ? `Auto (e.g. AVS-JWL-GLD-FS-${String(nextStyleSequence).padStart(4, "0")})`
-                            : isMensCat
-                            ? `Auto (e.g. AVS-MEN-IVR-40-${String(nextStyleSequence).padStart(4, "0")})`
-                            : `Auto (e.g. AVS-DRS-WHT-M-${String(nextStyleSequence).padStart(4, "0")})`
-                        }
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#261B13",
-                          fontFamily: "monospace",
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Tax Code (HSN)
-                      </label>
-                      <input
-                        type="text"
-                        list="avsaraa-hsn-presets"
-                        value={productForm.hsn_code}
-                        onChange={(e) => setProductForm({ ...productForm, hsn_code: e.target.value })}
-                        placeholder={isPerfumeCat ? "e.g. 3303" : isJewelryCat ? "e.g. 7113, 7117" : "e.g. 5007, 5208, 6204"}
-                        style={{
-                          width: "100%",
-                          padding: "8px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FFFFFF",
-                          fontSize: "13px",
-                          color: "#261B13",
-                          fontFamily: "monospace",
-                        }}
-                      />
-                      <datalist id="avsaraa-hsn-presets">
-                        {filteredHsnPresets.map((h) => (
-                          <option key={h.code} value={h.code}>
-                            {h.label}
-                          </option>
-                        ))}
-                      </datalist>
-                    </div>
-                    <div>
-                      <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
-                        Tax Rate (GST %)
-                      </label>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "5px", alignItems: "center", minHeight: "36px" }}>
-                        {GST_RATE_OPTIONS.map((rate) => {
-                          const isSelected = Number(productForm.gst_rate) === rate;
-                          return (
-                            <button
-                              key={rate}
-                              type="button"
-                              onClick={() => setProductForm({ ...productForm, gst_rate: String(rate) })}
+                      {!isPerfumeCat && !isJewelryCat && (
+                        <div className="admin-form-grid-2" style={{ marginBottom: "12px" }}>
+                          <div>
+                            <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                              Fabric Material
+                            </label>
+                            <input
+                              type="text"
+                              value={productForm.fabric}
+                              onChange={(e) => setProductForm({ ...productForm, fabric: e.target.value })}
+                              placeholder={
+                                isMensCat
+                                  ? "e.g. Pure Indian Raw Silk & Handloom Linen"
+                                  : "e.g. Pure Mulberry Katan Silk / Chanderi Blend"
+                              }
                               style={{
-                                flex: "1 1 42px",
-                                minHeight: "34px",
-                                padding: "4px 6px",
-                                whiteSpace: "nowrap",
+                                width: "100%",
+                                padding: "8px 10px",
                                 borderRadius: "6px",
-                                border: isSelected ? "1px solid #261B13" : "1px solid #CFBEAD",
-                                backgroundColor: isSelected ? "#261B13" : "#FFFFFF",
-                                color: isSelected ? "#FAF7F2" : "#261B13",
-                                fontSize: "11.5px",
-                                fontWeight: 700,
-                                cursor: "pointer",
+                                border: "1px solid #CFBEAD",
+                                backgroundColor: "#FFFFFF",
+                                fontSize: "13px",
+                                color: "#261B13",
                               }}
-                            >
-                              {rate === 0 ? "No GST" : `${rate}%`}
-                            </button>
-                          );
-                        })}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                              Weave / Work / Detailing
+                            </label>
+                            <input
+                              type="text"
+                              value={productForm.weave}
+                              onChange={(e) => setProductForm({ ...productForm, weave: e.target.value })}
+                              placeholder={
+                                isMensCat
+                                  ? "e.g. Mandarin Collar & Pintuck Placket"
+                                  : "e.g. Real Gold Zari Kadhwa Weave & Floral Jaal"
+                              }
+                              style={{
+                                width: "100%",
+                                padding: "8px 10px",
+                                borderRadius: "6px",
+                                border: "1px solid #CFBEAD",
+                                backgroundColor: "#FFFFFF",
+                                fontSize: "13px",
+                                color: "#261B13",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div style={{ marginBottom: "12px" }}>
+                        <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                          {isPerfumeCat ? "Distillery / Origin" : isJewelryCat ? "Karigar Studio / Origin" : "Made In / Origin"}
+                        </label>
+                        <input
+                          type="text"
+                          value={productForm.cluster_origin}
+                          onChange={(e) => setProductForm({ ...productForm, cluster_origin: e.target.value })}
+                          placeholder={
+                            isPerfumeCat
+                              ? "e.g. Kannauj Botanical Distillery & Fragrance Atelier"
+                              : isJewelryCat
+                              ? "e.g. Jaipur Kundan & Heritage Karigar Guild"
+                              : isMensCat
+                              ? "e.g. Gujarat Raw Silk Studio, India"
+                              : "e.g. Artisan Zari Guild & Varanasi Weaving Cluster"
+                          }
+                          style={{
+                            width: "100%",
+                            padding: "8px 10px",
+                            borderRadius: "6px",
+                            border: "1px solid #CFBEAD",
+                            backgroundColor: "#FFFFFF",
+                            fontSize: "13px",
+                            color: "#261B13",
+                          }}
+                        />
+                      </div>
+
+                      {isPerfumeCat && (
+                        <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
+                          <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
+                            Fragrance Pyramid &amp; Shipping Specs
+                          </div>
+                          <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.fragrance_family}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, fragrance_family: e.target.value } })}
+                              placeholder="Fragrance Family (e.g. Amber · Saffron · Oud)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.concentration}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, concentration: e.target.value } })}
+                              placeholder="Concentration (e.g. Eau de Parfum 20%)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                          </div>
+                          <div className="admin-form-grid-3" style={{ marginBottom: "8px" }}>
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.top_notes}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, top_notes: e.target.value } })}
+                              placeholder="Top Notes (e.g. Saffron, Bergamot)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.heart_notes}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, heart_notes: e.target.value } })}
+                              placeholder="Heart Notes (e.g. Kannauj Rose)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.base_notes}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_notes: e.target.value } })}
+                              placeholder="Base Notes (e.g. Mysore Sandalwood)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                          </div>
+                          <div className="admin-form-grid-2" style={{ alignItems: "center" }}>
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.longevity}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, longevity: e.target.value } })}
+                              placeholder="Longevity (e.g. 8–12 Hours on Skin)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={productForm.extra_specs.surface_only}
+                                onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, surface_only: e.target.checked } })}
+                              />
+                              <span>Surface-Only Courier (Alcohol / Liquid EDP)</span>
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
+                      {isJewelryCat && (
+                        <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
+                          <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
+                            Jewelry Craft &amp; Hygiene Specs
+                          </div>
+                          <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.base_metal}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_metal: e.target.value } })}
+                              placeholder="Base Metal (e.g. Lead-Free Brass Alloy)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.plating}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, plating: e.target.value } })}
+                              placeholder="Plating / Finish (e.g. 22k Antique Gold)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                          </div>
+                          <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.stone_type}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, stone_type: e.target.value } })}
+                              placeholder="Stone / Craft (e.g. Uncut Polki & Pearls)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                            <input
+                              type="text"
+                              value={productForm.extra_specs.closure_type}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, closure_type: e.target.value } })}
+                              placeholder="Closure Type (e.g. Adjustable Dori / Push-Back)"
+                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                            />
+                          </div>
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
+                            <input
+                              type="checkbox"
+                              checked={productForm.extra_specs.pierced_hygiene}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, pierced_hygiene: e.target.checked } })}
+                            />
+                            <span>Pierced Earring / Ear Ornament (Non-exchangeable once hygiene seal is broken)</span>
+                          </label>
+                        </div>
+                      )}
+
+                      <div className="admin-form-grid-3">
+                        <div>
+                          <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            Product Code (SKU)
+                          </label>
+                          <input
+                            type="text"
+                            value={productForm.sku}
+                            onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
+                            placeholder={
+                              isPerfumeCat
+                                ? `Auto (e.g. AVS-PRF-EDP-50ML-${String(nextStyleSequence).padStart(4, "0")})`
+                                : isJewelryCat
+                                ? `Auto (e.g. AVS-JWL-GLD-FS-${String(nextStyleSequence).padStart(4, "0")})`
+                                : isMensCat
+                                ? `Auto (e.g. AVS-MEN-IVR-40-${String(nextStyleSequence).padStart(4, "0")})`
+                                : `Auto (e.g. AVS-DRS-WHT-M-${String(nextStyleSequence).padStart(4, "0")})`
+                            }
+                            style={{
+                              width: "100%",
+                              padding: "8px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "13px",
+                              color: "#261B13",
+                              fontFamily: "monospace",
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            Tax Code (HSN)
+                          </label>
+                          <input
+                            type="text"
+                            list="avsaraa-hsn-presets"
+                            value={productForm.hsn_code}
+                            onChange={(e) => setProductForm({ ...productForm, hsn_code: e.target.value })}
+                            placeholder={isPerfumeCat ? "e.g. 3303" : isJewelryCat ? "e.g. 7113, 7117" : "e.g. 5007, 5208, 6204"}
+                            style={{
+                              width: "100%",
+                              padding: "8px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #CFBEAD",
+                              backgroundColor: "#FFFFFF",
+                              fontSize: "13px",
+                              color: "#261B13",
+                              fontFamily: "monospace",
+                            }}
+                          />
+                          <datalist id="avsaraa-hsn-presets">
+                            {filteredHsnPresets.map((h) => (
+                              <option key={h.code} value={h.code}>
+                                {h.label}
+                              </option>
+                            ))}
+                          </datalist>
+                        </div>
+                        <div>
+                          <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                            Tax Rate (GST %)
+                          </label>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "6px" }}>
+                            {GST_RATE_OPTIONS.map((rate) => {
+                              const isSelected = Number(productForm.gst_rate) === rate;
+                              return (
+                                <button
+                                  key={rate}
+                                  type="button"
+                                  onClick={() => setProductForm({ ...productForm, gst_rate: String(rate) })}
+                                  style={{
+                                    minHeight: "34px",
+                                    padding: "4px 6px",
+                                    whiteSpace: "nowrap",
+                                    borderRadius: "6px",
+                                    border: isSelected ? "1px solid #261B13" : "1px solid #CFBEAD",
+                                    backgroundColor: isSelected ? "#261B13" : "#FFFFFF",
+                                    color: isSelected ? "#FAF7F2" : "#261B13",
+                                    fontSize: "11.5px",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  {rate === 0 ? "No GST" : `${rate}%`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px" }}>
+                        {filteredHsnPresets.map((h) => (
+                          <button
+                            key={h.code}
+                            type="button"
+                            onClick={() =>
+                              setProductForm({
+                                ...productForm,
+                                hsn_code: h.code,
+                                gst_rate: String(h.defaultGst),
+                              })
+                            }
+                            style={{
+                              fontSize: "10.5px",
+                              padding: "3px 9px",
+                              borderRadius: "4px",
+                              border: productForm.hsn_code === h.code ? "1px solid #866951" : "1px solid #E8DED3",
+                              backgroundColor: productForm.hsn_code === h.code ? "#F2EBE3" : "#FFFFFF",
+                              color: "#5A4535",
+                              cursor: "pointer",
+                            }}
+                          >
+                            {h.label}
+                          </button>
+                        ))}
                       </div>
                     </div>
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
-                    {filteredHsnPresets.map((h) => (
-                      <button
-                        key={h.code}
-                        type="button"
-                        onClick={() =>
-                          setProductForm({
-                            ...productForm,
-                            hsn_code: h.code,
-                            gst_rate: String(h.defaultGst),
-                          })
-                        }
-                        style={{
-                          fontSize: "10.5px",
-                          padding: "2px 8px",
-                          borderRadius: "4px",
-                          border: productForm.hsn_code === h.code ? "1px solid #866951" : "1px solid #E8DED3",
-                          backgroundColor: productForm.hsn_code === h.code ? "#F2EBE3" : "#FFFFFF",
-                          color: "#5A4535",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {h.label}
-                      </button>
-                    ))}
-                  </div>
-                  </div>
-                </details>
                   );
                 })()}
-
-                <div>
-                  <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                    Product Description
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={productForm.description}
-                    onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}
-                    placeholder={
-                      (productForm.categories[0] || productForm.category) === "Perfumes"
-                        ? "Scent story, botanical extracts, sillage, and keepsake box details..."
-                        : (productForm.categories[0] || productForm.category) === "Jewelry"
-                        ? "Craftsmanship, stone setting, finish, weight, and festive styling notes..."
-                        : (productForm.categories[0] || productForm.category) === "Men's Wear"
-                        ? "Fabric weave, collar finish, pocket details, and tailored fit..."
-                        : "Fabric details, weave style, fit, and care highlights..."
-                    }
-                    style={{
-                      width: "100%",
-                      padding: "10px 14px",
-                      borderRadius: "8px",
-                      border: "1px solid #CFBEAD",
-                      backgroundColor: "#FCFAF7",
-                      fontSize: "13px",
-                      color: "#261B13",
-                      resize: "vertical",
-                    }}
-                  />
-                </div>
               </div>
 
               <div className="admin-modal-sticky-footer">
                 <span style={{ fontSize: "12px", color: "#866951", fontWeight: 500 }}>
                   {productForm.color_variants.length > 0
-                    ? `${productForm.color_variants.length} colour ${productForm.color_variants.length === 1 ? "variant" : "variants"} · ${productForm.stock_count || 0} total units`
+                    ? (() => {
+                        const skuTotal = productForm.color_variants.reduce(
+                          (sum, cv) => sum + (cv.sizes && cv.sizes.length > 0 ? cv.sizes.length : 1),
+                          0
+                        );
+                        return `${productForm.color_variants.length} ${productForm.color_variants.length === 1 ? "colour" : "colours"} · ${skuTotal} ${skuTotal === 1 ? "SKU" : "SKUs"} · ${productForm.stock_count || 0} units`;
+                      })()
                     : `${productForm.available_sizes.length} ${productForm.available_sizes.length === 1 ? "size" : "sizes"} · ${productForm.stock_count || 0} units`}
                 </span>
-                <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                  {productModalStep !== "basics" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const order: Array<"basics" | "pricing" | "variants" | "details"> = ["basics", "pricing", "variants", "details"];
+                        const idx = order.indexOf(productModalStep);
+                        if (idx > 0) setProductModalStep(order[idx - 1]);
+                      }}
+                      style={{
+                        padding: "10px 14px",
+                        borderRadius: "8px",
+                        border: "1px solid #CFBEAD",
+                        backgroundColor: "#FFFFFF",
+                        fontSize: "13px",
+                        fontWeight: 600,
+                        color: "#543E2E",
+                        cursor: "pointer",
+                      }}
+                    >
+                      ← Back
+                    </button>
+                  )}
+                  {productModalStep !== "details" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const order: Array<"basics" | "pricing" | "variants" | "details"> = ["basics", "pricing", "variants", "details"];
+                        const idx = order.indexOf(productModalStep);
+                        if (idx < order.length - 1) setProductModalStep(order[idx + 1]);
+                      }}
+                      style={{
+                        padding: "10px 14px",
+                        borderRadius: "8px",
+                        border: "1px solid #866951",
+                        backgroundColor: "#FAF7F2",
+                        fontSize: "13px",
+                        fontWeight: 600,
+                        color: "#261B13",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Next →
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -6484,7 +6837,7 @@ export default function AdminDashboardPage() {
                           </div>
                         )}
                       </div>
-                      {v.sizes && v.sizes.length > 0 && (
+                      {v.sizes && v.sizes.length > 0 ? (
                         <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginLeft: "clamp(0px, 4vw, 28px)" }}>
                           {v.sizes.map((s, sIdx) => (
                             <span
@@ -6500,10 +6853,15 @@ export default function AdminDashboardPage() {
                               }}
                             >
                               {s.size}: {Number(s.stock) === 0 ? "OOS" : `${s.stock} pcs`}
+                              {s.sku ? ` · ${s.sku}` : ""}
                             </span>
                           ))}
                         </div>
-                      )}
+                      ) : v.sku ? (
+                        <div style={{ fontSize: "10.5px", fontFamily: "monospace", color: "#866951", marginLeft: "clamp(0px, 4vw, 28px)", marginTop: "4px" }}>
+                          SKU: {v.sku}
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -8017,6 +8375,11 @@ export default function AdminDashboardPage() {
           onSelectTab={setActiveTab}
           onSelectProduct={openEditProductModal}
           onSetSearchQuery={setSearchQuery}
+          onAddProduct={() => {
+            setActiveTab("products");
+            openAddProductModal();
+          }}
+          onRefreshData={handleRefreshData}
         />
       )}
     </div>

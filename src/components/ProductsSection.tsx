@@ -314,7 +314,24 @@ export default function ProductsSection({
     router.replace(basePath, { scroll: false });
   };
 
-  const getDefaultSizesForProduct = (product: Product): string[] => {
+  const getDefaultSizesForProduct = (product: Product, activeColorName?: string): string[] => {
+    const variants = product.color_variants || [];
+    if (variants.length > 0) {
+      const matched = activeColorName
+        ? variants.find((v) => v.name === activeColorName)
+        : variants.length === 1
+        ? variants[0]
+        : undefined;
+      if (matched?.sizes && matched.sizes.length > 0) {
+        return Array.from(new Set(matched.sizes.map((s) => s.size).filter(Boolean)));
+      }
+      const unionSizes = variants.flatMap((v) =>
+        Array.isArray(v.sizes) ? v.sizes.map((s) => s.size).filter(Boolean) : []
+      );
+      if (unionSizes.length > 0) {
+        return Array.from(new Set([...(product.available_sizes || []), ...unionSizes]));
+      }
+    }
     if (product.available_sizes && product.available_sizes.length > 0) {
       return product.available_sizes;
     }
@@ -327,9 +344,10 @@ export default function ProductsSection({
 
   const openQuickView = (product: Product) => {
     const colors = product.color_variants || [];
-    const sizes = getDefaultSizesForProduct(product);
+    const initialColor = colors.length === 1 ? colors[0].name : "";
+    const sizes = getDefaultSizesForProduct(product, initialColor);
     setSelectedProduct(product);
-    setQuickViewColor(colors.length === 1 ? colors[0].name : "");
+    setQuickViewColor(initialColor);
     setQuickViewSize(sizes.length === 1 ? sizes[0] : "");
     setQuickViewAdded(false);
     setQuickViewError(null);
@@ -1203,7 +1221,15 @@ export default function ProductsSection({
                             <button
                               key={v.name}
                               type="button"
-                              onClick={() => setQuickViewColor(v.name)}
+                              onClick={() => {
+                                setQuickViewColor(v.name);
+                                const nextSizes = getDefaultSizesForProduct(selectedProduct, v.name);
+                                if (nextSizes.length === 1) {
+                                  setQuickViewSize(nextSizes[0]);
+                                } else if (quickViewSize && !nextSizes.includes(quickViewSize)) {
+                                  setQuickViewSize(nextSizes[0] || "");
+                                }
+                              }}
                               aria-label={`Select shade ${v.name}`}
                               style={{
                                 display: "inline-flex",
@@ -1241,7 +1267,7 @@ export default function ProductsSection({
                       <span style={{ fontWeight: 400, color: "#6A584B" }}>{quickViewSize}</span>
                     </div>
                     <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                      {getDefaultSizesForProduct(selectedProduct).map((sz) => {
+                      {getDefaultSizesForProduct(selectedProduct, quickViewColor).map((sz) => {
                         const active = quickViewSize === sz;
                         return (
                           <button

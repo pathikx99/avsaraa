@@ -397,7 +397,9 @@ export async function resolveNextStyleSequence(
         if (baseSeq > maxSeq) maxSeq = baseSeq;
 
         if (Array.isArray(row.color_variants)) {
-          for (const cv of row.color_variants as Array<{ sizes?: Array<{ sku?: string }> }>) {
+          for (const cv of row.color_variants as Array<{ sku?: string; sizes?: Array<{ sku?: string }> }>) {
+            const cSeq = extractTrailingSequence(cv?.sku);
+            if (cSeq > maxSeq) maxSeq = cSeq;
             if (Array.isArray(cv?.sizes)) {
               for (const sz of cv.sizes) {
                 const vSeq = extractTrailingSequence(sz?.sku);
@@ -419,6 +421,7 @@ export interface VariantSkuInput {
   name: string;
   hex: string;
   code?: string;
+  sku?: string;
   image_url?: string;
   primary_image?: string;
   gallery_images?: string[];
@@ -431,8 +434,9 @@ export interface VariantSkuInput {
   }>;
 }
 
-export type PopulatedVariant<T extends VariantSkuInput> = Omit<T, "code" | "sizes"> & {
+export type PopulatedVariant<T extends VariantSkuInput> = Omit<T, "code" | "sku" | "sizes"> & {
   code: string;
+  sku?: string;
   sizes?: Array<{
     size: string;
     stock: number;
@@ -483,9 +487,17 @@ export function populateVariantSkus<T extends VariantSkuInput>(
         })
       : undefined;
 
+    const explicitColorSku = typeof variant.sku === "string" ? variant.sku.trim() : "";
+    const colorSku =
+      explicitColorSku ||
+      sizes?.[0]?.sku ||
+      formatVariantSku(category, variant.name, fallbackSizes[0] || "FS", styleSequence, colCode);
+    if (!primarySku && colorSku) primarySku = colorSku;
+
     return {
       ...variant,
       code: colCode,
+      sku: colorSku,
       ...(sizes ? { sizes } : {}),
     };
   });

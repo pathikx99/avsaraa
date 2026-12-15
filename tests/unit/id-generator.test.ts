@@ -149,4 +149,44 @@ describe("Systematic, Sequential & Chronological ID Generator Tests", () => {
     assert.equal(colorVariants[1].code, "BLK");
     assert.equal(colorVariants[1].sizes?.[0].sku, "AVS-DRS-BLK-M-0004");
   });
+
+  it("Supports distinct sizes, stock counts, and explicit/colour-level SKUs per colour variant", () => {
+    const { colorVariants, primarySku } = populateVariantSkus(
+      "Dresses",
+      [
+        {
+          name: "Crimson Red",
+          hex: "#8B0000",
+          sizes: [
+            { size: "S", stock: 4, sku: "CUSTOM-RED-S" },
+            { size: "M", stock: 9 },
+          ],
+        },
+        {
+          name: "Emerald Green",
+          hex: "#0F5E3F",
+          sizes: [{ size: "XL", stock: 12 }],
+        },
+        {
+          name: "Ivory",
+          hex: "#F5F1E6",
+          stock: 6,
+          sku: "CUSTOM-IVR-FS",
+          sizes: [],
+        },
+      ],
+      9
+    );
+
+    assert.equal(primarySku, "CUSTOM-RED-S");
+    assert.equal(colorVariants[0].sizes?.length, 2);
+    assert.equal(colorVariants[0].sizes?.[0].sku, "CUSTOM-RED-S");
+    assert.equal(colorVariants[0].sizes?.[1].sku, "AVS-DRS-CRM-M-0009");
+    assert.equal(colorVariants[1].sizes?.length, 1);
+    assert.equal(colorVariants[1].sizes?.[0].size, "XL");
+    assert.equal(colorVariants[1].sizes?.[0].sku, "AVS-DRS-EMR-XL-0009");
+    assert.equal(colorVariants[2].sizes?.length, 0);
+    assert.equal(colorVariants[2].stock, 6);
+    assert.equal(colorVariants[2].sku, "CUSTOM-IVR-FS");
+  });
 });
