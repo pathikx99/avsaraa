@@ -28,6 +28,7 @@ export interface VariantBuilderProps {
   primaryCategory: ProductCategory;
   styleSequence: number;
   mainImageUrl: string;
+  baseGalleryImages?: string[];
   availableSizes: string[];
   sizeInventory: Record<string, number>;
   colorVariants: AdminColorVariant[];
@@ -206,6 +207,7 @@ export default function VariantBuilderSection({
   primaryCategory,
   styleSequence,
   mainImageUrl,
+  baseGalleryImages,
   availableSizes,
   sizeInventory,
   colorVariants,
@@ -494,11 +496,14 @@ export default function VariantBuilderSection({
       const existingGallery = Array.isArray(variant.gallery_images)
         ? variant.gallery_images.filter(Boolean)
         : [];
+      const baseImageSet = new Set(
+        [mainImageUrl, ...(baseGalleryImages || [])].filter(Boolean)
+      );
       const isDuplicateCoverFallback = Boolean(
         mainImageUrl &&
           variant.image_url === mainImageUrl &&
           colorVariants.some((other, oi) => oi < vIdx && other.image_url === mainImageUrl) &&
-          existingGallery.every((u) => u === mainImageUrl)
+          existingGallery.every((u) => baseImageSet.has(u))
       );
       const nextPrimary = isDuplicateCoverFallback
         ? uploadedUrls[0]

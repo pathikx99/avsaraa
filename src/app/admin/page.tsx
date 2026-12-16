@@ -5789,6 +5789,7 @@ export default function AdminDashboardPage() {
                       primaryCategory={productForm.categories[0] || productForm.category}
                       styleSequence={nextStyleSequence}
                       mainImageUrl={productForm.image_url}
+                      baseGalleryImages={productForm.gallery_images}
                       availableSizes={productForm.available_sizes}
                       sizeInventory={productForm.size_inventory}
                       colorVariants={productForm.color_variants}
@@ -5810,6 +5811,7 @@ export default function AdminDashboardPage() {
                     primaryCategory={productForm.categories[0] || productForm.category}
                     styleSequence={nextStyleSequence}
                     mainImageUrl={productForm.image_url}
+                    baseGalleryImages={productForm.gallery_images}
                     availableSizes={productForm.available_sizes}
                     sizeInventory={productForm.size_inventory}
                     colorVariants={productForm.color_variants}
