@@ -7,7 +7,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { DetailedProduct, fetchRelatedProducts } from "@/lib/productDetailData";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
-import { formatINR, getCategoryRouteHref, getProductCategories } from "@/lib/productUtils";
+import {
+  formatINR,
+  getActiveProductGalleryImages,
+  getCategoryRouteHref,
+  getProductCategories,
+} from "@/lib/productUtils";
+import { prepareImageForUpload, readUploadResponse } from "@/lib/clientImageUpload";
 import { isValidGujaratPincode, isValidIndianPincode } from "@/lib/financials";
 import { supabase } from "@/lib/supabaseClient";
 import { BodyProfile } from "@/types/bodyProfile";
@@ -328,9 +334,13 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   }, []);
 
   const activeColorVariant = useMemo(() => {
+    const normalizedSelected = selectedColor.trim().toLowerCase();
     return (
-      product.color_variants?.find((v) => v.name === selectedColor) ||
-      product.color_variants?.[0]
+      (normalizedSelected
+        ? product.color_variants?.find(
+            (v) => (v.name || "").trim().toLowerCase() === normalizedSelected
+          )
+        : undefined) || product.color_variants?.[0]
     );
   }, [product.color_variants, selectedColor]);
 
@@ -502,18 +512,8 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   }, [isSizeGuideOpen, isZoomOpen, isWriteReviewOpen, viewingPhotoUrl]);
 
   const activeGalleryImages = useMemo(() => {
-    if (activeColorVariant?.gallery_images && activeColorVariant.gallery_images.length > 0) {
-      return activeColorVariant.gallery_images;
-    }
-    const colorPrimary = activeColorVariant?.primary_image || activeColorVariant?.image_url;
-    if (colorPrimary) {
-      const rest = (product.gallery_images || []).filter((img) => img !== colorPrimary);
-      return [colorPrimary, ...rest];
-    }
-    return product.gallery_images && product.gallery_images.length > 0
-      ? product.gallery_images
-      : [product.image_url];
-  }, [activeColorVariant, product.gallery_images, product.image_url]);
+    return getActiveProductGalleryImages(product, selectedColor);
+  }, [product, selectedColor]);
 
   const safeImageIndex = selectedImageIndex < activeGalleryImages.length ? selectedImageIndex : 0;
   const currentGalleryImg = activeGalleryImages[safeImageIndex] || product.image_url;
@@ -524,7 +524,10 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
     setSelectionError(null);
     setSelectedImageIndex(0);
 
-    const targetVariant = product.color_variants?.find((v) => v.name === variantName);
+    const normalizedName = variantName.trim().toLowerCase();
+    const targetVariant = product.color_variants?.find(
+      (v) => (v.name || "").trim().toLowerCase() === normalizedName
+    );
     if (targetVariant?.sizes && targetVariant.sizes.length > 0) {
       const curSizeStillInStock = selectedSize
         ? targetVariant.sizes.some(
@@ -739,42 +742,44 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
 
   // Photo upload handlers for customer reviews
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    inputEl.value = "";
+    if (!file) return;
 
     if (newReviewForm.photos.length >= 3) {
       setUploadError("Maximum 3 photographs allowed per review.");
       return;
     }
 
-    const file = files[0];
     setUploadingPhoto(true);
     setUploadError(null);
 
     try {
+      const preparedFile = await prepareImageForUpload(file);
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", preparedFile);
 
       const res = await fetch("/api/reviews/upload", {
         method: "POST",
         body: fd,
       });
 
-      const data = await res.json();
-      if (res.ok && data.success && data.url) {
+      const { data, errorMessage } = await readUploadResponse(res, "Failed to upload photo.");
+      if (res.ok && data.success && typeof data.url === "string" && data.url) {
+        const uploadedUrl = data.url;
         setNewReviewForm((prev) => ({
           ...prev,
-          photos: [...prev.photos, data.url],
+          photos: [...prev.photos, uploadedUrl],
         }));
       } else {
-        setUploadError(data.error || "Failed to upload photo.");
+        setUploadError(errorMessage || "Failed to upload photo.");
       }
     } catch (err) {
       console.error("Photo upload error:", err);
       setUploadError("Network error while uploading photo.");
     } finally {
       setUploadingPhoto(false);
-      if (reviewFileInputRef.current) reviewFileInputRef.current.value = "";
     }
   };
 
@@ -895,6 +900,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
               }}
             >
               <Image
+                key={currentGalleryImg}
                 src={currentGalleryImg}
                 alt={`${product.name} - View ${selectedImageIndex + 1}`}
                 fill
@@ -3127,7 +3133,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
               flexShrink: 0,
             }}
           >
-            <Image src={currentGalleryImg} alt={product.name} fill sizes="42px" style={{ objectFit: "cover" }} />
+            <Image key={currentGalleryImg} src={currentGalleryImg} alt={product.name} fill sizes="42px" style={{ objectFit: "cover" }} />
           </div>
           <div style={{ minWidth: 0 }}>
             <div
@@ -3778,6 +3784,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
             }}
           >
             <Image
+              key={currentGalleryImg}
               src={currentGalleryImg}
               alt={product.name}
               fill

@@ -45,9 +45,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // Validate MIME type
-    const validMimes = ["image/jpeg", "image/png", "image/webp", "image/jpg", "image/heic", "image/avif"];
-    if (!validMimes.includes(file.type.toLowerCase())) {
+    // Validate MIME type (allow missing/generic browser MIME types since Sharp validates magic bytes below)
+    const fileMime = (file.type || "").toLowerCase().trim();
+    const isPlausibleImageMime =
+      !fileMime ||
+      fileMime === "application/octet-stream" ||
+      (fileMime.startsWith("image/") && fileMime !== "image/svg+xml");
+    if (!isPlausibleImageMime) {
       return NextResponse.json(
         { success: false, error: "Supported image formats: JPEG, PNG, WebP, AVIF." },
         { status: 400 }
@@ -89,7 +93,18 @@ export async function POST(request: Request) {
     }
 
     // 2. High-performance compression: Convert to WebP, max 1200x1600, strip metadata
-    const optimized = await optimizeProductImage(rawBuffer, 1200, 1600, 82);
+    let optimized;
+    try {
+      optimized = await optimizeProductImage(rawBuffer, 1200, 1600, 82);
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Could not decode this image encoding (e.g. HEIC). Please upload a JPEG, PNG, or WebP photo.",
+        },
+        { status: 400 }
+      );
+    }
 
     // 3. Auto-organize and rename image into structured Cloudflare storage path
     const { storagePath, fileName } = buildOrganizedStoragePath({

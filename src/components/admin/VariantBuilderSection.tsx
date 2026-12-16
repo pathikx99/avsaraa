@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { PlusIcon } from "@/components/Icons";
 import { formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
+import { prepareImageForUpload, readUploadResponse } from "@/lib/clientImageUpload";
 import { ProductCategory } from "@/types/product";
 
 export interface AdminColorVariantSize {
@@ -441,8 +442,9 @@ export default function VariantBuilderSection({
     showToast(`Applied ${qty} pcs stock across all sizes & colours.`);
   };
 
-  const handleUploadColourPhotos = async (vIdx: number, files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const handleUploadColourPhotos = async (vIdx: number, files: FileList | File[] | null) => {
+    const fileArray = files ? Array.from(files) : [];
+    if (fileArray.length === 0) return;
     const variant = colorVariants[vIdx];
     if (!variant) return;
 
@@ -451,10 +453,10 @@ export default function VariantBuilderSection({
     let lastErrorMessage: string | null = null;
     try {
       const headers = getUploadAuthHeaders ? await getUploadAuthHeaders() : {};
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+      for (let i = 0; i < fileArray.length; i++) {
+        const preparedFile = await prepareImageForUpload(fileArray[i]);
         const formData = new FormData();
-        formData.append("file", file);
+        formData.append("file", preparedFile);
         formData.append("folder", "products");
         if (productName) formData.append("product_name", productName);
         if (primaryCategory) formData.append("category", primaryCategory);
@@ -467,15 +469,21 @@ export default function VariantBuilderSection({
           credentials: "include",
           body: formData,
         });
-        const data = await res.json().catch(() => ({}));
+        const { data, errorMessage } = await readUploadResponse(
+          res,
+          "Failed to upload photo(s) for colour"
+        );
         if (res.status === 401) {
           onAuthExpired?.();
-          throw new Error(data.error || "Admin session expired. Please sign in again to continue.");
+          throw new Error(
+            (typeof data.error === "string" && data.error) ||
+              "Admin session expired. Please sign in again to continue."
+          );
         }
-        if (res.ok && data.success && data.url) {
+        if (res.ok && data.success && typeof data.url === "string" && data.url) {
           uploadedUrls.push(data.url);
-        } else if (data?.error) {
-          lastErrorMessage = data.error;
+        } else if (errorMessage) {
+          lastErrorMessage = errorMessage;
         }
       }
 
@@ -483,9 +491,27 @@ export default function VariantBuilderSection({
         throw new Error(lastErrorMessage || "Failed to upload photo(s) for colour");
       }
 
-      const existingGallery = Array.isArray(variant.gallery_images) ? variant.gallery_images : [];
-      const mergedGallery = Array.from(new Set([...(variant.image_url ? [variant.image_url] : []), ...existingGallery, ...uploadedUrls]));
-      const nextPrimary = variant.image_url || uploadedUrls[0];
+      const existingGallery = Array.isArray(variant.gallery_images)
+        ? variant.gallery_images.filter(Boolean)
+        : [];
+      const isDuplicateCoverFallback = Boolean(
+        mainImageUrl &&
+          variant.image_url === mainImageUrl &&
+          colorVariants.some((other, oi) => oi < vIdx && other.image_url === mainImageUrl) &&
+          existingGallery.every((u) => u === mainImageUrl)
+      );
+      const nextPrimary = isDuplicateCoverFallback
+        ? uploadedUrls[0]
+        : variant.image_url || uploadedUrls[0];
+      const mergedGallery = isDuplicateCoverFallback
+        ? uploadedUrls
+        : Array.from(
+            new Set([
+              ...(nextPrimary ? [nextPrimary] : []),
+              ...existingGallery,
+              ...uploadedUrls,
+            ])
+          );
 
       const nextVariants = colorVariants.map((v, i) =>
         i === vIdx
@@ -1126,11 +1152,12 @@ export default function VariantBuilderSection({
                           <input
                             type="file"
                             multiple
-                            accept="image/jpeg,image/png,image/webp,image/jpg"
+                            accept="image/jpeg,image/png,image/webp,image/jpg,image/avif,image/heic,image/heif"
                             disabled={uploadingColorVariantIdx === vIdx}
                             onChange={(e) => {
-                              handleUploadColourPhotos(vIdx, e.target.files);
+                              const selectedFiles = e.target.files ? Array.from(e.target.files) : [];
                               e.target.value = "";
+                              void handleUploadColourPhotos(vIdx, selectedFiles);
                             }}
                             style={{ display: "none" }}
                           />
@@ -1145,10 +1172,20 @@ export default function VariantBuilderSection({
                         value={variant.image_url || ""}
                         onChange={(e) => {
                           const val = e.target.value;
+                          const trimmed = val.trim();
                           onChange({
-                            color_variants: colorVariants.map((v, i) =>
-                              i === vIdx ? { ...v, image_url: val } : v
-                            ),
+                            color_variants: colorVariants.map((v, i) => {
+                              if (i !== vIdx) return v;
+                              const prevUrl = (v.image_url || "").trim();
+                              const baseGallery = (v.gallery_images || []).filter(
+                                (u) => u && u !== prevUrl && u !== trimmed
+                              );
+                              return {
+                                ...v,
+                                image_url: val,
+                                gallery_images: trimmed ? [trimmed, ...baseGallery] : baseGallery,
+                              };
+                            }),
                           });
                         }}
                         placeholder="Primary image URL for this colour"
@@ -1186,9 +1223,15 @@ export default function VariantBuilderSection({
                                 src={imgUrl}
                                 alt={`${variant.name} ${gIdx + 1}`}
                                 onClick={() => {
+                                  const reorderedGallery = [
+                                    imgUrl,
+                                    ...galleryList.filter((u) => u !== imgUrl),
+                                  ];
                                   onChange({
                                     color_variants: colorVariants.map((v, i) =>
-                                      i === vIdx ? { ...v, image_url: imgUrl } : v
+                                      i === vIdx
+                                        ? { ...v, image_url: imgUrl, gallery_images: reorderedGallery }
+                                        : v
                                     ),
                                   });
                                 }}

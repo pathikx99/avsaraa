@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
+import { uploadToSupabaseStorage } from "@/lib/storageClient";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { getClientIp } from "@/lib/requestIp";
@@ -48,9 +48,19 @@ export async function POST(request: Request) {
       );
     }
 
-    // Validate MIME type
-    const validMimeTypes = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
-    if (!validMimeTypes.includes(file.type.toLowerCase())) {
+    // Validate MIME type (allow missing/generic browser MIME types since Sharp validates magic bytes below)
+    const fileMime = (file.type || "").toLowerCase().trim();
+    const validMimeTypes = [
+      "",
+      "application/octet-stream",
+      "image/jpeg",
+      "image/jpg",
+      "image/pjpeg",
+      "image/png",
+      "image/x-png",
+      "image/webp",
+    ];
+    if (!validMimeTypes.includes(fileMime)) {
       return NextResponse.json(
         {
           success: false,
@@ -112,16 +122,10 @@ export async function POST(request: Request) {
 
     const filename = `reviews/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.webp`;
 
-    const adminClient = getAdminSupabaseClient();
-    const { error: uploadError } = await adminClient.storage
-      .from("items")
-      .upload(filename, optimizedBuffer, {
-        contentType: "image/webp",
-        cacheControl: "31536000, immutable",
-        upsert: true,
-      });
-
-    if (uploadError) {
+    let uploadResult;
+    try {
+      uploadResult = await uploadToSupabaseStorage(optimizedBuffer, filename, "image/webp");
+    } catch (uploadError) {
       console.error("Storage upload error:", uploadError);
       return NextResponse.json(
         { success: false, error: "Failed to upload photo to storage." },
@@ -129,13 +133,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: publicData } = adminClient.storage
-      .from("items")
-      .getPublicUrl(filename);
-
     return NextResponse.json({
       success: true,
-      url: publicData.publicUrl,
+      url: uploadResult.url,
       filename,
       sizeBytes: optimizedBuffer.length,
     });

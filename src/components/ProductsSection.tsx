@@ -14,6 +14,7 @@ import {
   getOccasionTitleBySlug,
   normalizeOccasionSlug,
   resolveProductImage,
+  getColorVariantPrimaryImage,
   formatINR,
 } from "@/lib/productUtils";
 import { SlidersIcon, CloseIcon, SearchIcon, ShoppingBagIcon, CheckIcon } from "./Icons";
@@ -401,7 +402,9 @@ export default function ProductsSection({
     }
     setQuickViewError(null);
     const activeVariant = selectedProduct.color_variants?.find((v) => v.name === quickViewColor);
-    const imgUrl = activeVariant?.primary_image || activeVariant?.image_url || selectedProduct.image_url;
+    const imgUrl =
+      getColorVariantPrimaryImage(activeVariant) ||
+      resolveProductImage(selectedProduct.image_url);
     const colorSuffix = quickViewColor ? ` · ${quickViewColor}` : "";
     const cartProduct: Product = {
       ...selectedProduct,
@@ -1166,18 +1169,25 @@ export default function ProductsSection({
                   boxShadow: "0 10px 30px rgba(0,0,0,0.1)",
                 }}
               >
-                <Image
-                  src={
-                    resolveProductImage(
-                      selectedProduct.color_variants?.find((v) => v.name === quickViewColor)?.image_url ||
-                        selectedProduct.image_url
-                    ) || DEFAULT_FALLBACK_IMAGE
-                  }
-                  alt={selectedProduct.name}
-                  fill
-                  sizes="380px"
-                  style={{ objectFit: "cover", objectPosition: "center 20%" }}
-                />
+                {(() => {
+                  const quickViewVariant = selectedProduct.color_variants?.find(
+                    (v) => v.name === quickViewColor
+                  );
+                  const quickViewImg =
+                    getColorVariantPrimaryImage(quickViewVariant) ||
+                    resolveProductImage(selectedProduct.image_url) ||
+                    DEFAULT_FALLBACK_IMAGE;
+                  return (
+                    <Image
+                      key={quickViewImg}
+                      src={quickViewImg}
+                      alt={quickViewColor ? `${selectedProduct.name} (${quickViewColor})` : selectedProduct.name}
+                      fill
+                      sizes="380px"
+                      style={{ objectFit: "cover", objectPosition: "center 20%" }}
+                    />
+                  );
+                })()}
                 <span
                   style={{
                     position: "absolute",

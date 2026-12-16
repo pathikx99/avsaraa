@@ -445,5 +445,17 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.equal(sanitized[0].primary_image, "https://cdn.example.com/hero.webp");
       assert.deepEqual(sanitized[0].gallery_images, ["https://cdn.example.com/red.webp"]);
     });
+
+    test("Admin photo uploads snapshot FileList before resetting input value and handle bucket fallback cleanly", () => {
+      const variantSrc = fs.readFileSync(path.resolve("src/components/admin/VariantBuilderSection.tsx"), "utf-8");
+      const adminPageSrc = fs.readFileSync(path.resolve("src/app/admin/page.tsx"), "utf-8");
+      const storageSrc = fs.readFileSync(path.resolve("src/lib/storageClient.ts"), "utf-8");
+
+      assert.match(variantSrc, /Array\.from\(e\.target\.files\)/);
+      assert.match(variantSrc, /Array\.from\(files\)/);
+      assert.match(adminPageSrc, /Array\.from\(inputEl\.files\)/);
+      assert.match(storageSrc, /cacheControl:\s*"31536000"/);
+      assert.match(storageSrc, /createBucket\(bucket/);
+    });
   });
 });

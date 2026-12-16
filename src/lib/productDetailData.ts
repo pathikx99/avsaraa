@@ -1,5 +1,5 @@
 import { Product, ProductCategory, ColorVariant } from "@/types/product";
-import { productMatchesCategory, resolveProductImage } from "@/lib/productUtils";
+import { normalizeProduct, productMatchesCategory, resolveProductImage } from "@/lib/productUtils";
 import { supabase } from "@/lib/supabaseClient";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
 import { PRODUCT_SKU_REGEX } from "@/lib/idGenerator";
@@ -56,7 +56,8 @@ export const SEED_CATALOG_PRODUCTS: DetailedProduct[] = [];
 /**
  * Enriches a standard Product record with all luxury e-commerce specifications.
  */
-export function enrichProductToDetailed(product: Product): DetailedProduct {
+export function enrichProductToDetailed(rawProduct: Product): DetailedProduct {
+  const product = normalizeProduct(rawProduct);
   const isSaree = product.category === "Sarees" || product.name.toLowerCase().includes("saree");
   const isMen = product.category === "Men's Wear" || product.name.toLowerCase().includes("kurta pyjama");
   const isPerfume = product.category === "Perfumes";
@@ -323,7 +324,7 @@ export function enrichProductToDetailed(product: Product): DetailedProduct {
     product.color_variants && product.color_variants.length > 0
       ? product.color_variants
       : [
-          { name: "Original Edition", hex: "#261B13", image_url: primaryImg },
+          { name: "Original Edition", hex: "#261B13", image_url: primaryImg, primary_image: primaryImg },
         ];
 
   return {

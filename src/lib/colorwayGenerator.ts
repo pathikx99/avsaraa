@@ -31,14 +31,30 @@ export function ensureColorwayImagesForProduct(
   );
 
   return colorVariants.map((variant) => {
-    const primaryImg =
+    const customPrimary =
       sanitizeVariantUrl(variant.image_url) ||
-      sanitizeVariantUrl(variant.primary_image) ||
-      safeHero;
+      sanitizeVariantUrl(variant.primary_image);
+    const primaryImg = customPrimary || safeHero;
     const cleanedGallery = Array.isArray(variant.gallery_images)
-      ? variant.gallery_images.map(sanitizeVariantUrl).filter(Boolean)
+      ? Array.from(new Set(variant.gallery_images.map(sanitizeVariantUrl).filter(Boolean)))
       : [];
-    const variantGallery = cleanedGallery.length > 0 ? cleanedGallery : allBaseImages;
+
+    let variantGallery: string[];
+    if (customPrimary) {
+      const matchesBaseFallback =
+        cleanedGallery.length === allBaseImages.length &&
+        cleanedGallery.every((u, idx) => u === allBaseImages[idx]);
+      if (
+        cleanedGallery.length === 0 ||
+        (customPrimary !== safeHero && matchesBaseFallback && !cleanedGallery.includes(customPrimary))
+      ) {
+        variantGallery = [customPrimary];
+      } else {
+        variantGallery = Array.from(new Set([customPrimary, ...cleanedGallery]));
+      }
+    } else {
+      variantGallery = cleanedGallery.length > 0 ? cleanedGallery : allBaseImages;
+    }
 
     // Sanitize sizes array if present
     const cleanSizes = Array.isArray(variant.sizes)

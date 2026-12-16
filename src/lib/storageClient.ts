@@ -18,23 +18,29 @@ interface R2Config {
   publicUrlPrefix?: string;
 }
 
+function isConfiguredValue(val?: string): string {
+  const trimmed = (val || "").trim();
+  if (!trimmed || /^your_.*_here$/i.test(trimmed)) return "";
+  return trimmed;
+}
+
 /**
  * Checks if Cloudflare R2 credentials are fully configured in the environment.
  */
 function getR2Config(): R2Config | null {
-  const accountId = process.env.R2_ACCOUNT_ID || process.env.CLOUDFLARE_R2_ACCOUNT_ID;
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID || process.env.CLOUDFLARE_R2_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY || process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY;
-  const bucketName = process.env.R2_BUCKET_NAME || process.env.CLOUDFLARE_R2_BUCKET_NAME;
-  const publicUrlPrefix = process.env.R2_PUBLIC_URL_PREFIX || process.env.NEXT_PUBLIC_R2_URL;
+  const accountId = isConfiguredValue(process.env.R2_ACCOUNT_ID || process.env.CLOUDFLARE_R2_ACCOUNT_ID);
+  const accessKeyId = isConfiguredValue(process.env.R2_ACCESS_KEY_ID || process.env.CLOUDFLARE_R2_ACCESS_KEY_ID);
+  const secretAccessKey = isConfiguredValue(process.env.R2_SECRET_ACCESS_KEY || process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY);
+  const bucketName = isConfiguredValue(process.env.R2_BUCKET_NAME || process.env.CLOUDFLARE_R2_BUCKET_NAME);
+  const publicUrlPrefix = isConfiguredValue(process.env.R2_PUBLIC_URL_PREFIX || process.env.NEXT_PUBLIC_R2_URL);
 
   if (accountId && accessKeyId && secretAccessKey && bucketName) {
     return {
-      accountId: accountId.trim(),
-      accessKeyId: accessKeyId.trim(),
-      secretAccessKey: secretAccessKey.trim(),
-      bucketName: bucketName.trim(),
-      publicUrlPrefix: publicUrlPrefix ? publicUrlPrefix.trim().replace(/\/+$/, "") : undefined,
+      accountId,
+      accessKeyId,
+      secretAccessKey,
+      bucketName,
+      publicUrlPrefix: publicUrlPrefix ? publicUrlPrefix.replace(/\/+$/, "") : undefined,
     };
   }
   return null;
@@ -145,24 +151,41 @@ async function uploadToR2(
 }
 
 /**
- * Uploads an optimized file buffer to Supabase Storage (Items bucket).
+ * Uploads an optimized file buffer to Supabase Storage (Items bucket), auto-provisioning
+ * the public bucket if it has not been created yet.
  */
-async function uploadToSupabaseStorage(
+export async function uploadToSupabaseStorage(
   buffer: Buffer,
   storagePath: string,
-  contentType: string
+  contentType = "image/webp"
 ): Promise<StorageUploadResult> {
   const cleanPath = storagePath.replace(/^\/+/, "");
   const adminClient = getAdminSupabaseClient();
   const bucket = "items";
+  const uploadOptions = {
+    contentType,
+    cacheControl: "31536000",
+    upsert: true,
+  };
 
-  const { error: uploadError } = await adminClient.storage
+  let { error: uploadError } = await adminClient.storage
     .from(bucket)
-    .upload(cleanPath, buffer, {
-      contentType,
-      cacheControl: "31536000, immutable",
-      upsert: true,
-    });
+    .upload(cleanPath, buffer, uploadOptions);
+
+  if (uploadError && /bucket.*not.*found|not found/i.test(uploadError.message || "")) {
+    await adminClient.storage
+      .createBucket(bucket, {
+        public: true,
+        fileSizeLimit: 52428800,
+        allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+      })
+      .catch(() => null);
+
+    const retry = await adminClient.storage
+      .from(bucket)
+      .upload(cleanPath, buffer, uploadOptions);
+    uploadError = retry.error;
+  }
 
   if (uploadError) {
     throw new Error(`Supabase Storage upload failed: ${uploadError.message}`);

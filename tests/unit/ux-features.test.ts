@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { sortProductsByShowcase } from "../../src/lib/showcaseOrderManager.ts";
 import { OCCASIONS_LIST, type Product } from "../../src/types/product.ts";
 import {
+  getActiveProductGalleryImages,
   getCategoryRouteHref,
+  getColorVariantPrimaryImage,
   getOccasionTitleBySlug,
   getProductCategories,
   isWomenApparelProduct,
@@ -13,6 +15,7 @@ import {
   productMatchesOccasion,
   resolveProductImage,
 } from "../../src/lib/productUtils.ts";
+import { ensureColorwayImagesForProduct } from "../../src/lib/colorwayGenerator.ts";
 import { computeInclusiveGst } from "../../src/lib/financials.ts";
 
 describe("UX Features Unit Tests", () => {
@@ -239,6 +242,126 @@ describe("UX Features Unit Tests", () => {
       assert.equal(getCategoryRouteHref("Perfumes"), "/perfumes");
       assert.equal(getCategoryRouteHref("Jewelry"), "/jewelry");
       assert.equal(getCategoryRouteHref("Sarees"), "/products?category=Sarees");
+    });
+  });
+
+  describe("7. Colour Variant Photo Switching & Gallery Resolution", () => {
+    it("switches gallery images accurately per selected colour and repairs legacy base-gallery fallbacks", () => {
+      const product: Product = {
+        id: "prod-col-1",
+        name: "Banarasi Silk Saree",
+        category: "Sarees",
+        price: 8999,
+        image_url: "https://cdn.example.com/hero-crimson.webp",
+        gallery_images: [
+          "https://cdn.example.com/hero-crimson.webp",
+          "https://cdn.example.com/crimson-detail.webp",
+        ],
+        color_variants: [
+          {
+            name: "Crimson Red",
+            hex: "#8B0000",
+            image_url: "https://cdn.example.com/hero-crimson.webp",
+            primary_image: "https://cdn.example.com/hero-crimson.webp",
+            gallery_images: [
+              "https://cdn.example.com/hero-crimson.webp",
+              "https://cdn.example.com/crimson-detail.webp",
+            ],
+          },
+          {
+            name: "Royal Blue",
+            hex: "#1E3A8A",
+            image_url: "https://cdn.example.com/royal-blue.webp",
+            primary_image: "https://cdn.example.com/royal-blue.webp",
+            // Legacy fallback pollution: base gallery copied without colour photo
+            gallery_images: [
+              "https://cdn.example.com/hero-crimson.webp",
+              "https://cdn.example.com/crimson-detail.webp",
+            ],
+          },
+          {
+            name: "Emerald Green",
+            hex: "#0F5E3F",
+            image_url: "https://cdn.example.com/emerald-main.webp",
+            gallery_images: [
+              "https://cdn.example.com/emerald-alt.webp",
+              "https://cdn.example.com/emerald-main.webp",
+            ],
+          },
+        ],
+      };
+
+      // Unselected on multi-colour product shows base product gallery
+      assert.deepEqual(getActiveProductGalleryImages(product, ""), [
+        "https://cdn.example.com/hero-crimson.webp",
+        "https://cdn.example.com/crimson-detail.webp",
+      ]);
+
+      // Crimson Red shows crimson gallery
+      assert.deepEqual(getActiveProductGalleryImages(product, "Crimson Red"), [
+        "https://cdn.example.com/hero-crimson.webp",
+        "https://cdn.example.com/crimson-detail.webp",
+      ]);
+
+      // Royal Blue detects legacy base-gallery pollution and displays Royal Blue photo
+      assert.deepEqual(getActiveProductGalleryImages(product, "royal blue"), [
+        "https://cdn.example.com/royal-blue.webp",
+      ]);
+
+      // Emerald Green puts primary image first followed by alternate angles
+      assert.deepEqual(getActiveProductGalleryImages(product, "Emerald Green"), [
+        "https://cdn.example.com/emerald-main.webp",
+        "https://cdn.example.com/emerald-alt.webp",
+      ]);
+
+      assert.equal(
+        getColorVariantPrimaryImage({
+          name: "Gallery Only",
+          hex: "#000000",
+          gallery_images: ["https://cdn.example.com/swatch-only.webp"],
+        }),
+        "https://cdn.example.com/swatch-only.webp"
+      );
+    });
+
+    it("preserves variant-specific photos in ensureColorwayImagesForProduct without overwriting them with base photos", () => {
+      const result = ensureColorwayImagesForProduct(
+        "https://cdn.example.com/hero.webp",
+        ["https://cdn.example.com/hero-back.webp"],
+        [
+          {
+            name: "Blue",
+            hex: "#1E3A8A",
+            image_url: "https://cdn.example.com/blue.webp",
+            gallery_images: [],
+          },
+          {
+            name: "Gold",
+            hex: "#C5A059",
+            image_url: "https://cdn.example.com/gold-main.webp",
+            gallery_images: [
+              "https://cdn.example.com/gold-side.webp",
+              "https://cdn.example.com/gold-main.webp",
+            ],
+          },
+          {
+            name: "Default Copy",
+            hex: "#261B13",
+            image_url: "",
+            gallery_images: [],
+          },
+        ]
+      );
+
+      assert.deepEqual(result[0].gallery_images, ["https://cdn.example.com/blue.webp"]);
+      assert.deepEqual(result[1].gallery_images, [
+        "https://cdn.example.com/gold-main.webp",
+        "https://cdn.example.com/gold-side.webp",
+      ]);
+      assert.deepEqual(result[2].gallery_images, [
+        "https://cdn.example.com/hero.webp",
+        "https://cdn.example.com/hero-back.webp",
+      ]);
     });
   });
 });

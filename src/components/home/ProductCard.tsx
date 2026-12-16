@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Product } from "@/types/product";
-import { formatINR, resolveProductImage } from "@/lib/productUtils";
+import { formatINR, getColorVariantPrimaryImage, resolveProductImage } from "@/lib/productUtils";
 import { HeartIcon, EyeIcon } from "@/components/Icons";
 import { useWishlist } from "@/context/WishlistContext";
 
@@ -27,17 +27,20 @@ export default function ProductCard({
 }: ProductCardProps) {
   const { isInWishlist, toggleWishlist } = useWishlist();
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
-  const [imgLoaded, setImgLoaded] = useState(false);
-  const [imgError, setImgError] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   const activeColorVariant = selectedColor
-    ? product.color_variants?.find((v) => v.name === selectedColor)
+    ? product.color_variants?.find(
+        (v) => (v.name || "").trim().toLowerCase() === selectedColor.trim().toLowerCase()
+      )
     : null;
   const activeImage =
-    activeColorVariant?.primary_image ||
-    activeColorVariant?.image_url ||
+    getColorVariantPrimaryImage(activeColorVariant) ||
     product.image_url;
-  const imgSrc = imgError ? DEFAULT_IMAGE : (resolveProductImage(activeImage) || DEFAULT_IMAGE);
+  const resolvedSrc = resolveProductImage(activeImage) || DEFAULT_IMAGE;
+  const imgSrc = failedSrc === resolvedSrc ? DEFAULT_IMAGE : resolvedSrc;
+  const imgLoaded = loadedSrc === imgSrc;
 
   const isFavorited = isInWishlist(product.id);
   const colorParam = selectedColor ? `?color=${encodeURIComponent(selectedColor)}` : "";
@@ -101,8 +104,9 @@ export default function ProductCard({
           )}
 
           <Image
+            key={imgSrc}
             src={imgSrc}
-            alt={product.name}
+            alt={selectedColor ? `${product.name} (${selectedColor})` : product.name}
             fill
             sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
             style={{
@@ -111,10 +115,10 @@ export default function ProductCard({
               opacity: 1,
               transition: "transform 0.65s cubic-bezier(0.16, 1, 0.3, 1)",
             }}
-            onLoad={() => setImgLoaded(true)}
+            onLoad={() => setLoadedSrc(imgSrc)}
             onError={() => {
-              setImgError(true);
-              setImgLoaded(true);
+              setFailedSrc(resolvedSrc);
+              setLoadedSrc(DEFAULT_IMAGE);
             }}
           />
 

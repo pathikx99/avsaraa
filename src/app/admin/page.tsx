@@ -43,6 +43,7 @@ import type { AdminTabKey } from "@/components/admin/AdminCommandPalette";
 import type { AdminColorVariant } from "@/components/admin/VariantBuilderSection";
 import { isSuperAdminUser } from "@/lib/adminConstants";
 import { extractTrailingSequence, formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
+import { prepareImageForUpload, readUploadResponse } from "@/lib/clientImageUpload";
 import { getProductCategories, normalizeProduct, productMatchesCategory } from "@/lib/productUtils";
 
 const AdminTabLoader = () => (
@@ -1061,14 +1062,21 @@ export default function AdminDashboardPage() {
           cleanSizes[0]?.sku ||
           (c.sku && c.sku.trim()) ||
           formatVariantSku(primaryCat, c.name, "FS", nextStyleSequence, colCode);
+        const primaryColorImage = c.image_url.trim();
+        const rawColorGallery = Array.isArray(c.gallery_images)
+          ? c.gallery_images.map((u) => u.trim()).filter(Boolean)
+          : [];
+        const orderedColorGallery = primaryColorImage
+          ? Array.from(new Set([primaryColorImage, ...rawColorGallery]))
+          : rawColorGallery;
         return {
           name: c.name.trim(),
           hex: c.hex.trim() || "#8B0000",
           code: colCode,
           sku: colorSku,
-          image_url: c.image_url.trim(),
-          primary_image: c.image_url.trim(),
-          gallery_images: c.gallery_images || [],
+          image_url: primaryColorImage,
+          primary_image: primaryColorImage,
+          gallery_images: orderedColorGallery,
           sizes: cleanSizes,
           stock: colorStock,
         };
@@ -1299,14 +1307,17 @@ export default function AdminDashboardPage() {
 
   // Upload Product Photo (Auto-renamed & organized to Cloudflare)
   const handleUploadProductPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    inputEl.value = "";
     if (!file) return;
 
     setIsUploadingProductPhoto(true);
     setProductPhotoUploadNotice(null);
     try {
+      const preparedFile = await prepareImageForUpload(file);
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", preparedFile);
       formData.append("folder", "products");
       if (productForm.name) formData.append("product_name", productForm.name);
       if (productForm.category) formData.append("category", productForm.category);
@@ -1320,19 +1331,22 @@ export default function AdminDashboardPage() {
         body: formData,
       });
 
-      const data = await res.json().catch(() => ({}));
+      const { data, errorMessage } = await readUploadResponse(res, "Failed to upload photo");
       if (res.status === 401) {
         handleSessionExpired();
-        throw new Error(data.error || "Admin session expired. Please sign in again.");
+        throw new Error(
+          (typeof data.error === "string" && data.error) ||
+            "Admin session expired. Please sign in again."
+        );
       }
-      if (!res.ok || !data.success || !data.url) {
-        throw new Error(data.error || "Failed to upload photo");
+      if (!res.ok || !data.success || typeof data.url !== "string" || !data.url) {
+        throw new Error(errorMessage || "Failed to upload photo");
       }
 
-      setProductForm((prev) => ({ ...prev, image_url: data.url }));
-      const sizeKb = Math.round(data.sizeBytes / 1024);
+      setProductForm((prev) => ({ ...prev, image_url: String(data.url) }));
+      const sizeKb = Math.round(Number(data.sizeBytes || preparedFile.size) / 1024);
       setProductPhotoUploadNotice(
-        `✓ Organized to Cloudflare: ${sizeKb} KB WebP (${data.path || "compressed"}).`
+        `✓ Organized to Cloudflare: ${sizeKb} KB WebP (${String(data.path || "compressed")}).`
       );
       showToast(`Main photo uploaded (${sizeKb} KB WebP)!`);
     } catch (err: unknown) {
@@ -1340,14 +1354,15 @@ export default function AdminDashboardPage() {
       showToast(msg, "error");
     } finally {
       setIsUploadingProductPhoto(false);
-      e.target.value = "";
     }
   };
 
   // Upload Multiple Gallery Photos (Auto-renamed & organized to Cloudflare)
   const handleUploadGalleryPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const inputEl = e.currentTarget;
+    const files = inputEl.files ? Array.from(inputEl.files) : [];
+    inputEl.value = "";
+    if (files.length === 0) return;
 
     setIsUploadingGallery(true);
     setGalleryUploadNotice(null);
@@ -1358,9 +1373,9 @@ export default function AdminDashboardPage() {
     try {
       const uploadHeaders = await getUploadAuthHeaders();
       for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+        const preparedFile = await prepareImageForUpload(files[i]);
         const formData = new FormData();
-        formData.append("file", file);
+        formData.append("file", preparedFile);
         formData.append("folder", "products");
         if (productForm.name) formData.append("product_name", productForm.name);
         if (productForm.category) formData.append("category", productForm.category);
@@ -1374,16 +1389,22 @@ export default function AdminDashboardPage() {
           body: formData,
         });
 
-        const data = await res.json().catch(() => ({}));
+        const { data, errorMessage } = await readUploadResponse(
+          res,
+          "Failed to upload gallery images"
+        );
         if (res.status === 401) {
           handleSessionExpired();
-          throw new Error(data.error || "Admin session expired. Please sign in again.");
+          throw new Error(
+            (typeof data.error === "string" && data.error) ||
+              "Admin session expired. Please sign in again."
+          );
         }
-        if (res.ok && data.success && data.url) {
+        if (res.ok && data.success && typeof data.url === "string" && data.url) {
           newUrls.push(data.url);
           uploadCount++;
-        } else if (data?.error) {
-          lastErrorMessage = data.error;
+        } else if (errorMessage) {
+          lastErrorMessage = errorMessage;
         }
       }
 
@@ -1402,7 +1423,6 @@ export default function AdminDashboardPage() {
       showToast(msg, "error");
     } finally {
       setIsUploadingGallery(false);
-      e.target.value = "";
     }
   };
 
@@ -5287,7 +5307,7 @@ export default function AdminDashboardPage() {
                           >
                             <input
                               type="file"
-                              accept="image/jpeg,image/png,image/webp,image/jpg"
+                              accept="image/jpeg,image/png,image/webp,image/jpg,image/avif,image/heic,image/heif"
                               disabled={isUploadingProductPhoto}
                               onChange={handleUploadProductPhoto}
                               style={{ display: "none" }}
@@ -5384,7 +5404,7 @@ export default function AdminDashboardPage() {
                             <input
                               type="file"
                               multiple
-                              accept="image/jpeg,image/png,image/webp,image/jpg"
+                              accept="image/jpeg,image/png,image/webp,image/jpg,image/avif,image/heic,image/heif"
                               disabled={isUploadingGallery}
                               onChange={handleUploadGalleryPhotos}
                               style={{ display: "none" }}

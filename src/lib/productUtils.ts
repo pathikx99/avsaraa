@@ -62,12 +62,13 @@ const PRODUCT_FALLBACK_IMAGE = "/images/botanical_flowers.jpg";
  * Resolves product image URLs. Cloudflare, Supabase CDN, and external HTTPS URLs are returned directly.
  */
 export function resolveProductImage(url?: string): string {
-  if (!url || url === "/images/placeholder.jpg") return PRODUCT_FALLBACK_IMAGE;
-  if (url.startsWith("http://") || url.startsWith("https://")) return url;
-  if (url.startsWith("/")) return url;
+  const trimmed = typeof url === "string" ? url.trim() : "";
+  if (!trimmed || trimmed === "/images/placeholder.jpg") return PRODUCT_FALLBACK_IMAGE;
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
+  if (trimmed.startsWith("/")) return trimmed;
 
   try {
-    const filename = url.split("/").pop()?.split("?")[0] || "";
+    const filename = trimmed.split("/").pop()?.split("?")[0] || "";
     // Only resolve local app files if explicitly a local filename without path
     if (filename && LOCAL_IMAGE_FILES.has(filename)) {
       return `/images/${filename}`;
@@ -76,7 +77,7 @@ export function resolveProductImage(url?: string): string {
     // fallback to original url
   }
 
-  return url;
+  return trimmed;
 }
 
 /**
@@ -169,14 +170,24 @@ export function normalizeProduct(raw: Product): Product {
     Array.isArray(raw.color_variants) && raw.color_variants.length > 0
       ? raw.color_variants
       : meta.color_variants || []
-  ).map((v) => ({
-    ...v,
-    image_url: v.image_url ? resolveProductImage(v.image_url) : undefined,
-    primary_image: v.primary_image ? resolveProductImage(v.primary_image) : v.image_url ? resolveProductImage(v.image_url) : undefined,
-    gallery_images: Array.isArray(v.gallery_images)
-      ? v.gallery_images.map((img) => resolveProductImage(img))
-      : undefined,
-  }));
+  ).map((v) => {
+    const rawImg = typeof v.image_url === "string" ? v.image_url.trim() : "";
+    const rawPrimary = typeof v.primary_image === "string" ? v.primary_image.trim() : "";
+    const resolvedImg = rawImg ? resolveProductImage(rawImg) : undefined;
+    const resolvedPrimary = rawPrimary ? resolveProductImage(rawPrimary) : resolvedImg;
+    const resolvedGallery = Array.isArray(v.gallery_images)
+      ? v.gallery_images
+          .filter((img): img is string => typeof img === "string" && img.trim().length > 0)
+          .map((img) => resolveProductImage(img.trim()))
+      : undefined;
+
+    return {
+      ...v,
+      image_url: resolvedImg || resolvedPrimary,
+      primary_image: resolvedPrimary,
+      gallery_images: resolvedGallery,
+    };
+  });
 
   const sales_count =
     typeof raw.sales_count === "number" && raw.sales_count > 0
@@ -220,6 +231,96 @@ export function normalizeProduct(raw: Product): Product {
         : undefined,
     description: cleanDescription(raw.description),
   };
+}
+
+/**
+ * Resolves the primary display image URL for a colour variant.
+ */
+export function getColorVariantPrimaryImage(variant?: ColorVariant | null): string | undefined {
+  if (!variant) return undefined;
+  const raw =
+    (typeof variant.primary_image === "string" && variant.primary_image.trim()) ||
+    (typeof variant.image_url === "string" && variant.image_url.trim()) ||
+    (Array.isArray(variant.gallery_images)
+      ? variant.gallery_images.find((u) => typeof u === "string" && u.trim().length > 0)?.trim()
+      : undefined);
+  return raw ? resolveProductImage(raw) : undefined;
+}
+
+/**
+ * Resolves the ordered gallery image list for a product and optional selected colour name.
+ * Ensures a colour's primary image is shown first and ignores legacy fallback base galleries
+ * when a colour has its own distinct image.
+ */
+export function getActiveProductGalleryImages(
+  product: Pick<Product, "image_url" | "gallery_images" | "color_variants">,
+  selectedColor?: string | null
+): string[] {
+  const basePrimary = resolveProductImage(product.image_url);
+  const baseExtras = Array.isArray(product.gallery_images)
+    ? product.gallery_images
+        .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+        .map((u) => resolveProductImage(u.trim()))
+    : [];
+  const productGallery = Array.from(new Set([basePrimary, ...baseExtras].filter(Boolean)));
+
+  const variants = Array.isArray(product.color_variants) ? product.color_variants : [];
+  const normalizedSelected = typeof selectedColor === "string" ? selectedColor.trim().toLowerCase() : "";
+  const selectedVariant = normalizedSelected
+    ? variants.find((v) => (v.name || "").trim().toLowerCase() === normalizedSelected)
+    : variants.length === 1
+    ? variants[0]
+    : undefined;
+
+  if (!selectedVariant) {
+    return productGallery;
+  }
+
+  const rawPrimary =
+    (typeof selectedVariant.primary_image === "string" && selectedVariant.primary_image.trim()) ||
+    (typeof selectedVariant.image_url === "string" && selectedVariant.image_url.trim()) ||
+    "";
+  const colorPrimary = rawPrimary ? resolveProductImage(rawPrimary) : "";
+
+  const variantGallery = Array.isArray(selectedVariant.gallery_images)
+    ? Array.from(
+        new Set(
+          selectedVariant.gallery_images
+            .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+            .map((u) => resolveProductImage(u.trim()))
+        )
+      )
+    : [];
+
+  if (colorPrimary) {
+    const matchesBaseGallery =
+      (variantGallery.length === productGallery.length &&
+        variantGallery.every((u, idx) => u === productGallery[idx])) ||
+      (baseExtras.length > 0 &&
+        variantGallery.length === baseExtras.length &&
+        variantGallery.every((u, idx) => u === baseExtras[idx]));
+
+    if (
+      colorPrimary !== basePrimary &&
+      (variantGallery.length === 0 || (matchesBaseGallery && !variantGallery.includes(colorPrimary)))
+    ) {
+      return [colorPrimary];
+    }
+
+    if (variantGallery.length > 0) {
+      return Array.from(new Set([colorPrimary, ...variantGallery]));
+    }
+
+    return productGallery.length > 0
+      ? Array.from(new Set([colorPrimary, ...productGallery]))
+      : [colorPrimary];
+  }
+
+  if (variantGallery.length > 0) {
+    return variantGallery;
+  }
+
+  return productGallery;
 }
 
 /**
