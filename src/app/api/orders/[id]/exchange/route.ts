@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
@@ -11,6 +12,11 @@ import { recordAdminAuditLog } from "@/lib/auditLogger";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { sendEmail } from "@/lib/emailService";
 import { escapeHtml } from "@/lib/emailTemplates";
+import {
+  GUEST_ORDER_COOKIE_NAME,
+  readCookieFromRequest,
+  verifyGuestOrderAccessToken,
+} from "@/lib/guestOrderAccess";
 import type { Order } from "@/types/order";
 
 export const EXCHANGE_REASONS = [
@@ -57,14 +63,19 @@ export async function POST(
       data: { user },
     } = await serverClient.auth.getUser();
 
-    if (!user && !isAdmin) {
+    const guestCookieIds = verifyGuestOrderAccessToken(
+      readCookieFromRequest(request, GUEST_ORDER_COOKIE_NAME)
+    );
+    const hasGuestCookieForTarget = guestCookieIds.includes(id);
+
+    if (!user && !isAdmin && !hasGuestCookieForTarget) {
       return NextResponse.json(
         { success: false, message: "Unauthorized. Please sign in to request a 7-day exchange." },
         { status: 401 }
       );
     }
 
-    const rateKey = user?.id || adminAuth.user?.email || "admin";
+    const rateKey = user?.id || adminAuth.user?.email || (hasGuestCookieForTarget ? `guest:${id}` : "admin");
     const rateCheck = await checkDbRateLimit(`order-exchange:${rateKey}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -82,6 +93,7 @@ export async function POST(
       reason,
       details,
       requested_replacement,
+      requested_product_id,
       requested_color,
       requested_size,
       item_id,
@@ -89,6 +101,7 @@ export async function POST(
       reason?: string;
       details?: string;
       requested_replacement?: string;
+      requested_product_id?: string;
       requested_color?: string;
       requested_size?: string;
       item_id?: string;
@@ -108,7 +121,11 @@ export async function POST(
     else orderLookup = orderLookup.eq("order_number", id);
 
     const { data: order, error: fetchErr } = await orderLookup.maybeSingle();
-    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id)) {
+    const isGuestSessionOwner = Boolean(
+      order &&
+        (guestCookieIds.includes(order.id) || guestCookieIds.includes(order.order_number))
+    );
+    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id && !isGuestSessionOwner)) {
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
@@ -123,6 +140,23 @@ export async function POST(
     }
 
     const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
+    const priorExchangeReq =
+      snap.exchange_request && typeof snap.exchange_request === "object"
+        ? (snap.exchange_request as Record<string, unknown>)
+        : null;
+    if (
+      priorExchangeReq?.status === "Approved" ||
+      Boolean((order as { exchange_replacement_order_id?: string | null }).exchange_replacement_order_id)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "An online 7-day exchange has already been completed for this order. Please contact concierge support for further help.",
+        },
+        { status: 400 }
+      );
+    }
+
     const deliveredAtRaw =
       (typeof snap.delivered_at === "string" && snap.delivered_at) ||
       (order as { delivered_at?: string | null }).delivered_at ||
@@ -154,15 +188,24 @@ export async function POST(
       );
     }
 
-    // Validate live stock & hygiene eligibility for requested replacement colour/size when product_id exists
-    if (targetItem?.product_id) {
+    // Validate live stock & hygiene eligibility for requested replacement product/colour/size
+    const targetReplacementProductId =
+      typeof requested_product_id === "string" && requested_product_id.trim()
+        ? requested_product_id.trim()
+        : targetItem?.product_id || null;
+    let resolvedReplacementName = targetItem?.product_name || "Ordered Item";
+    let resolvedReplacementUnitPrice = Number(targetItem?.unit_price || 0);
+    let storeCreditDiffPerUnit = 0;
+
+    if (targetReplacementProductId) {
       const { data: prod } = await supabase
         .from("products")
         .select("id, name, category, price, stock_count, publish_status, available_sizes, color_variants, specifications")
-        .eq("id", targetItem.product_id)
+        .eq("id", targetReplacementProductId)
         .maybeSingle();
 
       if (prod) {
+        resolvedReplacementName = prod.name || resolvedReplacementName;
         const isDamageReason = /damaged|defective|wrong/i.test(reason);
         const specs = (prod.specifications || {}) as Record<string, unknown>;
         const isPerfume = prod.category === "Perfumes";
@@ -190,11 +233,11 @@ export async function POST(
           );
         }
 
-        if (cleanColor || cleanSize) {
+        if (cleanColor || cleanSize || requested_product_id) {
           const variantCheck = validateProductVariantForCheckout(prod as DbProductForCheckout, {
-            color: cleanColor || targetItem.color || undefined,
-            size: cleanSize || targetItem.size || undefined,
-            quantity: Number(targetItem.quantity || 1),
+            color: cleanColor || targetItem?.color || undefined,
+            size: cleanSize || targetItem?.size || undefined,
+            quantity: Number(targetItem?.quantity || 1),
           });
           if (!variantCheck.valid) {
             return NextResponse.json(
@@ -205,7 +248,20 @@ export async function POST(
               { status: 400 }
             );
           }
-          const paidUnitPrice = Number(targetItem.unit_price || 0);
+          const paidUnitPrice = Number(targetItem?.unit_price || 0);
+          const orderSubtotal = Number((order as { subtotal?: number }).subtotal || 0);
+          const giftCardPaid = Number(
+            (order as { gift_card_amount?: number }).gift_card_amount ?? snap.gift_card_amount ?? 0
+          );
+          const nonGiftCardDiscount = Math.max(
+            0,
+            Number((order as { discount_amount?: number }).discount_amount || 0) - giftCardPaid
+          );
+          const netPaidRatio =
+            orderSubtotal > 0
+              ? Math.max(0, Math.min(1, (orderSubtotal - nonGiftCardDiscount) / orderSubtotal))
+              : 1;
+          const effectivePaidUnitPrice = Math.round(paidUnitPrice * netPaidRatio * 100) / 100;
           const replacementUnitPrice = Number(variantCheck.unitPrice ?? prod.price ?? paidUnitPrice);
           if (paidUnitPrice > 0 && replacementUnitPrice > paidUnitPrice) {
             return NextResponse.json(
@@ -216,17 +272,28 @@ export async function POST(
               { status: 400 }
             );
           }
+          resolvedReplacementUnitPrice = replacementUnitPrice;
+          if (effectivePaidUnitPrice > 0 && replacementUnitPrice < effectivePaidUnitPrice) {
+            storeCreditDiffPerUnit =
+              Math.round((effectivePaidUnitPrice - replacementUnitPrice) * 100) / 100;
+          }
         }
       }
     }
 
     const nowIso = new Date().toISOString();
+    const qtyForCredit = Number(targetItem?.quantity || 1);
+    const totalStoreCreditDiff = Math.round(storeCreditDiffPerUnit * qtyForCredit * 100) / 100;
     const exchangeRequestMeta = {
       status: "Pending Admin Approval",
       item_id: targetItem?.id || null,
       product_id: targetItem?.product_id || null,
       product_name: targetItem?.product_name || "Ordered Item",
-      quantity: Number(targetItem?.quantity || 1),
+      requested_product_id: targetReplacementProductId,
+      requested_product_name: resolvedReplacementName,
+      requested_unit_price: resolvedReplacementUnitPrice,
+      store_credit_diff: totalStoreCreditDiff,
+      quantity: qtyForCredit,
       current_color: targetItem?.color || "Default",
       current_size: targetItem?.size || "Standard",
       requested_color: cleanColor || targetItem?.color || "Default",
@@ -432,11 +499,20 @@ export async function PATCH(
       );
     }
 
+    const replacementProductId =
+      (typeof existingReq.requested_product_id === "string" && existingReq.requested_product_id.trim()) ||
+      targetItem?.product_id ||
+      null;
+    const replacementProductName =
+      (typeof existingReq.requested_product_name === "string" && existingReq.requested_product_name.trim()) ||
+      targetItem?.product_name ||
+      "Avsaraa Piece";
+
     // 2. Deduct replacement stock atomically (rolling back Exchanged claim if out of stock)
-    if (targetItem?.product_id) {
+    if (replacementProductId) {
       const invRes = await deductInventory(supabase, [
         {
-          product_id: targetItem.product_id,
+          product_id: replacementProductId,
           quantity: qty,
           color: nextColor,
           size: nextSize,
@@ -458,15 +534,41 @@ export async function PATCH(
       }
     }
 
-    // 3. Update order_items row with new exchanged colour & size
+    // 3. Update order_items row with new exchanged product / colour / size
+    const replacementUnitPrice = Number(existingReq.requested_unit_price || targetItem?.unit_price || 0);
     if (targetItem?.id) {
       await supabase
         .from("order_items")
         .update({
+          ...(replacementProductId ? { product_id: replacementProductId } : {}),
+          ...(replacementProductName ? { product_name: replacementProductName } : {}),
+          ...(replacementUnitPrice > 0
+            ? { unit_price: replacementUnitPrice, total_price: replacementUnitPrice * qty }
+            : {}),
           color: nextColor,
           size: nextSize,
         })
         .eq("id", targetItem.id);
+    }
+
+    // 3b. Issue automatic AVSARAA Store Credit gift card if replacement costs less than original paid price
+    const storeCreditDiff = Number(existingReq.store_credit_diff || 0);
+    let issuedCreditCode: string | null = null;
+    if (storeCreditDiff > 0) {
+      const code = `AVS-EXC-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      const { error: gcErr } = await supabase.from("gift_cards").insert({
+        code,
+        initial_balance: storeCreditDiff,
+        balance: storeCreditDiff,
+        recipient_email: typeof snap.email === "string" ? snap.email : null,
+        recipient_name: typeof snap.recipient_name === "string" ? snap.recipient_name : null,
+        issued_for_order_id: order.id,
+        is_active: true,
+        notes: `Exchange price difference store credit for order #${order.order_number}`,
+      });
+      if (!gcErr) {
+        issuedCreditCode = code;
+      }
     }
 
     // 4. Trigger both forward replacement shipment AND reverse pickup return via Shiprocket when configured
@@ -479,10 +581,10 @@ export async function PATCH(
           overrideItems: targetItem
             ? [
                 {
-                  name: `${targetItem.product_name} (${nextColor} · ${nextSize}) [Exchange]`,
-                  sku: `${targetItem.product_id || "AVS"}-EXC`,
+                  name: `${replacementProductName} (${nextColor} · ${nextSize}) [Exchange]`,
+                  sku: `${replacementProductId || "AVS"}-EXC`,
                   units: qty,
-                  price: Number(targetItem.unit_price || 0),
+                  price: replacementUnitPrice || Number(targetItem.unit_price || 0),
                 },
               ]
             : undefined,
@@ -498,7 +600,7 @@ export async function PATCH(
       reversePickupResult = reverseRes;
     }
 
-    const approveNote = `\n[Exchange Approved on ${new Date().toLocaleDateString("en-IN")}] Replacement: ${nextColor} · ${nextSize}${shiprocketResult?.awbCode ? ` | AWB: ${shiprocketResult.awbCode}` : ""}${reversePickupResult?.awbCode ? ` | Reverse Pickup AWB: ${reversePickupResult.awbCode}` : ""}${admin_notes ? ` | ${admin_notes.trim()}` : ""}`;
+    const approveNote = `\n[Exchange Approved on ${new Date().toLocaleDateString("en-IN")}] Replacement: ${replacementProductName} (${nextColor} · ${nextSize})${issuedCreditCode ? ` | Store Credit Issued: ${issuedCreditCode} (₹${storeCreditDiff})` : ""}${shiprocketResult?.awbCode ? ` | AWB: ${shiprocketResult.awbCode}` : ""}${reversePickupResult?.awbCode ? ` | Reverse Pickup AWB: ${reversePickupResult.awbCode}` : ""}${admin_notes ? ` | ${admin_notes.trim()}` : ""}`;
 
     const { data: updatedOrder, error: approveErr } = await supabase
       .from("orders")
@@ -510,10 +612,15 @@ export async function PATCH(
           exchange_request: {
             ...existingReq,
             status: "Approved",
+            approved_product_id: replacementProductId,
+            approved_product_name: replacementProductName,
             approved_color: nextColor,
             approved_size: nextSize,
             approved_at: nowIso,
+            store_credit_code: issuedCreditCode,
+            store_credit_amount: issuedCreditCode ? storeCreditDiff : 0,
             admin_notes: admin_notes?.trim() || null,
+            shiprocket_order_id: shiprocketResult?.shiprocketOrderId || null,
             shiprocket_shipment_id: shiprocketResult?.shipmentId || null,
             shiprocket_awb: shiprocketResult?.awbCode || null,
             shiprocket_label_url: shiprocketResult?.labelUrl || null,
@@ -550,6 +657,7 @@ export async function PATCH(
           <p>Namaste ${safeName},</p>
           <p>Your exchange request for order <strong>#${safeOrder}</strong> has been approved and processed automatically.</p>
           <p><strong>Replacement Selected:</strong> ${safeRepl}</p>
+          ${issuedCreditCode ? `<p><strong>Store Credit Issued:</strong> Code <code>${escapeHtml(issuedCreditCode)}</code> worth ₹${storeCreditDiff.toLocaleString("en-IN")} (usable at checkout)</p>` : ""}
           ${shiprocketResult?.awbCode ? `<p><strong>Tracking Number:</strong> ${escapeHtml(shiprocketResult.awbCode)} (${escapeHtml(shiprocketResult.courierName || "Express Courier")})</p>` : "<p>Our courier partner will arrange doorstep pickup and dispatch your replacement shortly.</p>"}
           <p style="margin-top:20px;font-size:12px;color:#866951;">AVSARAA · Exchanges Only Policy</p>
         </div>`,

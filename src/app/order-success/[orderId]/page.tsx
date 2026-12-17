@@ -605,9 +605,29 @@ function OrderSuccessContent() {
             <span>Track Live Shipment</span>
           </Link>
 
-          {!order?.shipping_address_snapshot?.is_guest && (
+          {order?.shipping_address_snapshot?.is_guest ? (
             <Link
-              href="/account"
+              href="/login?redirectTo=/account?tab=orders"
+              className="avsaraa-btn-outline"
+              style={{
+                padding: "14px 28px",
+                borderRadius: "28px",
+                textDecoration: "none",
+                fontSize: "12px",
+                fontWeight: 600,
+                letterSpacing: "0.08em",
+                textTransform: "uppercase",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+              }}
+            >
+              <ShoppingBagIcon size={16} color="#866951" />
+              <span>Save &amp; View in Account</span>
+            </Link>
+          ) : (
+            <Link
+              href="/account?tab=orders"
               className="avsaraa-btn-outline"
               style={{
                 padding: "14px 28px",

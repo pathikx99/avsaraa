@@ -8,6 +8,8 @@ import { deductInventory, restoreInventory } from "@/lib/inventory";
 import { incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
 import { awardOrderRewardPointsOnce, creditRewardPoints, restoreGiftCardBalance } from "@/lib/rewardsAndGiftCards";
 import { consumeContactProofTokens } from "@/lib/contactVerification";
+import { syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
+import { invalidateProductsCache } from "@/app/api/products/route";
 import type { Order, OrderItem } from "@/types/order";
 
 function timingSafeMatch(a: string, b: string): boolean {
@@ -133,7 +135,7 @@ export async function POST(request: Request) {
         }
         const { data: existingOrder } = await adminClient
           .from("orders")
-          .select("id, total_amount, payment_status, shipping_address_snapshot")
+          .select("id, order_number, total_amount, order_status, payment_status, notes, shipping_address_snapshot")
           .eq("id", actualOrderId)
           .maybeSingle();
 
@@ -297,11 +299,30 @@ export async function POST(request: Request) {
             payment_status: "Paid",
             shipping_address_snapshot: snapshot as Record<string, unknown> | null,
           });
+          invalidateProductsCache();
 
-          // Asynchronous email dispatch (Customer GST Tax Invoice + Admin Alert)
+          // Asynchronous Shiprocket sync & email dispatch (Customer GST Tax Invoice + Admin Alert)
+          syncConfirmedOrderToShiprocket(adminClient, updatedOrder.id).catch(() => {});
           dispatchOrderSuccessEmails(updatedOrder as Order).catch((e) =>
             console.warn("Notice: webhook background email dispatch error:", e)
           );
+        } else if (existingOrder?.order_status === "Cancelled") {
+          const webhookTxnId = String(paymentEntity?.id || `TXN_${Date.now()}`);
+          const lateNote = `[LATE CAPTURE ALERT] Razorpay payment ${webhookTxnId} (₹${Number(paymentEntity?.amount || 0) / 100}) captured after order #${existingOrder.order_number} was cancelled/released. Manual review & settlement required.`;
+          if (!String(existingOrder.notes || "").includes(webhookTxnId)) {
+            await adminClient
+              .from("orders")
+              .update({
+                notes: existingOrder.notes ? `${existingOrder.notes}\n${lateNote}` : lateNote,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", actualOrderId);
+          }
+          await reportCriticalError({
+            scope: "razorpay.webhook.late_capture",
+            severity: "critical",
+            message: lateNote,
+          });
         }
       }
     } else if (event.event === "payment.failed") {

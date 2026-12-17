@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { Suspense } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import RegisterForm from "@/components/RegisterForm";
@@ -195,7 +195,9 @@ export default function RegisterPage() {
               backgroundColor: "#FAF7F2",
             }}
           >
-            <RegisterForm />
+            <Suspense fallback={null}>
+              <RegisterForm />
+            </Suspense>
           </div>
         </div>
       </div>

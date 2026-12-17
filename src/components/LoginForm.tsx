@@ -154,8 +154,14 @@ export default function LoginForm({
 
       showToast(`Welcome! ${data.message || "Logged in successfully."}`);
 
-      // Refresh Supabase client session in browser
+      // Refresh Supabase client session in browser & notify listeners (Cart, Wishlist, Header)
       await supabase.auth.getSession();
+      window.dispatchEvent(new Event("avsaraa-auth-changed"));
+      fetch("/api/customer/claim-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoClaim: true }),
+      }).catch(() => {});
 
       const isSuperAdmin = data.user?.email && isSuperAdminUser(data.user);
       const targetDestination = isSuperAdmin ? "/admin" : redirectTo;
@@ -248,6 +254,12 @@ export default function LoginForm({
       }
 
       const isSuperAdmin = isSuperAdminUser(data.user);
+      window.dispatchEvent(new Event("avsaraa-auth-changed"));
+      fetch("/api/customer/claim-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoClaim: true }),
+      }).catch(() => {});
       const targetDestination = isSuperAdmin ? "/admin" : redirectTo;
 
       setTimeout(() => {
@@ -291,6 +303,12 @@ export default function LoginForm({
       }
 
       showToast("Welcome back to Avsaraa!");
+      window.dispatchEvent(new Event("avsaraa-auth-changed"));
+      fetch("/api/customer/claim-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoClaim: true }),
+      }).catch(() => {});
 
       const isSuperAdmin = isSuperAdminUser(data.user);
 
@@ -1243,7 +1261,11 @@ export default function LoginForm({
             </button>
           ) : (
             <Link
-              href="/register"
+              href={
+                redirectTo && redirectTo !== "/account"
+                  ? `/register?redirectTo=${encodeURIComponent(redirectTo)}`
+                  : "/register"
+              }
               style={{
                 fontWeight: 600,
                 color: "#261B13",

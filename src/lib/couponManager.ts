@@ -129,11 +129,13 @@ export async function validateCouponEngine({
   subtotal,
   userId,
   contact,
+  contacts,
 }: {
   code: string;
   subtotal: number;
   userId?: string | null;
   contact?: string | null;
+  contacts?: Array<string | null | undefined> | null;
 }): Promise<CouponValidationResult> {
   const rawCode = (code || "").trim().toUpperCase();
   if (!rawCode) {
@@ -228,39 +230,57 @@ export async function validateCouponEngine({
     } catch (err) {
       console.warn("Per-user limit order check notice:", err);
     }
-  } else if (contact && contact.trim()) {
-    try {
-      const cleanContact = contact.trim().toLowerCase();
-      const isEmail = cleanContact.includes("@");
-      const last10Digits = cleanContact.replace(/\D/g, "").slice(-10);
+  } else {
+    const rawContacts = [contact, ...(Array.isArray(contacts) ? contacts : [])]
+      .map((c) => (typeof c === "string" ? c.trim() : ""))
+      .filter(Boolean);
+    if (rawContacts.length > 0) {
+      try {
+        const matchedOrderIds = new Set<string>();
+        const seenEmails = new Set<string>();
+        const seenPhones = new Set<string>();
 
-      let guestCount = 0;
-      if (isEmail) {
-        const { count } = await supabase
-          .from("orders")
-          .select("id", { count: "exact", head: true })
-          .ilike("coupon_code", escapedCouponCode)
-          .neq("order_status", "Cancelled")
-          .eq("shipping_address_snapshot->>email", cleanContact);
-        guestCount = count || 0;
-      } else if (last10Digits.length === 10) {
-        const { count } = await supabase
-          .from("orders")
-          .select("id", { count: "exact", head: true })
-          .ilike("coupon_code", escapedCouponCode)
-          .neq("order_status", "Cancelled")
-          .ilike("shipping_address_snapshot->>phone_number", `%${last10Digits}`);
-        guestCount = count || 0;
-      }
+        for (const candidate of rawContacts) {
+          const cleanContact = candidate.toLowerCase();
+          const isEmail = cleanContact.includes("@");
+          const last10Digits = cleanContact.replace(/\D/g, "").slice(-10);
 
-      if (guestCount >= userLimit) {
-        return {
-          valid: false,
-          message: `You have already redeemed promo code "${couponData.code}" the maximum allowed (${userLimit} time${userLimit > 1 ? "s" : ""}).`,
-        };
+          if (isEmail && !seenEmails.has(cleanContact)) {
+            seenEmails.add(cleanContact);
+            const { data: rows } = await supabase
+              .from("orders")
+              .select("id")
+              .ilike("coupon_code", escapedCouponCode)
+              .neq("order_status", "Cancelled")
+              .ilike("shipping_address_snapshot->>email", escapeIlike(cleanContact))
+              .limit(Math.max(10, userLimit + 2));
+            for (const r of rows || []) {
+              if (r?.id) matchedOrderIds.add(String(r.id));
+            }
+          } else if (!isEmail && last10Digits.length === 10 && !seenPhones.has(last10Digits)) {
+            seenPhones.add(last10Digits);
+            const { data: rows } = await supabase
+              .from("orders")
+              .select("id")
+              .ilike("coupon_code", escapedCouponCode)
+              .neq("order_status", "Cancelled")
+              .ilike("shipping_address_snapshot->>phone_number", `%${last10Digits}`)
+              .limit(Math.max(10, userLimit + 2));
+            for (const r of rows || []) {
+              if (r?.id) matchedOrderIds.add(String(r.id));
+            }
+          }
+        }
+
+        if (matchedOrderIds.size >= userLimit) {
+          return {
+            valid: false,
+            message: `You have already redeemed promo code "${couponData.code}" the maximum allowed (${userLimit} time${userLimit > 1 ? "s" : ""}).`,
+          };
+        }
+      } catch (cErr) {
+        console.warn("Guest per-contact limit order check notice:", cErr);
       }
-    } catch (cErr) {
-      console.warn("Guest per-contact limit order check notice:", cErr);
     }
   }
 

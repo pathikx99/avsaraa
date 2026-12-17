@@ -9,6 +9,12 @@ import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 import { restoreInventory } from "@/lib/inventory";
 import { creditRewardPoints, restoreGiftCardBalance } from "@/lib/rewardsAndGiftCards";
 import { decrementCouponUsage } from "@/lib/couponManager";
+import { cancelShiprocketForOrder } from "@/lib/shiprocketService";
+import {
+  GUEST_ORDER_COOKIE_NAME,
+  readCookieFromRequest,
+  verifyGuestOrderAccessToken,
+} from "@/lib/guestOrderAccess";
 
 export async function POST(
   request: Request,
@@ -34,11 +40,16 @@ export async function POST(
 
     const serverClient = await createSupabaseServerClient();
     const { data: { user } } = await serverClient.auth.getUser();
-    if (!user && !isAdmin) {
+    const guestCookieIds = verifyGuestOrderAccessToken(
+      readCookieFromRequest(request, GUEST_ORDER_COOKIE_NAME)
+    );
+    const hasGuestCookieForTarget = guestCookieIds.includes(id);
+
+    if (!user && !isAdmin && !hasGuestCookieForTarget) {
       return NextResponse.json({ success: false, message: "Sign in to cancel an order." }, { status: 401 });
     }
 
-    const rateKey = user?.id || adminAuth.user?.email || "admin";
+    const rateKey = user?.id || adminAuth.user?.email || (hasGuestCookieForTarget ? `guest:${id}` : "admin");
     const rateCheck = await checkDbRateLimit(`order-cancel:${rateKey}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -57,7 +68,11 @@ export async function POST(
     else orderLookup = orderLookup.eq("order_number", id);
 
     const { data: order, error: fetchErr } = await orderLookup.maybeSingle();
-    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id)) {
+    const isGuestSessionOwner = Boolean(
+      order &&
+        (guestCookieIds.includes(order.id) || guestCookieIds.includes(order.order_number))
+    );
+    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id && !isGuestSessionOwner)) {
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
@@ -165,6 +180,10 @@ export async function POST(
       if (gcCode && gcAmount > 0) {
         await restoreGiftCardBalance(adminClient, gcCode, gcAmount);
       }
+      await cancelShiprocketForOrder({
+        shiprocketOrderId: (snap.shiprocket_order_id as string | number | undefined) || null,
+        awbCode: (snap.shiprocket_awb as string | undefined) || order.tracking_number || null,
+      }).catch(() => {});
     } catch {}
 
     const sanitizedOrder = (() => {

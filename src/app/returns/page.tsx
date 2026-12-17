@@ -89,18 +89,21 @@ export default function ReturnsPolicyPage() {
             </h2>
           </div>
           <p style={{ margin: "0 0 12px 0", color: "#4A3B30", fontSize: "14.5px" }}>
-            If the replacement size or design has a different price, the difference in amount will be adjusted between the customer and AVSARAA:
+            Exchanges apply strictly to replacements of equal or lower value (no returns or monetary refunds):
           </p>
           <ul style={{ margin: "0 0 14px 0", paddingLeft: "20px", color: "#4A3B30", fontSize: "14px", lineHeight: 1.75 }}>
             <li>
-              <strong>Higher Price:</strong> If the replacement product costs more, the customer will be asked to pay the additional amount before the replacement is dispatched.
+              <strong>Equal Price:</strong> Direct size, colour, or equal-value design replacement at no additional charge.
             </li>
             <li>
-              <strong>Lower Price:</strong> If the replacement product costs less, the difference will be issued as AVSARAA store credit toward your next exchange or purchase (no cash or bank refunds).
+              <strong>Lower Price:</strong> If the replacement item costs less, an AVSARAA Store Credit gift card for the difference is automatically issued once the exchange is approved (no cash, UPI, or bank refunds).
+            </li>
+            <li>
+              <strong>Higher Price:</strong> Direct online exchanges cannot exceed the original item&apos;s paid value; please select an equal-or-lower priced piece or contact our concierge for custom assistance.
             </li>
           </ul>
           <p style={{ margin: 0, color: "#4A3B30", fontSize: "14px" }}>
-            Any adjustment will be communicated to the customer before the exchange is finalised.
+            Store credit details are sent via Email and WhatsApp as soon as your exchange request is recorded.
           </p>
         </section>
 

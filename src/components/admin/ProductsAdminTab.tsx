@@ -3,7 +3,7 @@
 import React from "react";
 import Image from "next/image";
 import type { Product } from "@/types/product";
-import { getProductCategories } from "@/lib/productUtils";
+import { getProductCategories, getProductDetailRows } from "@/lib/productUtils";
 import { ShoppingBagIcon, EyeIcon, EditIcon, TrashIcon } from "@/components/Icons";
 
 interface ProductsAdminTabProps {
@@ -537,8 +537,8 @@ export default function ProductsAdminTab({
                                 borderRadius: "12px",
                                 fontSize: "10.5px",
                                 fontWeight: 700,
-                                backgroundColor: tag.toLowerCase().includes("promo") || tag.toLowerCase().includes("sale") || tag.toLowerCase().includes("under") ? "#FEF3C7" : "#F3E8FF",
-                                color: tag.toLowerCase().includes("promo") || tag.toLowerCase().includes("sale") || tag.toLowerCase().includes("under") ? "#92400E" : "#6B21A8",
+                                backgroundColor: tag.toLowerCase().includes("promo") || tag.toLowerCase().includes("sale") || tag.toLowerCase().includes("under") || tag.toLowerCase().includes("best seller") ? "#FEF3C7" : "#F3E8FF",
+                                color: tag.toLowerCase().includes("promo") || tag.toLowerCase().includes("sale") || tag.toLowerCase().includes("under") || tag.toLowerCase().includes("best seller") ? "#92400E" : "#6B21A8",
                                 border: "1px solid rgba(0,0,0,0.06)",
                               }}
                             >
@@ -660,19 +660,27 @@ export default function ProductsAdminTab({
                     </td>
 
                     <td style={{ padding: "14px 18px", color: "#543E2E", maxWidth: "340px" }}>
-                      <div
-                        style={{
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          display: "-webkit-box",
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: "vertical",
-                          fontSize: "12.5px",
-                          lineHeight: "1.4",
-                        }}
-                      >
-                        {product.description || "—"}
-                      </div>
+                      {(() => {
+                        const detailSummary = getProductDetailRows(product)
+                          .slice(0, 3)
+                          .map((r) => `${r.label}: ${r.value}`)
+                          .join(" · ");
+                        return (
+                          <div
+                            style={{
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              fontSize: "12.5px",
+                              lineHeight: "1.4",
+                            }}
+                          >
+                            {detailSummary || product.description || "—"}
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     <td style={{ padding: "14px 18px", textAlign: "right" }}>

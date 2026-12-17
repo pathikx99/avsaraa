@@ -22,14 +22,14 @@ export interface DetailedProduct extends Product {
   stock_count: number;
   dispatch_time: string;
   specifications: {
-    fabric: string;
-    work: string;
-    pattern: string;
-    fit: string;
-    occasion: string;
-    set_includes: string;
-    product_length: string;
-    care_instructions: string;
+    fabric?: string;
+    work?: string;
+    pattern?: string;
+    fit?: string;
+    occasion?: string;
+    set_includes?: string;
+    product_length?: string;
+    care_instructions?: string;
     ghera_flare?: string;
     waistband?: string;
     collar_style?: string;
@@ -46,6 +46,7 @@ export interface DetailedProduct extends Product {
     stone_type?: string;
     closure_type?: string;
     pierced_hygiene?: boolean;
+    custom_details?: Array<{ label: string; value: string }>;
     [key: string]: unknown;
   };
   wash_care_bullets: string[];
@@ -59,6 +60,18 @@ export const SEED_CATALOG_PRODUCTS: DetailedProduct[] = [];
 export function enrichProductToDetailed(rawProduct: Product): DetailedProduct {
   const product = normalizeProduct(rawProduct);
   const isSaree = product.category === "Sarees" || product.name.toLowerCase().includes("saree");
+  const isLehnga =
+    product.category === "Lehnga" ||
+    product.name.toLowerCase().includes("lehnga") ||
+    product.name.toLowerCase().includes("lehenga");
+  const isShortKurti =
+    product.category === "Short Kurti" ||
+    product.name.toLowerCase().includes("short kurti") ||
+    product.name.toLowerCase().includes("kurti");
+  const isIndoWestern =
+    product.category === "Indo Western" ||
+    product.name.toLowerCase().includes("indo western") ||
+    product.name.toLowerCase().includes("indo-western");
   const isMen = product.category === "Men's Wear" || product.name.toLowerCase().includes("kurta pyjama");
   const isPerfume = product.category === "Perfumes";
   const isJewelry = product.category === "Jewelry";
@@ -102,6 +115,24 @@ export function enrichProductToDetailed(rawProduct: Product): DetailedProduct {
         { icon: "loom", title: "Pure Handloom Weave", description: "100% Certified Pure Silk" },
         { icon: "needle", title: "Artisanal Zari Work", description: "Intricate Antique Gold Weft" },
         { icon: "dress", title: "Regal 6-Yard Drape", description: "Sculpted Royal Silhouette" },
+      ]
+    : isLehnga
+    ? [
+        { icon: "loom", title: "Ceremonial Weave", description: "Rich Artisanal Silk & Net" },
+        { icon: "needle", title: "Handcrafted Embellishments", description: "Zari, Sequins & Resham" },
+        { icon: "dress", title: "Flared Bridal Ghera", description: "Sculpted Lehnga Silhouette" },
+      ]
+    : isIndoWestern
+    ? [
+        { icon: "loom", title: "Contemporary Drape", description: "Tailored Fusion Fabric" },
+        { icon: "needle", title: "Modern Detailing", description: "Artisan Craft Accents" },
+        { icon: "dress", title: "Sculpted Silhouette", description: "Effortless Statement Fit" },
+      ]
+    : isShortKurti
+    ? [
+        { icon: "loom", title: "Breathable Natural Fabric", description: "Soft All-Day Comfort" },
+        { icon: "needle", title: "Artisanal Detailing", description: "Handcrafted Neckline & Trim" },
+        { icon: "dress", title: "Versatile Tunic Fit", description: "Pairs with Denim & Trousers" },
       ]
     : isMen
     ? [
@@ -169,105 +200,12 @@ export function enrichProductToDetailed(rawProduct: Product): DetailedProduct {
       ? ["38 (S)", "40 (M)", "42 (L)", "44 (XL)", "46 (XXL)"]
       : ["XS", "S", "M", "L", "XL", "XXL", "XXXL"];
 
-  // Default specifications adapted to category
-  const defaultSpecifications = isPerfume
-    ? {
-        fabric: "Eau de Parfum (20% Fragrance Oil Concentration)",
-        work: "Small-Batch Macerated Botanical Extract",
-        pattern: "Warm Woody & Floral Oriental",
-        fit: "8–12 Hours Wear · Moderate to Strong Projection",
-        occasion: "Evening Receptions, Weddings, Festive Soirées",
-        set_includes: "1 Faceted Glass Flacon in Luxury Keepsake Box",
-        product_length: "Shelf Life: 36 Months from Manufacturing",
-        care_instructions: "Store upright in a cool, dark place away from direct sunlight and heat.",
-        fragrance_family: "Amber · Sandalwood · Saffron",
-        concentration: "Eau de Parfum (EDP)",
-        top_notes: "Kashmiri Saffron, Bergamot, Cardamom",
-        heart_notes: "Kannauj Rose, Jasmine Sambac",
-        base_notes: "Mysore Sandalwood, Aged Oud, White Musk",
-        longevity: "8–12 Hours on Skin · 24 Hours on Fabric",
-        volume: available_sizes.join(" / "),
-        surface_only: true,
-      }
-    : isJewelry
-    ? {
-        fabric: "Hand-Forged Brass & Copper Alloy",
-        work: "Hand-Set Kundan, Uncut Polki & Meenakari Enamel",
-        pattern: "Heritage Royal Temple & Bridal Motif",
-        fit: "Ergonomic Balanced Weight with Adjustable Cord / Clasp",
-        occasion: "Bridal Ceremonies, Sangeet, Festive Celebrations",
-        set_includes: "1 Curated Jewelry Piece + Velvet Storage Box + Care Card",
-        product_length: "Adjustable Fit · Handcrafted Artisan Finish",
-        care_instructions: "Store dry in airtight zip pouch inside velvet box. Avoid water & perfume.",
-        base_metal: "Lead-Free Brass Alloy",
-        plating: "22k Antique Matte Gold Plating",
-        stone_type: "Uncut Kundan & Freshwater Pearls",
-        closure_type: "Adjustable Dori / Push-Back Studs",
-      }
-    : isSaree
-    ? {
-        fabric: "Pure Handloom Silk & Chanderi Zari Blend",
-        work: "Intricate Antique Gold Zari Kadhwa Weave & Handcrafted Border",
-        pattern: "Heritage Floral Boota & Traditional Brocade Pallu",
-        fit: "Classic 6-Yard Drape with Sculpted Fall",
-        occasion: "Bridal Receptions, Weddings, Festive Ceremonies",
-        set_includes: "1 Handloom Saree (5.5 Meters) + 1 Matching Blouse Piece (0.8 Meters)",
-        product_length: "Saree: 5.5 Meters | Blouse Piece: 0.8 Meters | Width: 45 Inches",
-        care_instructions: "Dry clean only. Iron on reverse low heat. Store wrapped in pure muslin cloth.",
-      }
-    : isMen
-    ? {
-        fabric: "Pure Indian Raw Silk & Handloom Linen Blend",
-        work: "Minimalist Stitch Detailing & Mother-of-Pearl Buttons",
-        pattern: "Self-Textured Slub Weave",
-        fit: "Classic Straight Cut with Comfort Side Slits",
-        occasion: "Festive Pujas, Wedding Sangeet, Ceremonial Gatherings",
-        set_includes: "1 Royal Kurta + 1 Churidar Pyjama",
-        product_length: "Kurta Length: 42 Inches | Pyjama Length: 40 Inches",
-        care_instructions: "Dry clean recommended for first wash. Iron on medium heat.",
-        collar_style: "Classic Mandarin / Nehru Collar with Concealed Placket",
-      }
-    : isCoord
-    ? {
-        fabric: "100% Breathable Cotton Slub & Handcrafted Chanderi",
-        work: "Traditional Bagru Handblock Print & Lace Hem",
-        pattern: "Artisanal Botanical Motifs",
-        fit: "Relaxed Straight-Fit Top with Tapered Trousers",
-        occasion: "Intimate Dinners, Daytime Festive, Contemporary Workwear",
-        set_includes: "1 Kurta Top + 1 Trousers (with Deep Pockets) + 1 Cotton Mul Stole",
-        product_length: "Top: 40 Inches | Bottoms: 37 Inches | Stole: 2.2 Meters",
-        care_instructions: "Gentle machine wash cold. Wash dark colors separately. Line dry in shade.",
-        waistband: "Semi-Elasticated Back with Drawstring Front & Dual Side Pockets",
-      }
-    : isUnder1299
-    ? {
-        fabric: "100% Breathable Cotton Slub & Handspun Linen",
-        work: "Traditional Handblock Floral Print & Minimalist Stitching",
-        pattern: "Artisanal Handblock Motif",
-        fit: "Straight Cut Relaxed Comfort Fit",
-        occasion: "Everyday Chic, Festive Lunches, Casual Gatherings",
-        set_includes: "1 Handcrafted Kurta / Ensemble",
-        product_length: "Kurta Length: 44 Inches | Sleeve Length: 17 Inches",
-        care_instructions: "Gentle machine wash cold. Wash dark colors separately. Line dry in shade.",
-      }
-    : {
-        fabric: "Pure Chanderi Silk Blend with Butter Crepe Lining",
-        work: "Artisanal Metallic Foil Print, Mirror-Work & Gold Threading",
-        pattern: "Contemporary Kalidar Flared Motif",
-        fit: "Flared Anarkali Silhouette with Cinched Waist",
-        occasion: "Festive Soirées, Cocktail Dinners, Family Celebrations",
-        set_includes: "1 Flared Long Dress with Inbuilt Premium Lining",
-        product_length: "Dress Length: 49 Inches | Sleeve Length: 18 Inches",
-        care_instructions: "Dry clean recommended for first wash. Gentle cold hand wash thereafter.",
-        ghera_flare: "4.5 Meters Full Kalidar Ghera Circumference",
-      };
-
-  // Merge custom specifications and root attributes (fabric, weave) so admin data is never lost
+  // Only preserve explicitly entered specifications and root attributes (fabric, weave).
+  // Unfilled detail boxes remain empty so the detail table hides automatically when blank.
   const rawCustomSpecs = (product.specifications && typeof product.specifications === "object")
-    ? (product.specifications as Record<string, string>)
+    ? (product.specifications as Record<string, unknown>)
     : {};
-  const specifications = {
-    ...defaultSpecifications,
+  const specifications: DetailedProduct["specifications"] = {
     ...rawCustomSpecs,
     ...(product.fabric ? { fabric: product.fabric } : {}),
     ...(product.weave ? { work: product.weave } : {}),

@@ -3,6 +3,14 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
+import {
+  GUEST_ORDER_COOKIE_NAME,
+  readCookieFromRequest,
+  verifyGuestOrderAccessToken,
+} from "@/lib/guestOrderAccess";
+import { awardOrderRewardPointsOnce, escapeIlikePattern } from "@/lib/rewardsAndGiftCards";
+
+const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
 
 export async function POST(request: Request) {
   try {
@@ -20,7 +28,7 @@ export async function POST(request: Request) {
       error: authError,
     } = await supabase.auth.getUser();
 
-    if (authError || !user || !user.email) {
+    if (authError || !user) {
       return NextResponse.json(
         { success: false, error: "Authentication required to claim an order" },
         { status: 401 }
@@ -35,8 +43,115 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
-    const { orderId, orderNumber } = body;
+    const body = await request.json().catch(() => ({}));
+    const { orderId, orderNumber, autoClaim } = (body && typeof body === "object" ? body : {}) as {
+      orderId?: string;
+      orderNumber?: string;
+      autoClaim?: boolean;
+    };
+
+    const adminClient = getAdminSupabaseClient();
+
+    // Resolve verified email and verified phone of authenticated customer
+    const rawUserEmail = (user.email || "").toLowerCase().trim();
+    const isGoogleOAuth = user.app_metadata?.provider === "google";
+    const isVerifiedEmail =
+      Boolean(rawUserEmail) &&
+      Boolean(user.email_confirmed_at || isGoogleOAuth) &&
+      !rawUserEmail.endsWith("@phone.avsaraa.in");
+    const userEmail = isVerifiedEmail ? rawUserEmail : "";
+
+    let userPhoneDigits = "";
+    if (user.phone && user.phone_confirmed_at) {
+      userPhoneDigits = user.phone.replace(/\D/g, "").slice(-10);
+    } else {
+      const { data: prof } = await adminClient
+        .from("profiles")
+        .select("phone_number, phone_verified, email")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (prof?.phone_verified && prof.phone_number) {
+        userPhoneDigits = String(prof.phone_number).replace(/\D/g, "").slice(-10);
+      }
+    }
+
+    // Mode 1: Safe Auto-Claim all guest orders matching verified email or verified phone
+    if (autoClaim && !orderId && !orderNumber) {
+      if (!userEmail && userPhoneDigits.length !== 10) {
+        return NextResponse.json({
+          success: true,
+          claimedCount: 0,
+          claimedOrderIds: [],
+        });
+      }
+
+      const candidateMap = new Map<string, Record<string, unknown>>();
+      const guestScopeFilter = `user_id.is.null,user_id.eq.${GUEST_SYSTEM_USER_ID}`;
+
+      if (userEmail) {
+        const { data: emailGuestOrders } = await adminClient
+          .from("orders")
+          .select("id, user_id, order_number, total_amount, payment_status, shipping_address_snapshot")
+          .or(guestScopeFilter)
+          .ilike("shipping_address_snapshot->>email", escapeIlikePattern(userEmail))
+          .limit(50);
+
+        for (const row of emailGuestOrders || []) {
+          candidateMap.set(String(row.id), row as Record<string, unknown>);
+        }
+      }
+
+      if (userPhoneDigits.length === 10) {
+        const tail4 = userPhoneDigits.slice(-4);
+        const { data: phoneGuestOrders } = await adminClient
+          .from("orders")
+          .select("id, user_id, order_number, total_amount, payment_status, shipping_address_snapshot")
+          .or(guestScopeFilter)
+          .ilike("shipping_address_snapshot->>phone_number", `%${tail4}%`)
+          .limit(50);
+
+        for (const row of phoneGuestOrders || []) {
+          candidateMap.set(String(row.id), row as Record<string, unknown>);
+        }
+      }
+
+      const claimedOrderIds: string[] = [];
+      const nowIso = new Date().toISOString();
+
+      for (const candidate of candidateMap.values()) {
+        const snap = (candidate.shipping_address_snapshot || {}) as Record<string, unknown>;
+        const snapEmail = snap.email ? String(snap.email).toLowerCase().trim() : "";
+        const snapPhone = snap.phone_number ? String(snap.phone_number).replace(/\D/g, "").slice(-10) : "";
+
+        const emailMatches = Boolean(userEmail && snapEmail && snapEmail === userEmail);
+        const phoneMatches = Boolean(userPhoneDigits.length === 10 && snapPhone.length === 10 && snapPhone === userPhoneDigits);
+        if (!emailMatches && !phoneMatches) continue;
+
+        const { data: claimed } = await adminClient
+          .from("orders")
+          .update({
+            user_id: user.id,
+            updated_at: nowIso,
+          })
+          .eq("id", String(candidate.id))
+          .or(guestScopeFilter)
+          .select("id, user_id, total_amount, payment_status, shipping_address_snapshot")
+          .maybeSingle();
+
+        if (claimed) {
+          claimedOrderIds.push(String(claimed.id));
+          if (claimed.payment_status === "Paid") {
+            await awardOrderRewardPointsOnce(adminClient, claimed).catch(() => {});
+          }
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        claimedCount: claimedOrderIds.length,
+        claimedOrderIds,
+      });
+    }
 
     if (!orderId && !orderNumber) {
       return NextResponse.json(
@@ -44,8 +159,6 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-
-    const adminClient = getAdminSupabaseClient();
 
     const target = String(orderId || orderNumber || "").trim();
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target);
@@ -55,7 +168,7 @@ export async function POST(request: Request) {
     if (isUuid) {
       query = query.eq("id", target);
     } else {
-      query = query.eq("order_number", target);
+      query = query.ilike("order_number", escapeIlikePattern(target));
     }
 
     const { data: order, error } = await query.maybeSingle();
@@ -67,27 +180,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // Security Check: Strict exact ownership match against verified user credentials (no notes substring matching)
-    const isGoogleOAuth = user.app_metadata?.provider === "google";
-    const isVerifiedEmail = Boolean(user.email_confirmed_at || isGoogleOAuth) && !user.email.endsWith("@phone.avsaraa.in");
-    const userEmail = isVerifiedEmail ? user.email.toLowerCase().trim() : "";
+    // Security Check: Strict exact ownership match against verified user credentials
+    // or signed HttpOnly browser guest-checkout cookie from the same device
     const addressEmail = order.shipping_address_snapshot?.email
       ? String(order.shipping_address_snapshot.email).toLowerCase().trim()
       : null;
-
-    let userPhoneDigits = "";
-    if (user.phone && user.phone_confirmed_at) {
-      userPhoneDigits = user.phone.replace(/\D/g, "").slice(-10);
-    } else {
-      const { data: prof } = await adminClient
-        .from("profiles")
-        .select("phone_number, phone_verified")
-        .eq("id", user.id)
-        .maybeSingle();
-      if (prof?.phone_verified && prof.phone_number) {
-        userPhoneDigits = String(prof.phone_number).replace(/\D/g, "").slice(-10);
-      }
-    }
 
     const addressPhone = order.shipping_address_snapshot?.phone_number
       ? String(order.shipping_address_snapshot.phone_number).replace(/\D/g, "").slice(-10)
@@ -95,6 +192,12 @@ export async function POST(request: Request) {
 
     const emailMatches = Boolean(addressEmail && userEmail && addressEmail === userEmail);
     const phoneMatches = Boolean(userPhoneDigits.length === 10 && addressPhone.length === 10 && userPhoneDigits === addressPhone);
+
+    const guestCookieIds = verifyGuestOrderAccessToken(
+      readCookieFromRequest(request, GUEST_ORDER_COOKIE_NAME)
+    );
+    const hasSignedGuestSession =
+      guestCookieIds.includes(order.id) || guestCookieIds.includes(order.order_number);
 
     const sanitizeOrderSnapshot = (rawOrder: typeof order) => {
       if (!rawOrder?.shipping_address_snapshot || typeof rawOrder.shipping_address_snapshot !== "object") {
@@ -114,7 +217,6 @@ export async function POST(request: Request) {
       });
     }
 
-    const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
     const isGuestOrder = !order.user_id || order.user_id === GUEST_SYSTEM_USER_ID;
 
     // Prevent taking over an order that is already assigned to another user (uniform 404 prevents order ID oracle)
@@ -128,11 +230,11 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!emailMatches && !phoneMatches) {
+    if (!emailMatches && !phoneMatches && !hasSignedGuestSession) {
       return NextResponse.json(
         {
           success: false,
-          error: "Claim verification failed: Your account email or phone number does not match this order.",
+          error: "Claim verification failed: Your verified account email or phone number does not match this order.",
         },
         { status: 403 }
       );
@@ -149,11 +251,15 @@ export async function POST(request: Request) {
       .select()
       .single();
 
-    if (updateError) {
+    if (updateError || !updatedOrder) {
       return NextResponse.json(
         { success: false, error: "Failed to link order to account." },
         { status: 500 }
       );
+    }
+
+    if (updatedOrder.payment_status === "Paid") {
+      await awardOrderRewardPointsOnce(adminClient, updatedOrder).catch(() => {});
     }
 
     return NextResponse.json({

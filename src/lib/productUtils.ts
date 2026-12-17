@@ -1,4 +1,4 @@
-import type { Product, ProductCategory, ColorVariant, ProductType } from "../types/product.ts";
+import type { Product, ProductCategory, ColorVariant, ProductType, ProductSizeChart } from "../types/product.ts";
 import {
   OCCASIONS_LIST,
   PRODUCT_CATEGORIES,
@@ -229,6 +229,10 @@ export function normalizeProduct(raw: Product): Product {
         : typeof (raw.specifications as Record<string, unknown> | undefined)?.display_order === "number"
         ? ((raw.specifications as Record<string, unknown>).display_order as number)
         : undefined,
+    size_chart:
+      sanitizeSizeChart(raw.size_chart) ||
+      sanitizeSizeChart((raw.specifications as Record<string, unknown> | undefined)?.size_chart) ||
+      undefined,
     description: cleanDescription(raw.description),
   };
 }
@@ -384,4 +388,571 @@ export function getOccasionTitleBySlug(slug: string): string {
   const normalized = normalizeOccasionSlug(slug)?.toLowerCase() || slug.toLowerCase();
   const found = OCCASIONS_LIST.find((o) => o.slug.toLowerCase() === normalized);
   return found ? found.title : slug;
+}
+
+export interface ProductDetailRow {
+  label: string;
+  value: string;
+}
+
+function cleanSpecString(val: unknown): string {
+  return typeof val === "string" ? val.trim() : "";
+}
+
+/**
+ * Breaks free-text or multi-line product description into structured table rows.
+ * Supports "Label: Value" lines, pipe/bullet-separated pairs, and multi-sentence prose.
+ */
+export function parseDescriptionToDetailRows(description?: string | null): ProductDetailRow[] {
+  const raw = typeof description === "string" ? description.trim() : "";
+  if (!raw) return [];
+
+  const rows: ProductDetailRow[] = [];
+  let plainIndex = 0;
+
+  const rawLines = raw
+    .split(/\r?\n+/)
+    .flatMap((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return [];
+      // Split inline pipe/bullet separators only when multiple Key: Value segments appear on one line
+      if ((trimmed.includes(" | ") || trimmed.includes(" • ")) && (trimmed.match(/:/g) || []).length > 1) {
+        return trimmed.split(/\s*[|•]\s*/).map((s) => s.trim()).filter(Boolean);
+      }
+      return [trimmed];
+    });
+
+  for (const rawLine of rawLines) {
+    const cleanedLine = rawLine
+      .replace(/^[-*•✦▪]+\s*/, "")
+      .replace(/^\d+[.)]\s*/, "")
+      .trim();
+    if (!cleanedLine) continue;
+
+    const kvMatch = cleanedLine.match(/^([A-Za-z][A-Za-z0-9 &/()'+-]{1,38}):\s+(.+)$/);
+    if (kvMatch) {
+      const label = kvMatch[1].trim();
+      const value = kvMatch[2].trim();
+      if (label && value) {
+        rows.push({ label, value });
+        continue;
+      }
+    }
+
+    // Break multi-sentence prose paragraphs into individual table rows
+    const sentences = cleanedLine
+      .split(/(?<=[.!?])\s+(?=[A-Z0-9"'])/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const chunks = sentences.length > 1 ? sentences : [cleanedLine];
+    for (const chunk of chunks) {
+      const chunkKv = chunk.match(/^([A-Za-z][A-Za-z0-9 &/()'+-]{1,38}):\s+(.+)$/);
+      if (chunkKv) {
+        rows.push({ label: chunkKv[1].trim(), value: chunkKv[2].trim() });
+      } else {
+        plainIndex += 1;
+        rows.push({
+          label: plainIndex === 1 ? "Overview" : `Detail ${plainIndex}`,
+          value: chunk,
+        });
+      }
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Serializes structured detail rows into a clean summary string for SEO/search/feed compatibility.
+ */
+export function serializeDetailRowsToSummary(rows: ProductDetailRow[]): string {
+  return rows
+    .map((r) => ({ label: r.label.trim(), value: r.value.trim() }))
+    .filter((r) => r.label.length > 0 && r.value.length > 0)
+    .map((r) => `${r.label}: ${r.value}`)
+    .join("\n");
+}
+
+/**
+ * Resolves the user-visible Product Detail Table rows from explicitly filled
+ * product fields, specifications, and (if present) parsed description lines.
+ * Empty fields are omitted, and an empty array is returned when nothing is filled.
+ */
+export function getProductDetailRows(
+  product: Pick<Product, "category" | "fabric" | "weave" | "specifications" | "description">
+): ProductDetailRow[] {
+  const specs =
+    product.specifications && typeof product.specifications === "object"
+      ? (product.specifications as Record<string, unknown>)
+      : {};
+
+  const isPerfume = product.category === "Perfumes";
+  const isJewelry = product.category === "Jewelry";
+
+  const candidateRows: ProductDetailRow[] = isPerfume
+    ? [
+        {
+          label: "Fragrance Family",
+          value: cleanSpecString(specs.fragrance_family) || cleanSpecString(specs.pattern),
+        },
+        {
+          label: "Concentration",
+          value: cleanSpecString(specs.concentration) || cleanSpecString(specs.fabric),
+        },
+        { label: "Top Notes", value: cleanSpecString(specs.top_notes) },
+        { label: "Heart Notes", value: cleanSpecString(specs.heart_notes) },
+        { label: "Base Notes", value: cleanSpecString(specs.base_notes) },
+        {
+          label: "Longevity",
+          value: cleanSpecString(specs.longevity) || cleanSpecString(specs.fit),
+        },
+        { label: "Occasion", value: cleanSpecString(specs.occasion) },
+        { label: "Box Includes", value: cleanSpecString(specs.set_includes) },
+        { label: "Shelf Life / Volume", value: cleanSpecString(specs.product_length) },
+        { label: "Storage & Care", value: cleanSpecString(specs.care_instructions) },
+      ]
+    : isJewelry
+    ? [
+        {
+          label: "Base Metal",
+          value: cleanSpecString(specs.base_metal) || cleanSpecString(specs.fabric),
+        },
+        {
+          label: "Plating / Finish",
+          value: cleanSpecString(specs.plating) || cleanSpecString(specs.work),
+        },
+        {
+          label: "Stone / Craft",
+          value: cleanSpecString(specs.stone_type) || cleanSpecString(specs.pattern),
+        },
+        {
+          label: "Closure / Fit",
+          value: cleanSpecString(specs.closure_type) || cleanSpecString(specs.fit),
+        },
+        { label: "Occasion", value: cleanSpecString(specs.occasion) },
+        { label: "Set Includes", value: cleanSpecString(specs.set_includes) },
+        { label: "Dimensions", value: cleanSpecString(specs.product_length) },
+        { label: "Care Instructions", value: cleanSpecString(specs.care_instructions) },
+      ]
+    : [
+        {
+          label: "Fabric",
+          value: cleanSpecString(product.fabric) || cleanSpecString(specs.fabric),
+        },
+        {
+          label: "Work / Embroidery",
+          value: cleanSpecString(product.weave) || cleanSpecString(specs.work),
+        },
+        { label: "Pattern", value: cleanSpecString(specs.pattern) },
+        { label: "Fit", value: cleanSpecString(specs.fit) },
+        { label: "Occasion", value: cleanSpecString(specs.occasion) },
+        { label: "Set Includes", value: cleanSpecString(specs.set_includes) },
+        { label: "Product Length", value: cleanSpecString(specs.product_length) },
+        { label: "Care Instructions", value: cleanSpecString(specs.care_instructions) },
+        { label: "Collar Style", value: cleanSpecString(specs.collar_style) },
+        { label: "Flare / Ghera", value: cleanSpecString(specs.ghera_flare) },
+        { label: "Waistband", value: cleanSpecString(specs.waistband) },
+      ];
+
+  const customRows: ProductDetailRow[] = Array.isArray(specs.custom_details)
+    ? (specs.custom_details as Array<{ label?: unknown; value?: unknown }>)
+        .map((row) => ({
+          label: cleanSpecString(row?.label),
+          value: cleanSpecString(row?.value),
+        }))
+        .filter((row) => row.label.length > 0 && row.value.length > 0)
+    : [];
+
+  const structuredRows = [...candidateRows, ...customRows].filter((row) => row.value.length > 0);
+  const descRows = parseDescriptionToDetailRows(product.description);
+  if (descRows.length === 0) {
+    return structuredRows;
+  }
+
+  const seenLabels = new Set(structuredRows.map((r) => r.label.toLowerCase()));
+  const seenValues = new Set(structuredRows.map((r) => r.value.toLowerCase()));
+  const merged = [...structuredRows];
+  for (const row of descRows) {
+    const normLabel = row.label.toLowerCase();
+    const normVal = row.value.toLowerCase();
+    if (seenLabels.has(normLabel) || seenValues.has(normVal)) {
+      continue;
+    }
+    seenLabels.add(normLabel);
+    seenValues.add(normVal);
+    merged.push(row);
+  }
+  return merged;
+}
+
+function sanitizeSizeChart(raw: unknown): ProductSizeChart | null {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as {
+    unit?: unknown;
+    columns?: unknown;
+    rows?: unknown;
+    note?: unknown;
+  };
+  if (!Array.isArray(candidate.columns) || !Array.isArray(candidate.rows)) return null;
+  const columns = candidate.columns.map((c) => (typeof c === "string" ? c.trim() : "")).filter(Boolean);
+  if (columns.length === 0) return null;
+  const rows = candidate.rows
+    .filter((r): r is unknown[] => Array.isArray(r))
+    .map((r) => columns.map((_, idx) => (typeof r[idx] === "string" ? r[idx].trim() : r[idx] !== undefined && r[idx] !== null ? String(r[idx]).trim() : "")))
+    .filter((r) => r.some((cell) => cell.length > 0));
+  if (rows.length === 0) return null;
+  const unit: "in" | "cm" | "none" =
+    candidate.unit === "in" || candidate.unit === "cm" || candidate.unit === "none"
+      ? candidate.unit
+      : "in";
+  const note = typeof candidate.note === "string" && candidate.note.trim() ? candidate.note.trim() : undefined;
+  return { unit, columns, rows, ...(note ? { note } : {}) };
+}
+
+function filterChartRowsToAvailableSizes(
+  columns: string[],
+  allRows: string[][],
+  availableSizes?: string[]
+): string[][] {
+  if (!Array.isArray(availableSizes) || availableSizes.length === 0) {
+    return allRows;
+  }
+  const normalizedAvailable = availableSizes.map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (normalizedAvailable.length === 0) return allRows;
+
+  // Match either exact size label ("38 (S)", "S") or parenthetical short token ("38 (S)" -> "s")
+  const matched = allRows.filter((row) => {
+    const rowSize = (row[0] || "").trim().toLowerCase();
+    return normalizedAvailable.some((avail) => {
+      if (avail === rowSize) return true;
+      const parenMatch = rowSize.match(/\(([^)]+)\)/);
+      if (parenMatch && parenMatch[1].trim() === avail) return true;
+      const availParen = avail.match(/\(([^)]+)\)/);
+      if (availParen && availParen[1].trim() === rowSize) return true;
+      return false;
+    });
+  });
+
+  if (matched.length > 0) {
+    // Also append any custom sizes that aren't in the default template? No, keep matched template rows cleanly
+    // unless none of the product's sizes matched (e.g. only "Free Size")
+    return matched;
+  }
+
+  if (normalizedAvailable.length === 1 && normalizedAvailable[0].includes("free")) {
+    return [[availableSizes[0], ...columns.slice(1).map(() => "Free / Comfort Fit")]];
+  }
+
+  return allRows;
+}
+
+/**
+ * Returns the single category-appropriate default size chart for a product.
+ */
+export function getDefaultSizeChartForCategory(
+  category?: string | null,
+  availableSizes?: string[]
+): ProductSizeChart {
+  const cat = (category || "").trim();
+
+  if (cat === "Sarees") {
+    return {
+      unit: "none",
+      columns: ["Component", "Measurement", "Fit & Drape Notes"],
+      rows: [
+        ["Saree Length", "5.5 Meters", "Standard full-length 6-yard drape"],
+        ["Saree Width", "44–45 Inches", "Fits all heights comfortably"],
+        ["Blouse Piece", "0.8 Meters", "Unstitched matching running fabric"],
+        ["Finishing", "Fall & Pico Included", "Pre-finished and ready to drape"],
+      ],
+    };
+  }
+
+  if (cat === "Men's Wear") {
+    const columns = ["Size", "Chest", "Shoulder", "Kurta Length"];
+    const baseRows = [
+      ["38 (S)", "38", "17", "40"],
+      ["40 (M)", "40", "17.75", "41"],
+      ["42 (L)", "42", "18.5", "42"],
+      ["44 (XL)", "44", "19.25", "43"],
+      ["46 (XXL)", "46", "20", "44"],
+    ];
+    return {
+      unit: "in",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Jewelry") {
+    const columns = ["Size", "Inner Diameter / Dimension", "Fit Note"];
+    const baseRows = [
+      ["Free Size", "Adjustable", "Fits comfortably with adjustable dori / clasp"],
+      ["Adjustable", "Flexible", "Adjustable link or cord fit"],
+      ["2.4", "2.25 in (57.2 mm)", "Standard Small bangle"],
+      ["2.6", "2.37 in (60.3 mm)", "Standard Medium bangle"],
+      ["2.8", "2.50 in (63.5 mm)", "Standard Large bangle"],
+      ["12", "16.5 mm", "Indian Ring Size 12"],
+      ["14", "17.2 mm", "Indian Ring Size 14"],
+      ["16", "17.8 mm", "Indian Ring Size 16"],
+      ["18", "18.5 mm", "Indian Ring Size 18"],
+    ];
+    return {
+      unit: "none",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Perfumes") {
+    const columns = ["Volume", "Approx. Sprays", "Ideal For"];
+    const baseRows = [
+      ["12 ml Attar", "Roll-on Oil", "Concentrated pulse-point wear"],
+      ["15 ml", "~225 sprays", "Discovery & clutch carry"],
+      ["30 ml", "~450 sprays", "Travel & everyday ritual"],
+      ["50 ml", "~750 sprays", "Signature daily flacon"],
+      ["100 ml", "~1,500 sprays", "Collector keepsake edition"],
+    ];
+    return {
+      unit: "none",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Short Kurti") {
+    const columns = ["Size", "Bust", "Waist", "Hip", "Kurti Length"];
+    const baseRows = [
+      ["XS", "32", "26", "36", "26"],
+      ["S", "34", "28", "38", "27"],
+      ["M", "36", "30", "40", "28"],
+      ["L", "38", "32", "42", "28"],
+      ["XL", "40", "34", "44", "29"],
+      ["XXL", "42", "36", "46", "29"],
+      ["XXXL", "44", "38", "48", "30"],
+    ];
+    return {
+      unit: "in",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Lehnga") {
+    const columns = ["Size", "Bust", "Waist", "Blouse Length", "Lehnga Length"];
+    const baseRows = [
+      ["XS", "32", "26", "14", "41"],
+      ["S", "34", "28", "14.5", "41"],
+      ["M", "36", "30", "15", "42"],
+      ["L", "38", "32", "15.5", "42"],
+      ["XL", "40", "34", "16", "43"],
+      ["XXL", "42", "36", "16", "43"],
+      ["XXXL", "44", "38", "16.5", "43"],
+    ];
+    return {
+      unit: "in",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Indo Western") {
+    const columns = ["Size", "Bust", "Waist", "Hip", "Length"];
+    const baseRows = [
+      ["XS", "32", "26", "36", "44"],
+      ["S", "34", "28", "38", "44"],
+      ["M", "36", "30", "40", "45"],
+      ["L", "38", "32", "42", "45"],
+      ["XL", "40", "34", "44", "46"],
+      ["XXL", "42", "36", "46", "46"],
+      ["XXXL", "44", "38", "48", "46"],
+    ];
+    return {
+      unit: "in",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  // Dresses, Co-ords, New Arrivals, Occasion Wear
+  const columns = ["Size", "Bust", "Waist", "Hip", "Length"];
+  const baseRows = [
+    ["XS", "32", "26", "36", "46"],
+    ["S", "34", "28", "38", "46"],
+    ["M", "36", "30", "40", "47"],
+    ["L", "38", "32", "42", "47"],
+    ["XL", "40", "34", "44", "48"],
+    ["XXL", "42", "36", "46", "48"],
+    ["XXXL", "44", "38", "48", "48"],
+  ];
+  return {
+    unit: "in",
+    columns,
+    rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+  };
+}
+
+/**
+ * Resolves the single size chart for a specific product:
+ * uses the admin-customized per-product chart when present, otherwise
+ * falls back to that product's category chart (never showing unrelated categories).
+ */
+export function resolveProductSizeChart(
+  product: Pick<Product, "category" | "available_sizes" | "specifications" | "size_chart">
+): { chart: ProductSizeChart; isCustom: boolean } {
+  const custom =
+    sanitizeSizeChart(product.size_chart) ||
+    sanitizeSizeChart((product.specifications as Record<string, unknown> | undefined)?.size_chart);
+  if (custom) {
+    return { chart: custom, isCustom: true };
+  }
+  return {
+    chart: getDefaultSizeChartForCategory(product.category, product.available_sizes),
+    isCustom: false,
+  };
+}
+
+/**
+ * Converts and formats a single measurement cell between inches and centimeters
+ * when the chart uses numeric inch/cm units; leaves non-numeric text unchanged.
+ */
+export function formatSizeChartCellValue(
+  rawValue: string,
+  sourceUnit: "in" | "cm" | "none" = "in",
+  targetUnit: "in" | "cm" = "in"
+): string {
+  const trimmed = (rawValue || "").trim();
+  if (!trimmed || sourceUnit === "none") return trimmed;
+
+  const numericOnly = trimmed.replace(/[″"'\s]/g, "").replace(/cm$/i, "");
+  const isPureNumber = /^\d+(\.\d+)?$/.test(numericOnly);
+  if (!isPureNumber) return trimmed;
+
+  const num = Number(numericOnly);
+  if (!Number.isFinite(num)) return trimmed;
+
+  if (sourceUnit === targetUnit) {
+    return targetUnit === "in" ? `${numericOnly}″` : `${numericOnly} cm`;
+  }
+  if (sourceUnit === "in" && targetUnit === "cm") {
+    return `${Math.round(num * 2.54)} cm`;
+  }
+  // cm -> in
+  const inches = Math.round((num / 2.54) * 10) / 10;
+  return `${Number.isInteger(inches) ? inches : inches.toFixed(1)}″`;
+}
+
+/**
+ * Formats total bought counts cleanly in Myntra-style social proof (e.g. "120", "1.2k+").
+ */
+export function formatBoughtCount(count?: number | null): string {
+  const num = typeof count === "number" && Number.isFinite(count) ? Math.floor(count) : 0;
+  if (num <= 0) return "";
+  if (num >= 1000) {
+    const formatted = (num / 1000).toFixed(1).replace(/\.0$/, "");
+    return `${formatted}k+`;
+  }
+  return String(num);
+}
+
+/**
+ * Computes rounded 1-decimal rating average and review count from a list of numeric ratings.
+ */
+export function computeProductRatingSummary(ratings: number[]): {
+  rating_avg: number;
+  rating_count: number;
+} {
+  const valid = ratings.filter((r) => Number.isFinite(r) && r >= 1 && r <= 5);
+  if (valid.length === 0) {
+    return { rating_avg: 0, rating_count: 0 };
+  }
+  const sum = valid.reduce((acc, r) => acc + r, 0);
+  return {
+    rating_avg: Math.round((sum / valid.length) * 10) / 10,
+    rating_count: valid.length,
+  };
+}
+
+/**
+ * Resolves the effective unit price for a selected colour/size variant,
+ * falling back to the base product price when no variant override exists.
+ */
+export function resolveVariantUnitPrice(
+  product: Pick<Product, "price" | "color_variants">,
+  colorName?: string | null,
+  sizeName?: string | null
+): number {
+  const basePrice = Number(product.price) || 0;
+  const cleanColor = (colorName || "").trim().toLowerCase();
+  const cleanSize = (sizeName || "").trim().toLowerCase();
+  const variants = Array.isArray(product.color_variants) ? product.color_variants : [];
+  if (variants.length === 0) return basePrice;
+
+  const matchedVariant = cleanColor
+    ? variants.find((v) => String(v.name || "").trim().toLowerCase() === cleanColor)
+    : variants.length === 1
+    ? variants[0]
+    : undefined;
+
+  if (matchedVariant && Array.isArray(matchedVariant.sizes) && cleanSize) {
+    const matchedSize = matchedVariant.sizes.find(
+      (s) => String(s.size || "").trim().toLowerCase() === cleanSize
+    );
+    if (matchedSize && typeof matchedSize.price === "number" && matchedSize.price > 0) {
+      return matchedSize.price;
+    }
+  }
+  return basePrice;
+}
+
+/**
+ * Resolves the available stock for a selected colour/size variant,
+ * falling back to size_inventory and then aggregate stock_count.
+ */
+export function resolveVariantStock(
+  product: Pick<Product, "stock_count" | "size_inventory" | "color_variants" | "specifications">,
+  colorName?: string | null,
+  sizeName?: string | null
+): number | null {
+  const cleanColor = (colorName || "").trim().toLowerCase();
+  const cleanSize = (sizeName || "").trim().toLowerCase();
+  const variants = Array.isArray(product.color_variants) ? product.color_variants : [];
+
+  if (variants.length > 0 && cleanColor) {
+    const matchedVariant = variants.find(
+      (v) => String(v.name || "").trim().toLowerCase() === cleanColor
+    );
+    if (matchedVariant) {
+      if (Array.isArray(matchedVariant.sizes) && matchedVariant.sizes.length > 0) {
+        if (cleanSize) {
+          const matchedSize = matchedVariant.sizes.find(
+            (s) => String(s.size || "").trim().toLowerCase() === cleanSize
+          );
+          if (matchedSize && typeof matchedSize.stock === "number") {
+            return Math.max(0, matchedSize.stock);
+          }
+          return 0;
+        }
+        return matchedVariant.sizes.reduce((sum, s) => sum + Math.max(0, Number(s.stock) || 0), 0);
+      }
+      if (typeof matchedVariant.stock === "number") {
+        return Math.max(0, matchedVariant.stock);
+      }
+    }
+  }
+
+  const sizeInv =
+    product.size_inventory ||
+    ((product.specifications as Record<string, unknown> | undefined)?.size_inventory as
+      | Record<string, number>
+      | undefined);
+  if (sizeInv && cleanSize) {
+    const matchKey = Object.keys(sizeInv).find((k) => k.trim().toLowerCase() === cleanSize);
+    if (matchKey && sizeInv[matchKey] !== undefined) {
+      return Math.max(0, Number(sizeInv[matchKey]) || 0);
+    }
+  }
+
+  return typeof product.stock_count === "number" ? Math.max(0, product.stock_count) : null;
 }

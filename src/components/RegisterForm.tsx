@@ -3,9 +3,10 @@
 import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import AvsaraaLogo from "./AvsaraaLogo";
 import { supabase } from "@/lib/supabaseClient";
+import { sanitizeRedirectPath } from "./LoginForm";
 import {
   BackArrowIcon,
   UserIcon,
@@ -27,6 +28,11 @@ export default function RegisterForm({
   onBack,
 }: RegisterFormProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTo = sanitizeRedirectPath(
+    searchParams?.get("redirectTo") || searchParams?.get("redirect"),
+    "/account"
+  );
 
   // Form Fields
   const [fullName, setFullName] = useState("");
@@ -184,7 +190,7 @@ export default function RegisterForm({
             full_name: cleanName,
             phone_number: normalizedPhone,
           },
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=/account`,
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`,
         },
       });
 
@@ -223,9 +229,14 @@ export default function RegisterForm({
 
       // Auto-authenticated session
       window.dispatchEvent(new Event("avsaraa-auth-changed"));
+      fetch("/api/customer/claim-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoClaim: true }),
+      }).catch(() => {});
       showToast(`Welcome to Avsaraa, ${cleanName.split(" ")[0]}!`);
       setTimeout(() => {
-        router.push("/account");
+        router.push(redirectTo);
         router.refresh();
       }, 600);
     } catch (err: unknown) {
@@ -238,7 +249,7 @@ export default function RegisterForm({
   const handleGoogleSignUp = async () => {
     setIsGoogleLoading(true);
     try {
-      const redirectUrl = `${window.location.origin}/auth/callback?next=/account`;
+      const redirectUrl = `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`;
 
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -908,7 +919,11 @@ export default function RegisterForm({
               </button>
             ) : (
               <Link
-                href="/login"
+                href={
+                  redirectTo && redirectTo !== "/account"
+                    ? `/login?redirectTo=${encodeURIComponent(redirectTo)}`
+                    : "/login"
+                }
                 style={{
                   fontWeight: 600,
                   color: "#261B13",

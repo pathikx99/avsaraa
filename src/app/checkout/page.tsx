@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -48,7 +48,7 @@ const INDIAN_STATES = ALL_INDIAN_STATES;
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { cartItems, totalItems, subtotal, clearCart, appliedCoupon, openCart } = useCart();
+  const { cartItems, totalItems, subtotal, clearCart, appliedCoupon, applyPromoCode, couponError, openCart } = useCart();
 
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -101,6 +101,7 @@ export default function CheckoutPage() {
   const [verifiedAuthEmail, setVerifiedAuthEmail] = useState<string | null>(null);
   const [verifiedTokenPhone, setVerifiedTokenPhone] = useState<string | null>(null);
   const [verifiedTokenEmail, setVerifiedTokenEmail] = useState<string | null>(null);
+  const [checkoutEmail, setCheckoutEmail] = useState<string>("");
 
   // Modal Stepper State: "whatsapp" -> "email"
   const [verificationStep, setVerificationStep] = useState<"whatsapp" | "email">("whatsapp");
@@ -163,59 +164,96 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     let mounted = true;
-    supabase.auth.getUser().then(async ({ data }) => {
+
+    const hydrateAuthUser = async (currentUser: User | null) => {
       if (!mounted) return;
-      if (!data.user) {
+      if (!currentUser) {
         setUser(null);
+        setVerifiedAuthEmail(null);
+        setVerifiedProfilePhone(null);
+        setAvailableRewardPoints(0);
+        setRedeemPointsEnabled(false);
+        setAddresses([]);
+        setSelectedAddressId(null);
         setAuthLoading(false);
         setLoadingAddresses(false);
         setIsAddingNewAddress(true);
-      } else {
-        setUser(data.user);
-        if (data.user.email && !data.user.email.endsWith("@phone.avsaraa.in")) {
-          setNewAddress((prev) => ({ ...prev, email: data.user.email || "" }));
-          const isGoogle = data.user.app_metadata?.provider === "google";
-          if (data.user.email_confirmed_at || isGoogle) {
-            setVerifiedAuthEmail(data.user.email);
-          }
-        }
-
-        // Check profile for verified phone
-        try {
-          const { data: profData } = await supabase
-            .from("profiles")
-            .select("*")
-            .eq("id", data.user.id)
-            .maybeSingle();
-
-          if (profData) {
-            const profileRecord = profData as {
-              phone_number?: string | null;
-              phone_verified?: boolean | null;
-              reward_points?: number | null;
-            };
-            if (typeof profileRecord.reward_points === "number" && profileRecord.reward_points > 0) {
-              setAvailableRewardPoints(Math.floor(profileRecord.reward_points));
-            }
-            if (profileRecord.phone_number) {
-              const hasVerifiedFlag = Boolean(profileRecord.phone_verified);
-              const isUserPhoneConfirmed = Boolean(data.user.phone_confirmed_at);
-              if (hasVerifiedFlag || isUserPhoneConfirmed) {
-                setVerifiedProfilePhone(profileRecord.phone_number);
-              }
-            }
-          }
-        } catch {
-          // Non-blocking
-        }
-
-        setAuthLoading(false);
-        loadAddresses(data.user.id);
+        return;
       }
+
+      setUser(currentUser);
+      if (currentUser.email && !currentUser.email.endsWith("@phone.avsaraa.in")) {
+        setNewAddress((prev) => ({ ...prev, email: prev.email || currentUser.email || "" }));
+        setCheckoutEmail((prev) => prev || currentUser.email || "");
+        const isGoogle = currentUser.app_metadata?.provider === "google";
+        if (currentUser.email_confirmed_at || isGoogle) {
+          setVerifiedAuthEmail(currentUser.email);
+        }
+      } else {
+        setVerifiedAuthEmail(null);
+      }
+
+      // Check profile for verified phone and reward points
+      try {
+        const { data: profData } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", currentUser.id)
+          .maybeSingle();
+
+        if (!mounted) return;
+        if (profData) {
+          const profileRecord = profData as {
+            phone_number?: string | null;
+            phone_verified?: boolean | null;
+            email?: string | null;
+            reward_points?: number | null;
+          };
+          if (typeof profileRecord.reward_points === "number" && profileRecord.reward_points > 0) {
+            setAvailableRewardPoints(Math.floor(profileRecord.reward_points));
+          }
+          if (profileRecord.email && !profileRecord.email.endsWith("@phone.avsaraa.in")) {
+            setNewAddress((prev) => ({ ...prev, email: prev.email || profileRecord.email || "" }));
+            setCheckoutEmail((prev) => prev || profileRecord.email || "");
+          }
+          if (profileRecord.phone_number) {
+            const hasVerifiedFlag = Boolean(profileRecord.phone_verified);
+            const isUserPhoneConfirmed = Boolean(currentUser.phone_confirmed_at);
+            if (hasVerifiedFlag || isUserPhoneConfirmed) {
+              setVerifiedProfilePhone(profileRecord.phone_number);
+            }
+          }
+        }
+      } catch {
+        // Non-blocking
+      }
+
+      setAuthLoading(false);
+      loadAddresses(currentUser.id);
+    };
+
+    const syncAuth = () => {
+      supabase.auth.getUser().then(({ data }) => {
+        if (!mounted) return;
+        void hydrateAuthUser(data.user ?? null);
+      });
+    };
+
+    syncAuth();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      void hydrateAuthUser(session?.user ?? null);
     });
+
+    window.addEventListener("avsaraa-auth-changed", syncAuth);
 
     return () => {
       mounted = false;
+      subscription.unsubscribe();
+      window.removeEventListener("avsaraa-auth-changed", syncAuth);
     };
   }, [loadAddresses]);
 
@@ -289,6 +327,7 @@ export default function CheckoutPage() {
         user_id: "guest-user",
         recipient_name: newAddress.recipient_name.trim(),
         phone_number: newAddress.phone_number.trim(),
+        email: newAddress.email.trim() || null,
         address_line1: newAddress.address_line1.trim(),
         address_line2: newAddress.address_line2.trim() || null,
         landmark: newAddress.landmark.trim() || null,
@@ -299,6 +338,9 @@ export default function CheckoutPage() {
         address_type: newAddress.address_type || "Home",
         is_default: true,
       };
+      if (newAddress.email.trim()) {
+        setCheckoutEmail(newAddress.email.trim());
+      }
       setAddresses([guestAddressItem]);
       setSelectedAddressId(guestAddressItem.id);
       setIsAddingNewAddress(false);
@@ -360,11 +402,18 @@ export default function CheckoutPage() {
         setAddresses((prev) => [created, ...prev]);
         setSelectedAddressId(created.id);
         setIsAddingNewAddress(false);
+        const preservedEmail =
+          user?.email && !user.email.endsWith("@phone.avsaraa.in")
+            ? user.email
+            : newAddress.email;
+        if (preservedEmail && !preservedEmail.endsWith("@phone.avsaraa.in")) {
+          setCheckoutEmail((prev) => prev || preservedEmail);
+        }
         // Reset form
         setNewAddress({
           recipient_name: "",
           phone_number: "",
-          email: "",
+          email: preservedEmail || "",
           address_line1: "",
           address_line2: "",
           landmark: "",
@@ -487,11 +536,68 @@ export default function CheckoutPage() {
     newAddress.postal_code.trim()
   );
 
+  const resolvedCheckoutEmail = (() => {
+    const selectedEmail =
+      selectedAddress?.email && !selectedAddress.email.endsWith("@phone.avsaraa.in")
+        ? selectedAddress.email.trim()
+        : "";
+    const typedCheckoutEmail =
+      checkoutEmail.trim() && !checkoutEmail.trim().endsWith("@phone.avsaraa.in")
+        ? checkoutEmail.trim()
+        : "";
+    const formEmail =
+      newAddress.email.trim() && !newAddress.email.trim().endsWith("@phone.avsaraa.in")
+        ? newAddress.email.trim()
+        : "";
+    const authRealEmail =
+      user?.email && !user.email.endsWith("@phone.avsaraa.in") ? user.email.trim() : "";
+
+    if (isAddingNewAddress) {
+      return formEmail || typedCheckoutEmail || authRealEmail;
+    }
+    return selectedEmail || typedCheckoutEmail || authRealEmail || formEmail;
+  })();
+
   const selectedAddressObj = addresses.find((a) => a.id === selectedAddressId) || null;
+  const lastCouponContactKeyRef = useRef<string>("");
+
+  // Re-validate bag promo code once customer checkout contact (email/phone) is known
+  useEffect(() => {
+    if (!appliedCoupon?.code) {
+      lastCouponContactKeyRef.current = "";
+      return;
+    }
+    const rawContact =
+      resolvedCheckoutEmail ||
+      selectedAddress?.phone_number ||
+      newAddress.phone_number ||
+      "";
+    const trimmedContact = rawContact.trim();
+    const isCompleteContact =
+      trimmedContact.includes("@") || trimmedContact.replace(/\D/g, "").length >= 10;
+    if (!isCompleteContact) return;
+
+    const checkKey = `${appliedCoupon.code}|${trimmedContact}|${subtotal}`;
+    if (lastCouponContactKeyRef.current === checkKey) return;
+
+    const timer = setTimeout(() => {
+      lastCouponContactKeyRef.current = checkKey;
+      void applyPromoCode(appliedCoupon.code, subtotal, trimmedContact);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    appliedCoupon?.code,
+    resolvedCheckoutEmail,
+    selectedAddress?.phone_number,
+    newAddress.phone_number,
+    subtotal,
+    applyPromoCode,
+  ]);
   const isSelectedAddressValid = Boolean(
     selectedAddressObj &&
     isValidIndianPincode(selectedAddressObj.postal_code) &&
-    selectedAddressObj.state.trim()
+    selectedAddressObj.state.trim() &&
+    resolvedCheckoutEmail.includes("@")
   );
 
   const hasValidAddress = isAddingNewAddress
@@ -537,9 +643,7 @@ export default function CheckoutPage() {
   const handleSendEmailOtp = async (emailAddress?: string) => {
     const rawTargetEmail =
       emailAddress ||
-      selectedAddress?.email ||
-      newAddress.email ||
-      (user?.email && !user.email.endsWith("@phone.avsaraa.in") ? user.email : "");
+      resolvedCheckoutEmail;
     const targetEmail = rawTargetEmail && !rawTargetEmail.endsWith("@phone.avsaraa.in") ? rawTargetEmail.trim() : "";
     if (!targetEmail || !targetEmail.includes("@")) {
       setOtpError("A valid email address is required for order confirmation and invoice.");
@@ -576,11 +680,7 @@ export default function CheckoutPage() {
   // Verify Current OTP Step
   const handleVerifyCurrentStep = async () => {
     const currentPhone = selectedAddress?.phone_number || newAddress.phone_number;
-    const rawEmail =
-      selectedAddress?.email ||
-      newAddress.email ||
-      (user?.email && !user.email.endsWith("@phone.avsaraa.in") ? user.email : "");
-    const currentEmail = rawEmail.trim();
+    const currentEmail = resolvedCheckoutEmail.trim();
 
     if (!otpInput.trim() || otpInput.trim().length !== 6) {
       setOtpError("Please enter the 6-digit verification code.");
@@ -763,11 +863,39 @@ export default function CheckoutPage() {
     }
   };
 
-  const handleSandboxPaymentDismiss = () => {
+  const releaseAbandonedOrder = async (
+    orderId: string,
+    razorpayOrderId: string,
+    reason: string
+  ) => {
+    try {
+      await fetch("/api/razorpay/abandon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order_id: orderId,
+          razorpay_order_id: razorpayOrderId,
+          reason,
+        }),
+      });
+    } catch {
+      // Best-effort release
+    }
+  };
+
+  const handleSandboxPaymentDismiss = async () => {
+    const snap = razorpaySandboxData;
     setRazorpaySandboxData(null);
     setSubmittingOrder(false);
+    if (snap) {
+      await releaseAbandonedOrder(
+        snap.orderId,
+        snap.razorpayOrderId,
+        "Sandbox payment window dismissed by customer"
+      );
+    }
     setErrorMessage(
-      "Payment window was closed. Your shopping bag and address are preserved so you can retry whenever ready."
+      "Payment window was closed. Your shopping bag, promo code, and wallet balance are preserved so you can retry whenever ready."
     );
   };
 
@@ -821,7 +949,8 @@ export default function CheckoutPage() {
 
     if (selectedAddress) {
       const selectedEmail = selectedAddress.email && !selectedAddress.email.endsWith("@phone.avsaraa.in") ? selectedAddress.email.trim() : null;
-      const snapshotEmail = selectedEmail || userRealEmail || (newAddress.email.trim() && !newAddress.email.endsWith("@phone.avsaraa.in") ? newAddress.email.trim() : null);
+      const typedEmail = checkoutEmail.trim() && !checkoutEmail.trim().endsWith("@phone.avsaraa.in") ? checkoutEmail.trim() : null;
+      const snapshotEmail = selectedEmail || typedEmail || userRealEmail || (newAddress.email.trim() && !newAddress.email.endsWith("@phone.avsaraa.in") ? newAddress.email.trim() : null);
 
       addressSnapshot = {
         recipient_name: selectedAddress.recipient_name,
@@ -845,7 +974,7 @@ export default function CheckoutPage() {
       newAddress.city &&
       newAddress.postal_code
     ) {
-      const resolvedEmail = (newAddress.email.trim() && !newAddress.email.endsWith("@phone.avsaraa.in")) ? newAddress.email.trim() : userRealEmail;
+      const resolvedEmail = (newAddress.email.trim() && !newAddress.email.endsWith("@phone.avsaraa.in")) ? newAddress.email.trim() : (checkoutEmail.trim() && !checkoutEmail.trim().endsWith("@phone.avsaraa.in") ? checkoutEmail.trim() : userRealEmail);
       if (!resolvedEmail || !resolvedEmail.includes("@")) {
         setErrorMessage("Please provide a valid email address for your order invoice and delivery updates.");
         return;
@@ -887,18 +1016,21 @@ export default function CheckoutPage() {
 
     try {
       const orderItemsPayload = cartItems.map((item) => {
-        const nameParts = item.product.name
-          .split(" · ")
-          .map((p) => p.trim())
-          .filter((p) => p && p !== "Pre-Order");
-        const parsedSize = nameParts[1] || "Standard Size";
-        const parsedColor = nameParts[2] || "Default";
+        const prodWithSelection = item.product as typeof item.product & {
+          selectedSize?: string;
+          selectedColor?: string;
+          tailored_blouse?: boolean;
+        };
+        const parsed = parseCartItemDisplay(item.product);
+        const parsedSize = prodWithSelection.selectedSize || parsed.size || "Standard Size";
+        const parsedColor = prodWithSelection.selectedColor || parsed.color || "Default";
         return {
           product_id: item.product.id,
           product_name: item.product.name,
           image_url: resolveProductImage(item.product.image_url),
           size: parsedSize,
           color: parsedColor,
+          tailored_blouse: Boolean(prodWithSelection.tailored_blouse),
           unit_price: item.product.price,
           quantity: item.quantity,
         };
@@ -995,9 +1127,14 @@ export default function CheckoutPage() {
           modal: {
             confirm_close: true,
             ondismiss: () => {
+              void releaseAbandonedOrder(
+                createData.order_id,
+                createData.razorpay_order_id,
+                "Razorpay modal dismissed by customer"
+              );
               setSubmittingOrder(false);
               setErrorMessage(
-                "Payment was not completed. Your shopping bag and address are preserved so you can retry whenever ready."
+                "Payment was not completed. Your shopping bag, promo code, and wallet balance are preserved so you can retry whenever ready."
               );
             },
           },
@@ -1046,6 +1183,11 @@ export default function CheckoutPage() {
 
         const rzp = new window.Razorpay(rzpOptions);
         rzp.on("payment.failed", (failedRes: RazorpayFailureResponse) => {
+          void releaseAbandonedOrder(
+            createData.order_id,
+            createData.razorpay_order_id,
+            failedRes.error?.description || "Payment rejected by bank"
+          );
           setErrorMessage(
             failedRes.error?.description || "Payment was rejected by bank. Please try another card or UPI option."
           );
@@ -1101,11 +1243,12 @@ export default function CheckoutPage() {
     }
 
     const currentPhone = selectedAddress?.phone_number || newAddress.phone_number;
-    const rawEmail =
-      selectedAddress?.email ||
-      newAddress.email ||
-      (user?.email && !user.email.endsWith("@phone.avsaraa.in") ? user.email : "");
-    const currentEmail = rawEmail.trim();
+    const phoneCheck = normalizePhoneNumber(currentPhone || "");
+    if (!phoneCheck.isValid) {
+      setErrorMessage(phoneCheck.error || "Please enter a valid 10-digit mobile number.");
+      return;
+    }
+    const currentEmail = resolvedCheckoutEmail.trim();
 
     if (!currentEmail || !currentEmail.includes("@")) {
       setErrorMessage("Please enter a valid email address for your order invoice and delivery updates.");
@@ -1690,10 +1833,56 @@ export default function CheckoutPage() {
                             >
                               <PhoneIcon size={13} color="#866951" />
                               <span>{addr.phone_number}</span>
+                              {addr.email && <span>· {addr.email}</span>}
                             </p>
                           </div>
                         );
                       })}
+
+                      {/* Email Input when using a saved address without an account real email (e.g. WhatsApp OTP sign-in) */}
+                      {!verifiedAuthEmail && (
+                        <div
+                          style={{
+                            marginTop: "6px",
+                            padding: "14px 16px",
+                            borderRadius: "12px",
+                            border: "1px solid #E2D7CC",
+                            backgroundColor: "#FAF7F2",
+                          }}
+                        >
+                          <label
+                            htmlFor="checkout_saved_addr_email"
+                            style={{
+                              display: "block",
+                              fontSize: "11px",
+                              textTransform: "uppercase",
+                              letterSpacing: "0.06em",
+                              color: "#866951",
+                              fontWeight: 700,
+                              marginBottom: "6px",
+                            }}
+                          >
+                            Email Address for Invoice &amp; Tracking *
+                          </label>
+                          <input
+                            id="checkout_saved_addr_email"
+                            type="email"
+                            autoComplete="email"
+                            required
+                            placeholder="you@example.com · GST invoice & courier alerts"
+                            value={checkoutEmail}
+                            onChange={(e) => setCheckoutEmail(e.target.value)}
+                            style={{
+                              width: "100%",
+                              padding: "10px 12px",
+                              borderRadius: "8px",
+                              border: "1px solid rgba(38, 27, 19, 0.22)",
+                              fontSize: "13px",
+                              backgroundColor: "#FFFFFF",
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2507,6 +2696,21 @@ export default function CheckoutPage() {
                   )}
                 </div>
 
+                {couponError && (
+                  <div
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      backgroundColor: "#FEF2F2",
+                      border: "1px solid #FECACA",
+                      fontSize: "11.5px",
+                      color: "#B91C1C",
+                    }}
+                  >
+                    {couponError}
+                  </div>
+                )}
+
                 {!appliedCoupon && (
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>
                     <button
@@ -2692,7 +2896,7 @@ export default function CheckoutPage() {
             {/* Stepper Progress Badges */}
             {(() => {
               const activePhone = selectedAddress?.phone_number || newAddress.phone_number || "";
-              const activeEmail = selectedAddress?.email || newAddress.email || user?.email || "";
+              const activeEmail = resolvedCheckoutEmail;
               const activePhoneNorm = activePhone ? normalizePhoneNumber(activePhone).normalized : "";
               const activeEmailClean = activeEmail.trim().toLowerCase();
 
@@ -2795,7 +2999,7 @@ export default function CheckoutPage() {
                 ) : (
                   <>
                     Enter the 6-digit verification code sent to{" "}
-                    <strong>{selectedAddress?.email || newAddress.email || user?.email}</strong> from support@avsaraa.in.
+                    <strong>{resolvedCheckoutEmail}</strong> from support@avsaraa.in.
                   </>
                 )}
               </p>
@@ -2921,9 +3125,19 @@ export default function CheckoutPage() {
                   </>
                 ) : (
                   <span>
-                    {verificationStep === "whatsapp" && (!verifiedAuthEmail && !emailProofToken)
-                      ? "Verify & Continue to Email →"
-                      : "Verify & Confirm Order →"}
+                    {(() => {
+                      const targetEmail = resolvedCheckoutEmail.trim().toLowerCase();
+                      const emailAlreadyVerified =
+                        Boolean(targetEmail) &&
+                        ((Boolean(verifiedAuthEmail) &&
+                          (verifiedAuthEmail || "").trim().toLowerCase() === targetEmail) ||
+                          (Boolean(emailProofToken) &&
+                            Boolean(verifiedTokenEmail) &&
+                            (verifiedTokenEmail || "").trim().toLowerCase() === targetEmail));
+                      return verificationStep === "whatsapp" && !emailAlreadyVerified
+                        ? "Verify & Continue to Email →"
+                        : "Verify & Confirm Order →";
+                    })()}
                   </span>
                 )}
               </button>

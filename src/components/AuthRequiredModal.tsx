@@ -3,6 +3,7 @@
 import React, { useState, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 
 import { HeartIcon, ShoppingBagIcon, CloseIcon } from "./Icons";
@@ -11,14 +12,26 @@ import { useAccessibleDialog } from "@/hooks/useAccessibleDialog";
 
 export default function AuthRequiredModal() {
   const { isAuthModalOpen, closeAuthModal, pendingProduct, authModalReason } = useCart();
+  const pathname = usePathname() || "/";
   const [imgError, setImgError] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  useAccessibleDialog(isAuthModalOpen, closeAuthModal, dialogRef);
+  const handleDismiss = () => {
+    try {
+      sessionStorage.removeItem("avsaraa_pending_wishlist_product");
+      sessionStorage.removeItem("avsaraa_pending_product");
+    } catch {}
+    closeAuthModal();
+  };
+
+  useAccessibleDialog(isAuthModalOpen, handleDismiss, dialogRef);
 
   if (!isAuthModalOpen) return null;
 
   const isWishlist = authModalReason === "wishlist";
+  const currentQuery = typeof window !== "undefined" ? window.location.search : "";
+  const redirectTarget = `${pathname}${currentQuery}` || "/";
+  const redirectParam = `?redirectTo=${encodeURIComponent(redirectTarget)}`;
 
   return (
     <div
@@ -40,7 +53,7 @@ export default function AuthRequiredModal() {
         zIndex: 1000,
         padding: "20px",
       }}
-      onClick={closeAuthModal}
+      onClick={handleDismiss}
     >
       <div
         ref={dialogRef}
@@ -61,7 +74,7 @@ export default function AuthRequiredModal() {
         {/* Close Button */}
         <button
           type="button"
-          onClick={closeAuthModal}
+          onClick={handleDismiss}
           aria-label="Close dialog"
           style={{
             position: "absolute",
@@ -199,7 +212,7 @@ export default function AuthRequiredModal() {
         {/* Action Buttons */}
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <Link
-            href="/login"
+            href={`/login${redirectParam}`}
             onClick={closeAuthModal}
             className="avsaraa-btn-primary"
             style={{
@@ -218,7 +231,7 @@ export default function AuthRequiredModal() {
           </Link>
 
           <Link
-            href="/register"
+            href={`/register${redirectParam}`}
             onClick={closeAuthModal}
             className="avsaraa-btn-outline"
             style={{
@@ -238,7 +251,7 @@ export default function AuthRequiredModal() {
 
           <button
             type="button"
-            onClick={closeAuthModal}
+            onClick={handleDismiss}
             style={{
               marginTop: "8px",
               fontSize: "12px",

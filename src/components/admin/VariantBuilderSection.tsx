@@ -82,9 +82,12 @@ type SizePresetGroup = "women" | "mens" | "perfumes" | "jewelry";
 
 const SIZE_PRESETS: Array<{ label: string; sizes: string[]; defaultStock: number; groups: SizePresetGroup[] }> = [
   { label: "Saree (Free Size)", sizes: ["Free Size"], defaultStock: 10, groups: ["women"] },
+  { label: "Free Size", sizes: ["Free Size"], defaultStock: 15, groups: ["women", "jewelry"] },
   { label: "S–XL", sizes: ["S", "M", "L", "XL"], defaultStock: 10, groups: ["women", "mens"] },
   { label: "XS–XXL", sizes: ["XS", "S", "M", "L", "XL", "XXL"], defaultStock: 10, groups: ["women", "mens"] },
+  { label: "XS–XXXL", sizes: ["XS", "S", "M", "L", "XL", "XXL", "XXXL"], defaultStock: 10, groups: ["women"] },
   { label: "Men's 38–44", sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)"], defaultStock: 10, groups: ["mens"] },
+  { label: "Men's 38–46", sizes: ["38 (S)", "40 (M)", "42 (L)", "44 (XL)", "46 (XXL)"], defaultStock: 10, groups: ["mens"] },
   { label: "Perfume 30–100ml", sizes: ["30 ml", "50 ml", "100 ml"], defaultStock: 15, groups: ["perfumes"] },
   { label: "Discovery 15–50ml", sizes: ["15 ml", "30 ml", "50 ml"], defaultStock: 15, groups: ["perfumes"] },
   { label: "Attar 12ml", sizes: ["12 ml Attar"], defaultStock: 20, groups: ["perfumes"] },

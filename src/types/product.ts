@@ -2,6 +2,9 @@ export type ProductCategory =
   | "Sarees"
   | "Dresses"
   | "Co-ords"
+  | "Short Kurti"
+  | "Indo Western"
+  | "Lehnga"
   | "Men's Wear"
   | "Perfumes"
   | "Jewelry"
@@ -12,6 +15,9 @@ export const PRODUCT_CATEGORIES: ProductCategory[] = [
   "Sarees",
   "Dresses",
   "Co-ords",
+  "Short Kurti",
+  "Indo Western",
+  "Lehnga",
   "Men's Wear",
   "Perfumes",
   "Jewelry",
@@ -23,6 +29,9 @@ export const WOMEN_APPAREL_CATEGORIES: ProductCategory[] = [
   "Sarees",
   "Dresses",
   "Co-ords",
+  "Short Kurti",
+  "Indo Western",
+  "Lehnga",
   "New Arrivals",
   "Occasion Wear",
 ];
@@ -38,6 +47,16 @@ export const SECONDARY_SECTION_ROUTES: Record<string, string> = {
   Perfumes: "/perfumes",
   Jewelry: "/jewelry",
 };
+
+export const OFFER_BADGE_OPTIONS = [
+  "Best Seller",
+  "Special Promo",
+  "Festive Offer",
+  "Sale",
+  "Under ₹1,299",
+  "Flash Deal",
+  "Limited Deal",
+] as const;
 
 export const GST_RATE_OPTIONS = [0, 2.5, 3, 5, 9, 12, 18] as const;
 export type GstRateOption = (typeof GST_RATE_OPTIONS)[number];
@@ -89,6 +108,13 @@ export interface ProductHighlight {
   description?: string;
 }
 
+export interface ProductSizeChart {
+  unit?: "in" | "cm" | "none";
+  columns: string[];
+  rows: string[][];
+  note?: string;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -103,6 +129,9 @@ export interface Product {
   occasion_tags?: string[];
   color_variants?: ColorVariant[];
   sales_count?: number;
+  rating_avg?: number;
+  rating_count?: number;
+  total_bought?: number;
   product_type?: ProductType;
   gallery_images?: string[];
   available_sizes?: string[];
@@ -129,6 +158,7 @@ export interface Product {
   pre_order_deposit_percent?: number;
   size_guide_url?: string;
   fit_notes?: string;
+  size_chart?: ProductSizeChart;
   publish_status?: "draft" | "scheduled" | "published" | "archived";
   scheduled_publish_at?: string;
   low_stock_threshold?: number;

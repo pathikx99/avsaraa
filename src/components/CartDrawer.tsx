@@ -7,7 +7,7 @@ import { useCart } from "@/context/CartContext";
 import { Product } from "@/types/product";
 import { getCartItemKey, parseCartItemDisplay } from "@/lib/cartUtils";
 import { ShoppingBagIcon, CloseIcon, CheckIcon, SpinnerIcon, SparkleStarIcon } from "./Icons";
-import { resolveProductImage } from "@/lib/productUtils";
+import { getColorVariantPrimaryImage, resolveProductImage, resolveVariantStock, resolveVariantUnitPrice } from "@/lib/productUtils";
 import { useAccessibleDialog } from "@/hooks/useAccessibleDialog";
 import { calculateOrderTotals, resolveProductGstRate, STANDARD_COURIER_FEE } from "@/lib/financials";
 
@@ -274,8 +274,13 @@ export default function CartDrawer() {
                 const itemKey = `${item.product.id}__${item.product.name}__${idx}`;
                 const itemCanonicalKey = getCartItemKey(item.product);
                 const parsed = parseCartItemDisplay(item.product);
+                const resolvedVarStock = resolveVariantStock(item.product, parsed.color, parsed.size);
                 const maxStock =
-                  item.product.stock_count && item.product.stock_count > 0 ? item.product.stock_count : 20;
+                  resolvedVarStock !== null && resolvedVarStock > 0
+                    ? resolvedVarStock
+                    : item.product.stock_count && item.product.stock_count > 0
+                    ? item.product.stock_count
+                    : 20;
                 const isAtMax = item.quantity >= maxStock;
 
                 return (
@@ -554,6 +559,8 @@ export default function CartDrawer() {
                       const firstSize =
                         firstColor?.sizes?.find((s) => s.stock > 0)?.size ||
                         item.available_sizes?.[0];
+                      const upsellPrice = resolveVariantUnitPrice(item, firstColor?.name, firstSize);
+                      const upsellStock = resolveVariantStock(item, firstColor?.name, firstSize);
                       return (
                         <div
                           key={item.id}
@@ -598,15 +605,23 @@ export default function CartDrawer() {
                               {item.name}
                             </Link>
                             <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#866951", marginTop: "2px" }}>
-                              ₹{Number(item.price).toLocaleString("en-IN")}
+                              ₹{upsellPrice.toLocaleString("en-IN")}
                               {firstSize ? ` · ${firstSize}` : ""}
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => {
+                              const sizeLabel = firstSize || "";
+                              const colorLabel = firstColor?.name || "";
+                              const variantName = [item.name, sizeLabel, colorLabel].filter(Boolean).join(" · ");
+                              const variantImg = getColorVariantPrimaryImage(firstColor) || item.image_url;
                               const productWithSelection = {
                                 ...item,
+                                price: upsellPrice,
+                                stock_count: upsellStock !== null && upsellStock > 0 ? upsellStock : item.stock_count,
+                                name: variantName,
+                                image_url: variantImg,
                                 selectedSize: firstSize,
                                 selectedColor: firstColor?.name,
                                 selectedColorHex: firstColor?.hex,

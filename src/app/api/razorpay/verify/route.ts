@@ -14,6 +14,8 @@ import { consumeContactProofTokens } from "@/lib/contactVerification";
 import { getClientIp } from "@/lib/requestIp";
 import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
 import { awardOrderRewardPointsOnce } from "@/lib/rewardsAndGiftCards";
+import { syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
+import { invalidateProductsCache } from "@/app/api/products/route";
 import type { Order, OrderItem } from "@/types/order";
 
 function timingSafeMatch(a: string, b: string): boolean {
@@ -359,8 +361,10 @@ export async function POST(request: Request) {
         payment_status: "Paid",
         shipping_address_snapshot: snapshot as Record<string, unknown> | null,
       });
+      invalidateProductsCache();
 
-      // Fire-and-forget email & WhatsApp notifications
+      // Fire-and-forget email, WhatsApp & Shiprocket sync
+      syncConfirmedOrderToShiprocket(adminClient, fullOrder.id).catch(() => {});
       dispatchOrderSuccessEmails(fullOrder).catch((e) =>
         console.warn("Notice: background email dispatch error:", e)
       );

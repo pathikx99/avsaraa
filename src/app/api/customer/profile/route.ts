@@ -3,6 +3,11 @@ import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { normalizePhoneNumber } from "@/lib/phoneUtils";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import {
+  verifyContactProofToken,
+  isContactProofTokenConsumed,
+  consumeContactProofTokens,
+} from "@/lib/contactVerification";
 import type { BodyProfile } from "@/types/bodyProfile";
 
 function sanitizeBodyProfiles(rawList: unknown): BodyProfile[] {
@@ -107,11 +112,30 @@ export async function PUT(request: Request) {
     }
 
     const body = await request.json();
-    const { full_name, phone_number, preferred_currency, body_profiles } = body;
+    const {
+      full_name,
+      phone_number,
+      phone_token,
+      email,
+      email_token,
+      preferred_currency,
+      body_profiles,
+    } = body as {
+      full_name?: unknown;
+      phone_number?: unknown;
+      phone_token?: unknown;
+      email?: unknown;
+      email_token?: unknown;
+      preferred_currency?: unknown;
+      body_profiles?: unknown;
+    };
 
     const adminClient = getAdminSupabaseClient();
     const hasProfileUpdates =
-      full_name !== undefined || phone_number !== undefined || preferred_currency !== undefined;
+      full_name !== undefined ||
+      phone_number !== undefined ||
+      email !== undefined ||
+      preferred_currency !== undefined;
 
     let updatedProfile: unknown = null;
     if (hasProfileUpdates) {
@@ -121,7 +145,7 @@ export async function PUT(request: Request) {
 
       const { data: currentProfile } = await adminClient
         .from("profiles")
-        .select("phone_number")
+        .select("phone_number, phone_verified, email")
         .eq("id", user.id)
         .maybeSingle();
 
@@ -139,18 +163,144 @@ export async function PUT(request: Request) {
           nextPhone = phoneValidation.normalized;
         }
         updates.phone_number = nextPhone;
-        if (nextPhone !== (currentProfile?.phone_number ?? null)) {
+        if (nextPhone && typeof phone_token === "string" && phone_token.trim()) {
+          const cleanPhoneToken = phone_token.trim();
+          const consumed = await isContactProofTokenConsumed(cleanPhoneToken);
+          if (consumed) {
+            return NextResponse.json(
+              { success: false, error: "This WhatsApp verification code has already been used. Please request a new code." },
+              { status: 400 }
+            );
+          }
+          const phoneCheckA = verifyContactProofToken(cleanPhoneToken, nextPhone, "phone");
+          const phoneCheckB = phoneCheckA.valid
+            ? phoneCheckA
+            : verifyContactProofToken(cleanPhoneToken, nextPhone, "order_phone");
+          if (!phoneCheckB.valid) {
+            return NextResponse.json(
+              { success: false, error: phoneCheckB.error || "Invalid or expired WhatsApp verification token." },
+              { status: 400 }
+            );
+          }
+
+          // Check whether another account already holds this phone (only verified owners block takeover)
+          const { data: conflicting } = await adminClient
+            .from("profiles")
+            .select("id, phone_verified")
+            .eq("phone_number", nextPhone)
+            .neq("id", user.id)
+            .limit(1);
+
+          const conflictRow = conflicting?.[0];
+          if (conflictRow && conflictRow.phone_verified) {
+            return NextResponse.json(
+              { success: false, error: "This mobile number is already verified on another account." },
+              { status: 409 }
+            );
+          }
+          if (conflictRow && !conflictRow.phone_verified) {
+            await adminClient
+              .from("profiles")
+              .update({ phone_number: null, phone_verified: false, phone_verified_at: null, updated_at: new Date().toISOString() })
+              .eq("id", conflictRow.id)
+              .eq("phone_verified", false);
+          }
+
+          await consumeContactProofTokens({ phone_token: cleanPhoneToken });
+          updates.phone_verified = true;
+          updates.phone_verified_at = new Date().toISOString();
+
+          try {
+            await adminClient.auth.admin.updateUserById(user.id, {
+              phone: nextPhone,
+              phone_confirm: true,
+            });
+          } catch {
+            // Best-effort sync to auth.users
+          }
+        } else if (nextPhone !== (currentProfile?.phone_number ?? null)) {
           updates.phone_verified = false;
           updates.phone_verified_at = null;
         }
       }
+
+      let resolvedEmailForUpsert = currentProfile?.email || user.email || "";
+      if (email !== undefined && email !== null && String(email).trim() !== "") {
+        const nextEmail = String(email).trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail) || nextEmail.endsWith("@phone.avsaraa.in")) {
+          return NextResponse.json(
+            { success: false, error: "Please enter a valid personal email address." },
+            { status: 400 }
+          );
+        }
+
+        const currentRealEmail = (currentProfile?.email || user.email || "").trim().toLowerCase();
+        if (nextEmail !== currentRealEmail) {
+          const cleanEmailToken = typeof email_token === "string" ? email_token.trim() : "";
+          if (!cleanEmailToken) {
+            return NextResponse.json(
+              { success: false, error: "Please verify your new email address with the 6-digit OTP first." },
+              { status: 400 }
+            );
+          }
+          const consumed = await isContactProofTokenConsumed(cleanEmailToken);
+          if (consumed) {
+            return NextResponse.json(
+              { success: false, error: "This email verification code has already been used. Please request a new code." },
+              { status: 400 }
+            );
+          }
+          const emailCheckA = verifyContactProofToken(cleanEmailToken, nextEmail, "email");
+          const emailCheckB = emailCheckA.valid
+            ? emailCheckA
+            : verifyContactProofToken(cleanEmailToken, nextEmail, "order_email");
+          if (!emailCheckB.valid) {
+            return NextResponse.json(
+              { success: false, error: emailCheckB.error || "Invalid or expired email verification token." },
+              { status: 400 }
+            );
+          }
+
+          const { data: emailConflict } = await adminClient
+            .from("profiles")
+            .select("id")
+            .eq("email", nextEmail)
+            .neq("id", user.id)
+            .limit(1);
+          if (emailConflict && emailConflict.length > 0) {
+            return NextResponse.json(
+              { success: false, error: "This email address is already linked to another Avsaraa account." },
+              { status: 409 }
+            );
+          }
+
+          const { error: authEmailErr } = await adminClient.auth.admin.updateUserById(user.id, {
+            email: nextEmail,
+            email_confirm: true,
+          });
+          if (authEmailErr) {
+            return NextResponse.json(
+              {
+                success: false,
+                error: "This email address is already associated with another account.",
+              },
+              { status: 409 }
+            );
+          }
+
+          await consumeContactProofTokens({ email_token: cleanEmailToken });
+          updates.email = nextEmail;
+          resolvedEmailForUpsert = nextEmail;
+        }
+      }
+
       if (preferred_currency !== undefined) updates.preferred_currency = String(preferred_currency).trim();
 
       const { data: updated, error } = await adminClient
         .from("profiles")
         .upsert({
           id: user.id,
-          email: user.email || "",
+          email: resolvedEmailForUpsert,
           ...updates,
         })
         .select()

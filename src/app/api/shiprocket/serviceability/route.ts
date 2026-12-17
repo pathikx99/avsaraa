@@ -18,6 +18,8 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const pincode = searchParams.get("pincode")?.trim();
+    const category = searchParams.get("category")?.trim() || undefined;
+    const surfaceOnly = searchParams.get("surfaceOnly") === "true" || category === "Perfumes";
 
     if (!pincode) {
       return NextResponse.json(
@@ -33,7 +35,10 @@ export async function GET(request: Request) {
       );
     }
 
-    const result = await getShiprocketServiceability(pincode);
+    const result = await getShiprocketServiceability(pincode, {
+      ...(category ? { category } : {}),
+      surfaceOnly,
+    });
     return NextResponse.json({
       success: true,
       serviceability: result,

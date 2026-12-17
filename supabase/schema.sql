@@ -369,7 +369,7 @@ CREATE TABLE IF NOT EXISTS public.products (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     sku TEXT UNIQUE,
     name TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN ('Sarees', 'Dresses', 'Co-ords', 'Men''s Wear', 'Perfumes', 'Jewelry', 'New Arrivals', 'Occasion Wear')),
+    category TEXT NOT NULL CHECK (category IN ('Sarees', 'Dresses', 'Co-ords', 'Short Kurti', 'Indo Western', 'Lehnga', 'Men''s Wear', 'Perfumes', 'Jewelry', 'New Arrivals', 'Occasion Wear')),
     price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
     mrp NUMERIC(10, 2),
     discount_percent INTEGER DEFAULT 0,
@@ -1010,7 +1010,12 @@ BEGIN
         WHEN 'Sarees' THEN 'SAR'
         WHEN 'Dresses' THEN 'DRS'
         WHEN 'Co-ords' THEN 'CRD'
+        WHEN 'Short Kurti' THEN 'KRT'
+        WHEN 'Indo Western' THEN 'IND'
+        WHEN 'Lehnga' THEN 'LHG'
         WHEN 'Men''s Wear' THEN 'MEN'
+        WHEN 'Perfumes' THEN 'PRF'
+        WHEN 'Jewelry' THEN 'JWL'
         WHEN 'New Arrivals' THEN 'NEW'
         WHEN 'Occasion Wear' THEN 'OCC'
         ELSE 'PRD'

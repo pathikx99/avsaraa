@@ -13,7 +13,9 @@ import {
 import { validateCouponEngine, incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
+import { syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
 import { deductInventory, restoreInventory } from "@/lib/inventory";
+import { invalidateProductsCache } from "@/app/api/products/route";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { generateSequentialOrderNumber, formatOrderNumber, extractTrailingSequence } from "@/lib/idGenerator";
@@ -22,6 +24,7 @@ import {
   validateOrderContacts,
   isContactProofTokenConsumed,
   consumeContactProofTokens,
+  syncVerifiedOrderPhone,
 } from "@/lib/contactVerification";
 import { getClientIp } from "@/lib/requestIp";
 import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
@@ -236,7 +239,7 @@ export async function POST(request: Request) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, name, category, price, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
+          .select("id, name, category, price, image_url, stock_count, publish_status, pre_order, pre_order_deposit_percent, available_sizes, color_variants, specifications")
           .in("id", productIds);
 
         if (dbProducts) {
@@ -252,7 +255,7 @@ export async function POST(request: Request) {
     let rawSubtotal = 0;
     const requestedQtyByProduct = new Map<string, number>();
     const requestedQtyByVariant = new Map<string, number>();
-    const sanitizedItems: OrderItem[] = [];
+    const sanitizedItems: Array<OrderItem & { is_pre_order?: boolean }> = [];
     const gstItems: GstLineItem[] = [];
 
     for (const item of items) {
@@ -302,7 +305,7 @@ export async function POST(request: Request) {
       }
 
       const baseStockCount = dbProduct.stock_count == null ? null : Number(dbProduct.stock_count);
-      if (baseStockCount !== null && baseStockCount < cumulativeProductQty) {
+      if (baseStockCount !== null && baseStockCount < cumulativeProductQty && !variantCheck.isPreOrder && !dbProduct.pre_order) {
         return NextResponse.json(
           {
             success: false,
@@ -357,6 +360,7 @@ export async function POST(request: Request) {
         unit_price: verifiedPrice,
         quantity,
         total_price: totalPrice,
+        is_pre_order: Boolean(variantCheck.isPreOrder),
       });
     }
 
@@ -372,6 +376,7 @@ export async function POST(request: Request) {
         subtotal: rawSubtotal,
         userId: isGuest ? null : currentUserId,
         contact: shipping_address_snapshot?.email || shipping_address_snapshot?.phone_number || null,
+        contacts: [shipping_address_snapshot?.email, shipping_address_snapshot?.phone_number],
       });
 
       if (!coupValidation.valid) {
@@ -480,11 +485,38 @@ export async function POST(request: Request) {
       }
     }
 
+    const sanitizedAddressSnapshot = {
+      recipient_name: String(shipping_address_snapshot.recipient_name || "").trim().slice(0, 120),
+      phone_number: String(shipping_address_snapshot.phone_number || "").trim().slice(0, 30),
+      email: shipping_address_snapshot.email
+        ? String(shipping_address_snapshot.email).trim().toLowerCase().slice(0, 200)
+        : null,
+      is_guest: Boolean(isGuest || shipping_address_snapshot.is_guest),
+      address_line1: String(shipping_address_snapshot.address_line1 || "").trim().slice(0, 250),
+      address_line2: shipping_address_snapshot.address_line2
+        ? String(shipping_address_snapshot.address_line2).trim().slice(0, 250)
+        : null,
+      landmark: shipping_address_snapshot.landmark
+        ? String(shipping_address_snapshot.landmark).trim().slice(0, 150)
+        : null,
+      city: String(shipping_address_snapshot.city || "").trim().slice(0, 100),
+      state: shipping_address_snapshot.state
+        ? String(shipping_address_snapshot.state).trim().slice(0, 100)
+        : "",
+      postal_code: String(shipping_address_snapshot.postal_code || "").trim().slice(0, 12),
+      country: shipping_address_snapshot.country
+        ? String(shipping_address_snapshot.country).trim().slice(0, 60)
+        : "India",
+      address_type: shipping_address_snapshot.address_type
+        ? String(shipping_address_snapshot.address_type).trim().slice(0, 40)
+        : "Home",
+    };
+
     const baseOrderPayload = {
       user_id: currentUserId,
       shipping_address_id: sanitizedAddressId,
       shipping_address_snapshot: {
-        ...shipping_address_snapshot,
+        ...sanitizedAddressSnapshot,
         reward_points_used: rewardCheck.pointsToRedeem,
         reward_discount_amount: rewardCheck.discountAmount,
         gift_card_code: validatedGiftCardCode,
@@ -540,10 +572,13 @@ export async function POST(request: Request) {
     const dbOrderId = String(dbOrder.id);
 
     // Insert order items (rollback order row on failure so no orphaned orders remain)
-    const itemsToInsert = sanitizedItems.map((item) => ({
-      order_id: dbOrderId,
-      ...item,
-    }));
+    const itemsToInsert = sanitizedItems.map(({ is_pre_order, ...item }) => {
+      void is_pre_order;
+      return {
+        order_id: dbOrderId,
+        ...item,
+      };
+    });
 
     const { data: dbItems, error: itemsErr } = await adminClient
       .from("order_items")
@@ -561,7 +596,9 @@ export async function POST(request: Request) {
 
     // Atomically deduct inventory stock BEFORE consuming single-use tokens/coupons or sending emails (AVS-004 / AVS-005)
     const dbProductIds = new Set(Array.from(productMap.keys()));
-    const dbBackedItems = sanitizedItems.filter((item) => item.product_id && dbProductIds.has(item.product_id));
+    const dbBackedItems = sanitizedItems.filter(
+      (item) => item.product_id && dbProductIds.has(item.product_id) && !item.is_pre_order
+    );
     if (dbBackedItems.length > 0) {
       const invResult = await deductInventory(adminClient, dbBackedItems);
       if (!invResult.success) {
@@ -657,6 +694,14 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+      if (!isGuest && authenticatedUser?.id && body.verification_tokens.phone_token) {
+        await syncVerifiedOrderPhone(adminClient, {
+          userId: authenticatedUser.id,
+          phone: shipping_address_snapshot.phone_number,
+          phoneToken: body.verification_tokens.phone_token,
+          existingProfile: userProfile,
+        });
+      }
     }
 
     // Insert payment record
@@ -686,9 +731,11 @@ export async function POST(request: Request) {
       ...createdOrder,
       order_items: createdItems,
     };
+    invalidateProductsCache();
 
-    // If order is confirmed immediately (COD or 100% paid via Gift Card/Reward Points), dispatch confirmation email & WhatsApp alert
+    // If order is confirmed immediately (COD or 100% paid via Gift Card/Reward Points), sync Shiprocket & dispatch confirmation email/WhatsApp
     if (isCOD || isZeroPayable) {
+      syncConfirmedOrderToShiprocket(adminClient, dbOrderId).catch(() => {});
       dispatchOrderSuccessEmails(finalOrderWithItems).catch((e) =>
         console.warn("Notice: Order confirmation email dispatch error:", e)
       );

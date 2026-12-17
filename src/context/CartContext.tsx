@@ -4,7 +4,8 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { Product } from "@/types/product";
 import { supabase } from "@/lib/supabaseClient";
 import type { User } from "@supabase/supabase-js";
-import { getCartItemKey, isCartItemMatch, type CartItem } from "@/lib/cartUtils";
+import { getCartItemKey, isCartItemMatch, parseCartItemDisplay, type CartItem } from "@/lib/cartUtils";
+import { resolveVariantStock } from "@/lib/productUtils";
 
 export type { CartItem };
 export { getCartItemKey, isCartItemMatch };
@@ -31,7 +32,7 @@ interface CartContextType {
   appliedCoupon: AppliedCouponState | null;
   couponLoading: boolean;
   couponError: string | null;
-  applyPromoCode: (code: string, overrideSubtotal?: number) => Promise<boolean>;
+  applyPromoCode: (code: string, overrideSubtotal?: number, contact?: string) => Promise<boolean>;
   removePromoCode: () => void;
   addToCart: (product: Product, quantity?: number, options?: { openCartDrawer?: boolean }) => boolean;
   removeFromCart: (productId: string, itemIndex?: number) => void;
@@ -50,6 +51,23 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 const GUEST_CART_KEY = "avsaraa_guest_cart";
 const COUPON_CODE_KEY = "avsaraa_applied_coupon";
 const COUPON_DATA_KEY = "avsaraa_applied_coupon_data";
+function resolveCartMaxStock(product: Product): number {
+  const parsed = parseCartItemDisplay(product);
+  if (parsed.isPreOrder || product.pre_order) {
+    return 20;
+  }
+  const prodMeta = product as Product & { selectedColor?: string; selectedSize?: string };
+  const variantStock = resolveVariantStock(
+    product,
+    prodMeta.selectedColor || parsed.color,
+    prodMeta.selectedSize || parsed.size
+  );
+  if (variantStock !== null && variantStock > 0) {
+    return variantStock;
+  }
+  return product.stock_count && product.stock_count > 0 ? product.stock_count : 20;
+}
+
 const DEBOUNCE_DELAY_MS = 400;
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
@@ -74,6 +92,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
+  const activeUserIdRef = useRef<string | null>(null);
 
   const showToast = useCallback((msg: string, withBagAction = false) => {
     setToastMessage(msg);
@@ -126,6 +146,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       try {
         if (currentUser) {
           localStorage.setItem(`avsaraa_cart_${currentUser.id}`, JSON.stringify(items));
+          localStorage.setItem(`avsaraa_cart_ts_${currentUser.id}`, String(Date.now()));
           syncServerCart(items, currentUser);
         } else {
           localStorage.setItem(GUEST_CART_KEY, JSON.stringify(items));
@@ -141,49 +162,86 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     let isMounted = true;
 
     const handleUserCartLoad = async (currentUser: User | null) => {
+      const seq = ++loadSeqRef.current;
+      const prevUserId = activeUserIdRef.current;
+      const nextUserId = currentUser?.id ?? null;
+      activeUserIdRef.current = nextUserId;
       setUser(currentUser);
+
+      // Clear per-user coupon residue if switching between different authenticated users
+      if (prevUserId && nextUserId && prevUserId !== nextUserId) {
+        setAppliedCoupon(null);
+        try {
+          localStorage.removeItem(COUPON_CODE_KEY);
+          localStorage.removeItem(COUPON_DATA_KEY);
+        } catch {}
+      }
 
       if (currentUser) {
         let userCart: CartItem[] = [];
+        let localTs = 0;
         const savedUserCart = localStorage.getItem(`avsaraa_cart_${currentUser.id}`);
         if (savedUserCart) {
           try {
-            userCart = JSON.parse(savedUserCart);
+            const parsed = JSON.parse(savedUserCart);
+            if (Array.isArray(parsed)) userCart = parsed;
           } catch {
             userCart = [];
           }
         }
+        try {
+          localTs = Number(localStorage.getItem(`avsaraa_cart_ts_${currentUser.id}`) || 0) || 0;
+        } catch {
+          localTs = 0;
+        }
 
         try {
           const res = await fetch("/api/customer/cart");
+          if (!isMounted || seq !== loadSeqRef.current) return;
           if (res.ok) {
             const data = await res.json();
-            if (data.success && Array.isArray(data.items) && data.items.length > 0) {
-              userCart = data.items;
+            if (data.success && Array.isArray(data.items)) {
+              const serverTs = data.updatedAt ? Date.parse(String(data.updatedAt)) : 0;
+              if (
+                (Number.isFinite(serverTs) && serverTs > localTs) ||
+                (data.items.length > 0 && userCart.length === 0)
+              ) {
+                userCart = data.items;
+              }
             }
           }
         } catch {
           // Use local userCart
         }
 
+        if (!isMounted || seq !== loadSeqRef.current) return;
+
+        let didMutateFromGuest = false;
         const savedGuestCart = localStorage.getItem(GUEST_CART_KEY);
         if (savedGuestCart) {
           try {
             const guestItems: CartItem[] = JSON.parse(savedGuestCart);
             if (Array.isArray(guestItems) && guestItems.length > 0) {
+              userCart = userCart.map((u) => ({ ...u }));
               guestItems.forEach((gItem) => {
+                if (!gItem?.product?.id) return;
                 const targetKey = getCartItemKey(gItem.product);
                 const existingIdx = userCart.findIndex(
                   (uItem) => getCartItemKey(uItem.product) === targetKey
                 );
                 if (existingIdx > -1) {
-                  userCart[existingIdx].quantity += gItem.quantity;
+                  const maxStock = resolveCartMaxStock(userCart[existingIdx].product);
+                  userCart[existingIdx] = {
+                    ...userCart[existingIdx],
+                    quantity: Math.min(maxStock, userCart[existingIdx].quantity + gItem.quantity),
+                  };
                 } else {
                   userCart.push(gItem);
                 }
               });
 
               localStorage.removeItem(GUEST_CART_KEY);
+              didMutateFromGuest = true;
               showToast("Your guest cart items have been merged with your account bag!");
             }
           } catch {
@@ -198,55 +256,76 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             sessionStorage.removeItem("avsaraa_pending_product");
             setPendingProduct(null);
 
+            const pendingKey = getCartItemKey(pendingProd);
             const existingIndex = userCart.findIndex(
-              (item) => item.product.id === pendingProd.id
+              (item) => getCartItemKey(item.product) === pendingKey
             );
             if (existingIndex > -1) {
-              userCart[existingIndex].quantity += 1;
+              const maxStock = resolveCartMaxStock(userCart[existingIndex].product);
+              userCart = userCart.map((item, idx) =>
+                idx === existingIndex
+                  ? { ...item, quantity: Math.min(maxStock, item.quantity + 1) }
+                  : item
+              );
             } else {
               userCart = [{ product: pendingProd, quantity: 1 }, ...userCart];
             }
+            didMutateFromGuest = true;
             showToast(`Added "${pendingProd.name}" to your shopping bag!`, true);
           }
         } catch {
           // ignore
         }
 
-        if (isMounted) {
+        if (isMounted && seq === loadSeqRef.current) {
           setCartItems(userCart);
-          persistCartLocally(userCart, currentUser);
+          if (didMutateFromGuest) {
+            persistCartLocally(userCart, currentUser);
+          } else {
+            try {
+              localStorage.setItem(`avsaraa_cart_${currentUser.id}`, JSON.stringify(userCart));
+            } catch {}
+          }
         }
       } else {
         let guestCart: CartItem[] = [];
         const savedGuest = localStorage.getItem(GUEST_CART_KEY);
         if (savedGuest) {
           try {
-            guestCart = JSON.parse(savedGuest);
+            const parsed = JSON.parse(savedGuest);
+            if (Array.isArray(parsed)) guestCart = parsed;
           } catch {
             guestCart = [];
           }
         }
-        if (isMounted) {
+        if (isMounted && seq === loadSeqRef.current) {
           setCartItems(guestCart);
         }
       }
     };
 
-    supabase.auth.getUser().then(({ data }) => {
-      if (!isMounted) return;
-      handleUserCartLoad(data.user ?? null);
-    });
+    const syncUserAndCart = () => {
+      supabase.auth.getUser().then(({ data }) => {
+        if (!isMounted) return;
+        void handleUserCartLoad(data.user ?? null);
+      });
+    };
+
+    syncUserAndCart();
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!isMounted) return;
-      handleUserCartLoad(session?.user ?? null);
+      void handleUserCartLoad(session?.user ?? null);
     });
+
+    window.addEventListener("avsaraa-auth-changed", syncUserAndCart);
 
     return () => {
       isMounted = false;
       subscription.unsubscribe();
+      window.removeEventListener("avsaraa-auth-changed", syncUserAndCart);
     };
   }, [persistCartLocally, showToast]);
 
@@ -268,7 +347,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applyPromoCode = useCallback(
-    async (rawCode: string, overrideSubtotal?: number): Promise<boolean> => {
+    async (rawCode: string, overrideSubtotal?: number, contact?: string): Promise<boolean> => {
       const targetCode = rawCode.trim().toUpperCase();
       if (!targetCode) {
         setCouponError("Please enter a promo code.");
@@ -284,6 +363,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             code: targetCode,
             subtotal: overrideSubtotal !== undefined ? overrideSubtotal : subtotal,
+            contact: contact?.trim() || undefined,
           }),
         });
         const data = await res.json();
@@ -296,6 +376,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           } catch {}
           return true;
         }
+        if (appliedCouponRaw?.code && appliedCouponRaw.code === targetCode) {
+          setAppliedCoupon(null);
+          try {
+            localStorage.removeItem(COUPON_CODE_KEY);
+            localStorage.removeItem(COUPON_DATA_KEY);
+          } catch {}
+        }
         setCouponError(data.message || "Invalid or ineligible promo code.");
         return false;
       } catch {
@@ -305,7 +392,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         setCouponLoading(false);
       }
     },
-    [subtotal]
+    [subtotal, appliedCouponRaw]
   );
 
   const appliedCoupon = useMemo(() => {
@@ -352,17 +439,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
         if (existingIndex > -1) {
           const currentItem = prevItems[existingIndex];
-          const maxStock =
-            currentItem.product.stock_count && currentItem.product.stock_count > 0
-              ? currentItem.product.stock_count
-              : 20;
+          const maxStock = resolveCartMaxStock(currentItem.product);
           const newQty = Math.min(maxStock, currentItem.quantity + addedQty);
 
           updated = prevItems.map((item, index) =>
             index === existingIndex ? { ...item, quantity: newQty } : item
           );
         } else {
-          updated = [{ product, quantity: addedQty }, ...prevItems];
+          const maxStock = resolveCartMaxStock(product);
+          updated = [{ product, quantity: Math.min(maxStock, addedQty) }, ...prevItems];
         }
 
         persistCartLocally(updated, user);
@@ -411,8 +496,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             isCartItemMatch(item, itemIdentifier, idx, itemIndex);
           if (!isMatch) return item;
 
-          const maxStock =
-            item.product.stock_count && item.product.stock_count > 0 ? item.product.stock_count : 20;
+          const maxStock = resolveCartMaxStock(item.product);
           const cappedQty = Math.min(maxStock, quantity);
           return { ...item, quantity: cappedQty };
         });

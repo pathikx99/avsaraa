@@ -1,22 +1,37 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sortProductsByShowcase } from "../../src/lib/showcaseOrderManager.ts";
-import { OCCASIONS_LIST, type Product } from "../../src/types/product.ts";
+import { OCCASIONS_LIST, OFFER_BADGE_OPTIONS, type Product } from "../../src/types/product.ts";
 import {
+  computeProductRatingSummary,
+  formatBoughtCount,
+  formatSizeChartCellValue,
   getActiveProductGalleryImages,
   getCategoryRouteHref,
   getColorVariantPrimaryImage,
+  getDefaultSizeChartForCategory,
   getOccasionTitleBySlug,
   getProductCategories,
+  getProductDetailRows,
   isWomenApparelProduct,
   normalizeOccasionSlug,
   normalizeProduct,
+  parseDescriptionToDetailRows,
   productMatchesCategory,
   productMatchesOccasion,
   resolveProductImage,
+  resolveProductSizeChart,
+  serializeDetailRowsToSummary,
 } from "../../src/lib/productUtils.ts";
+import { CATEGORY_SKU_CODES, formatVariantSku } from "../../src/lib/idGenerator.ts";
 import { ensureColorwayImagesForProduct } from "../../src/lib/colorwayGenerator.ts";
 import { computeInclusiveGst } from "../../src/lib/financials.ts";
+import {
+  issueContactProofToken,
+  syncVerifiedOrderPhone,
+} from "../../src/lib/contactVerification.ts";
+import fs from "node:fs";
+import path from "node:path";
 
 describe("UX Features Unit Tests", () => {
   describe("1. Real-Time Express Delivery Countdown & Cutoff Calculations", () => {
@@ -362,6 +377,247 @@ describe("UX Features Unit Tests", () => {
         "https://cdn.example.com/hero.webp",
         "https://cdn.example.com/hero-back.webp",
       ]);
+    });
+  });
+
+  describe("8. New Women's Categories & Product Detail Table Visibility", () => {
+    it("supports Short Kurti, Indo Western, and Lehnga categories with SKU codes and Women's scoping", () => {
+      for (const cat of ["Short Kurti", "Indo Western", "Lehnga"] as const) {
+        assert.equal(isWomenApparelProduct({ category: cat }), true);
+        assert.equal(getCategoryRouteHref(cat), `/products?category=${encodeURIComponent(cat)}`);
+        assert.ok(CATEGORY_SKU_CODES[cat], `Missing SKU code for ${cat}`);
+      }
+      assert.equal(formatVariantSku("Short Kurti", "Ivory", "M", 12), "AVS-KRT-IVR-M-0012");
+      assert.equal(formatVariantSku("Indo Western", "Black", "L", 7), "AVS-IND-BLK-L-0007");
+      assert.equal(formatVariantSku("Lehnga", "Crimson Red", "S", 3), "AVS-LHG-CRM-S-0003");
+    });
+
+    it("returns empty detail rows when no table boxes are filled and only renders filled boxes", () => {
+      const emptyApparel: Product = {
+        id: "det-empty",
+        name: "Minimal Short Kurti",
+        category: "Short Kurti",
+        price: 1199,
+        image_url: "/images/occasion_everyday.jpg",
+        specifications: {},
+      };
+      assert.deepEqual(getProductDetailRows(emptyApparel), []);
+
+      const partialApparel: Product = {
+        id: "det-partial",
+        name: "Handblock Short Kurti",
+        category: "Short Kurti",
+        price: 1299,
+        image_url: "/images/occasion_everyday.jpg",
+        fabric: "Pure Mulmul Cotton",
+        specifications: {
+          pattern: "Bagru Floral",
+          fit: "   ",
+          custom_details: [
+            { label: "Sleeve", value: "3/4th Bell Sleeve" },
+            { label: "Empty", value: "" },
+          ],
+        },
+      };
+      assert.deepEqual(getProductDetailRows(partialApparel), [
+        { label: "Fabric", value: "Pure Mulmul Cotton" },
+        { label: "Pattern", value: "Bagru Floral" },
+        { label: "Sleeve", value: "3/4th Bell Sleeve" },
+      ]);
+
+      const emptyPerfume: Product = {
+        id: "perf-empty",
+        name: "Atelier Attar",
+        category: "Perfumes",
+        price: 2499,
+        image_url: "/images/section_perfumes.jpg",
+        specifications: { surface_only: true },
+      };
+      assert.deepEqual(getProductDetailRows(emptyPerfume), []);
+    });
+
+    it("breaks legacy or key-value descriptions into table rows without duplicating structured specs", () => {
+      const parsedProse = parseDescriptionToDetailRows(
+        "Pure Banarasi Katan silk drape. Weave: Antique gold kadhwa zari\nLength: 5.5m + 0.8m blouse"
+      );
+      assert.deepEqual(parsedProse, [
+        { label: "Overview", value: "Pure Banarasi Katan silk drape." },
+        { label: "Weave", value: "Antique gold kadhwa zari" },
+        { label: "Length", value: "5.5m + 0.8m blouse" },
+      ]);
+
+      const serialized = serializeDetailRowsToSummary([
+        { label: "Fabric", value: "Pure Katan Silk" },
+        { label: "Occasion", value: "Wedding" },
+      ]);
+      assert.equal(serialized, "Fabric: Pure Katan Silk\nOccasion: Wedding");
+
+      const withDescProduct: Product = {
+        id: "det-desc",
+        name: "Banarasi Katan Silk Saree",
+        category: "Sarees",
+        price: 12999,
+        image_url: "/images/saree_model_hero.jpg",
+        fabric: "Pure Katan Silk",
+        description: "Fabric: Pure Katan Silk\nCraftsmanship: Handwoven by Varanasi artisans",
+        specifications: { occasion: "Wedding" },
+      };
+      assert.deepEqual(getProductDetailRows(withDescProduct), [
+        { label: "Fabric", value: "Pure Katan Silk" },
+        { label: "Occasion", value: "Wedding" },
+        { label: "Craftsmanship", value: "Handwoven by Varanasi artisans" },
+      ]);
+    });
+  });
+
+  describe("9. Per-Product & Category-Scoped Size Charts", () => {
+    it("resolves category-specific size charts filtered to product sizes and honors custom overrides", () => {
+      const shortKurtiDefault = resolveProductSizeChart({
+        category: "Short Kurti",
+        available_sizes: ["S", "M", "L"],
+        specifications: {},
+      });
+      assert.equal(shortKurtiDefault.isCustom, false);
+      assert.deepEqual(shortKurtiDefault.chart.columns, ["Size", "Bust", "Waist", "Hip", "Kurti Length"]);
+      assert.deepEqual(
+        shortKurtiDefault.chart.rows.map((r) => r[0]),
+        ["S", "M", "L"]
+      );
+
+      const lehngaDefault = getDefaultSizeChartForCategory("Lehnga", ["M", "XL"]);
+      assert.deepEqual(lehngaDefault.columns, ["Size", "Bust", "Waist", "Blouse Length", "Lehnga Length"]);
+      assert.deepEqual(
+        lehngaDefault.rows.map((r) => r[0]),
+        ["M", "XL"]
+      );
+
+      const mensDefault = getDefaultSizeChartForCategory("Men's Wear", ["38 (S)", "40 (M)"]);
+      assert.deepEqual(mensDefault.columns, ["Size", "Chest", "Shoulder", "Kurta Length"]);
+      assert.equal(mensDefault.rows.length, 2);
+
+      const customProduct: Product = {
+        id: "custom-chart-1",
+        name: "Bespoke Bridal Lehnga",
+        category: "Lehnga",
+        price: 24999,
+        image_url: "/images/occasion_wedding.jpg",
+        available_sizes: ["S", "M"],
+        specifications: {
+          size_chart: {
+            unit: "in",
+            columns: ["Size", "Bust", "Waist", "Skirt Flare"],
+            rows: [
+              ["S", "34", "27", "4.5 m"],
+              ["M", "36", "29", "4.5 m"],
+            ],
+            note: "Includes custom blouse stitching margin.",
+          },
+        },
+      };
+      const resolvedCustom = resolveProductSizeChart(customProduct);
+      assert.equal(resolvedCustom.isCustom, true);
+      assert.deepEqual(resolvedCustom.chart.columns, ["Size", "Bust", "Waist", "Skirt Flare"]);
+      assert.equal(resolvedCustom.chart.note, "Includes custom blouse stitching margin.");
+      assert.equal(formatSizeChartCellValue("34", "in", "in"), "34″");
+      assert.equal(formatSizeChartCellValue("34", "in", "cm"), "86 cm");
+      assert.equal(formatSizeChartCellValue("4.5 m", "in", "cm"), "4.5 m");
+      assert.equal((OFFER_BADGE_OPTIONS as readonly string[]).includes("Best Seller"), true);
+    });
+  });
+
+  describe("10. Product Ratings & Total Bought Social Proof", () => {
+    it("computes rating average/count and formats bought counts cleanly", () => {
+      assert.deepEqual(computeProductRatingSummary([]), { rating_avg: 0, rating_count: 0 });
+      assert.deepEqual(computeProductRatingSummary([5, 4, 5]), { rating_avg: 4.7, rating_count: 3 });
+      assert.deepEqual(computeProductRatingSummary([5, 0, 7, 4]), { rating_avg: 4.5, rating_count: 2 });
+
+      assert.equal(formatBoughtCount(0), "");
+      assert.equal(formatBoughtCount(undefined), "");
+      assert.equal(formatBoughtCount(48), "48");
+      assert.equal(formatBoughtCount(1000), "1k+");
+      assert.equal(formatBoughtCount(1250), "1.3k+");
+    });
+  });
+
+  describe("11. Guest-to-Login Claim, Profile Verification & Checkout Edge Cases", () => {
+    it("promotes unverified/empty profile phone on verified checkout OTP without overwriting gift numbers", async () => {
+      const updates: Array<{ table: string; data: Record<string, unknown>; eqCol?: string; eqVal?: string }> = [];
+      let conflictRows: Array<{ id: string; phone_verified: boolean }> = [];
+
+      const mockAdminClient = {
+        from: (table: string) => ({
+          select: () => ({
+            eq: () => ({
+              neq: () => ({
+                limit: async () => ({ data: conflictRows }),
+              }),
+            }),
+          }),
+          update: (data: Record<string, unknown>) => ({
+            eq: (col: string, val: string) => {
+              const record = { table, data, eqCol: col, eqVal: val };
+              return {
+                eq: async () => {
+                  updates.push(record);
+                  return { error: null };
+                },
+                then: (resolve: (val: { error: null }) => void) => {
+                  updates.push(record);
+                  resolve({ error: null });
+                },
+              };
+            },
+          }),
+        }),
+      };
+
+      const token = issueContactProofToken("+919876543210", "order_phone");
+
+      // 1. Empty profile phone -> promotes phone_verified = true
+      await syncVerifiedOrderPhone(mockAdminClient, {
+        userId: "user-1",
+        phone: "9876543210",
+        phoneToken: token,
+        existingProfile: { phone_number: null, phone_verified: false },
+      });
+      assert.equal(updates.length, 1);
+      assert.equal(updates[0].data.phone_number, "+919876543210");
+      assert.equal(updates[0].data.phone_verified, true);
+
+      // 2. Existing verified phone on profile -> must NOT overwrite when ordering a gift for another number
+      updates.length = 0;
+      const giftToken = issueContactProofToken("+919811112222", "order_phone");
+      await syncVerifiedOrderPhone(mockAdminClient, {
+        userId: "user-1",
+        phone: "9811112222",
+        phoneToken: giftToken,
+        existingProfile: { phone_number: "+919876543210", phone_verified: true },
+      });
+      assert.equal(updates.length, 0);
+
+      // 3. Another user holds phone_verified = true -> must block takeover
+      updates.length = 0;
+      conflictRows = [{ id: "other-verified-user", phone_verified: true }];
+      await syncVerifiedOrderPhone(mockAdminClient, {
+        userId: "user-2",
+        phone: "9876543210",
+        phoneToken: token,
+        existingProfile: { phone_number: null, phone_verified: false },
+      });
+      assert.equal(updates.length, 0);
+    });
+
+    it("enforces guest-to-login auto-claim, saved-address WhatsApp email input, and upsell variant naming", () => {
+      const claimSrc = fs.readFileSync(path.resolve("src/app/api/customer/claim-order/route.ts"), "utf-8");
+      assert.ok(claimSrc.includes("autoClaim"));
+      assert.ok(claimSrc.includes("awardOrderRewardPointsOnce"));
+
+      const checkoutSrc = fs.readFileSync(path.resolve("src/app/checkout/page.tsx"), "utf-8");
+      assert.ok(checkoutSrc.includes("checkout_saved_addr_email"));
+      assert.ok(checkoutSrc.includes("onAuthStateChange"));
+
+      const drawerSrc = fs.readFileSync(path.resolve("src/components/CartDrawer.tsx"), "utf-8");
+      assert.ok(drawerSrc.includes("variantName"));
     });
   });
 });

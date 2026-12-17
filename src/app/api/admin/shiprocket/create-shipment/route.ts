@@ -45,6 +45,25 @@ export async function POST(request: Request) {
       );
     }
 
+    const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
+    if (snap.shiprocket_shipment_id && snap.shiprocket_awb) {
+      return NextResponse.json({
+        success: true,
+        message: `Shiprocket shipment already exists (AWB: ${String(snap.shiprocket_awb)}).`,
+        shipment: {
+          success: true,
+          configured: true,
+          shiprocketOrderId: snap.shiprocket_order_id || undefined,
+          shipmentId: snap.shiprocket_shipment_id,
+          awbCode: String(snap.shiprocket_awb),
+          courierName: order.courier_partner || "Shiprocket Express",
+          labelUrl: typeof snap.shiprocket_label_url === "string" ? snap.shiprocket_label_url : undefined,
+          message: `Shiprocket shipment already exists (AWB: ${String(snap.shiprocket_awb)}).`,
+        },
+        order,
+      });
+    }
+
     const result = await createShiprocketShipment(order as Order);
     if (!result.success) {
       return NextResponse.json(
@@ -57,11 +76,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
     const nextStatus =
-      order.order_status === "Pending" ||
-      order.order_status === "Confirmed" ||
-      order.order_status === "Processing"
+      result.awbCode &&
+      (order.order_status === "Pending" ||
+        order.order_status === "Confirmed" ||
+        order.order_status === "Processing")
         ? "Dispatched"
         : order.order_status;
 
@@ -73,6 +92,7 @@ export async function POST(request: Request) {
         tracking_number: result.awbCode || order.tracking_number,
         shipping_address_snapshot: {
           ...snap,
+          shiprocket_order_id: result.shiprocketOrderId || snap.shiprocket_order_id || null,
           shiprocket_shipment_id: result.shipmentId || null,
           shiprocket_awb: result.awbCode || null,
           shiprocket_label_url: result.labelUrl || null,

@@ -32,9 +32,11 @@ const ANNOUNCEMENTS = [
 
 const QUICK_SEARCH_TERMS = [
   "Banarasi Silk",
-  "Organza",
   "Sarees",
   "Dresses",
+  "Short Kurti",
+  "Indo Western",
+  "Lehnga",
   "Men's Kurtas",
   "Perfumes",
   "Jewelry",
@@ -205,6 +207,8 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
       router.push("/perfumes");
     } else if (term === "Jewelry") {
       router.push("/jewelry");
+    } else if (term === "Short Kurti" || term === "Indo Western" || term === "Lehnga") {
+      router.push(`/products?category=${encodeURIComponent(term)}`);
     } else {
       router.push(`/products?search=${encodeURIComponent(term)}`);
     }

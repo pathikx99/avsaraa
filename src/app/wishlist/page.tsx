@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -8,11 +8,42 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import { HeartIcon, TrashIcon } from "@/components/Icons";
 import { useWishlist } from "@/context/WishlistContext";
-import { resolveProductImage } from "@/lib/productUtils";
+import {
+  resolveProductImage,
+  getProductDetailRows,
+  cleanDescription,
+  formatINR,
+} from "@/lib/productUtils";
+import type { Product } from "@/types/product";
 
 export default function WishlistPage() {
   const router = useRouter();
   const { wishlist, removeFromWishlist, clearWishlist, user, isLoaded } = useWishlist();
+  const [liveProductsMap, setLiveProductsMap] = useState<Record<string, Product>>({});
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/products")
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.success || !Array.isArray(data.products)) return;
+        const map: Record<string, Product> = {};
+        for (const p of data.products as Product[]) {
+          if (p?.id) map[p.id] = p;
+        }
+        setLiveProductsMap(map);
+      })
+      .catch(() => {
+        // fallback to locally saved wishlist snapshot
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const hydratedWishlist = wishlist.map((item) =>
+    liveProductsMap[item.id] ? { ...item, ...liveProductsMap[item.id] } : item
+  );
 
   return (
     <div
@@ -101,119 +132,7 @@ export default function WishlistPage() {
 
         {/* Wishlist Content */}
         <section style={{ padding: "60px 24px 120px 24px", maxWidth: "1240px", margin: "0 auto" }}>
-          {!user && isLoaded ? (
-            <div
-              style={{
-                backgroundColor: "#FFFFFF",
-                border: "1px solid #E8DED3",
-                borderRadius: "24px",
-                padding: "60px 32px",
-                boxShadow: "0 10px 30px rgba(38, 27, 19, 0.04)",
-                textAlign: "center",
-                maxWidth: "600px",
-                margin: "0 auto",
-              }}
-            >
-              <div
-                style={{
-                  width: "64px",
-                  height: "64px",
-                  borderRadius: "50%",
-                  backgroundColor: "rgba(197, 160, 89, 0.12)",
-                  border: "1px solid rgba(197, 160, 89, 0.35)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  margin: "0 auto 20px auto",
-                }}
-              >
-                <HeartIcon size={26} color="#866951" />
-              </div>
-
-              <span className="luxury-badge" style={{ marginBottom: "12px", display: "inline-block" }}>
-                ✦ MY WISHLIST ✦
-              </span>
-
-              <h2
-                style={{
-                  fontFamily: "var(--font-serif), Georgia, serif",
-                  fontSize: "28px",
-                  fontWeight: 600,
-                  color: "#261B13",
-                  marginBottom: "10px",
-                }}
-              >
-                Sign In to View Your Wishlist
-              </h2>
-
-              <p
-                style={{
-                  fontSize: "14.5px",
-                  color: "#6E5B4E",
-                  lineHeight: 1.7,
-                  maxWidth: "460px",
-                  margin: "0 auto 28px auto",
-                }}
-              >
-                Please sign in to view your saved items, keep track of your favourites, and easily add them to your bag.
-              </p>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: "12px", maxWidth: "340px", margin: "0 auto" }}>
-                <Link
-                  href="/login?redirectTo=/wishlist"
-                  className="avsaraa-btn-primary btn-shine"
-                  style={{
-                    height: "48px",
-                    fontSize: "12.5px",
-                    letterSpacing: "0.08em",
-                    textTransform: "uppercase",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "8px",
-                    textDecoration: "none",
-                    borderRadius: "24px",
-                  }}
-                >
-                  <span>Sign In to Your Account</span>
-                  <span>→</span>
-                </Link>
-
-                <Link
-                  href="/register"
-                  className="avsaraa-btn-outline"
-                  style={{
-                    height: "46px",
-                    fontSize: "12.5px",
-                    letterSpacing: "0.08em",
-                    textTransform: "uppercase",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    textDecoration: "none",
-                    borderRadius: "24px",
-                    backgroundColor: "#FFFFFF",
-                  }}
-                >
-                  <span>Create New Account</span>
-                </Link>
-
-                <Link
-                  href="/products"
-                  style={{
-                    marginTop: "8px",
-                    fontSize: "12.5px",
-                    color: "#866951",
-                    textDecoration: "underline",
-                    textUnderlineOffset: "3px",
-                    fontWeight: 500,
-                  }}
-                >
-                  Explore Collection →
-                </Link>
-              </div>
-            </div>
-          ) : wishlist.length === 0 ? (
+          {!isLoaded ? null : wishlist.length === 0 ? (
             <div
               style={{
                 backgroundColor: "#FFFFFF",
@@ -288,6 +207,40 @@ export default function WishlistPage() {
             </div>
           ) : (
             <div>
+              {!user && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "12px",
+                    padding: "12px 18px",
+                    marginBottom: "20px",
+                    borderRadius: "14px",
+                    backgroundColor: "#FFFFFF",
+                    border: "1px solid #E4D4C0",
+                    fontSize: "13px",
+                    color: "#4A3B30",
+                  }}
+                >
+                  <span>
+                    Saved on this browser. Sign in to sync your favourites across devices.
+                  </span>
+                  <Link
+                    href="/login?redirectTo=/wishlist"
+                    style={{
+                      fontWeight: 700,
+                      color: "#866951",
+                      textDecoration: "underline",
+                      textUnderlineOffset: "3px",
+                    }}
+                  >
+                    Sign In to Sync →
+                  </Link>
+                </div>
+              )}
+
               {/* Top Bar: Count & Clear */}
               <div
                 style={{
@@ -300,7 +253,7 @@ export default function WishlistPage() {
                 }}
               >
                 <span style={{ fontSize: "14px", fontWeight: 600, color: "#261B13" }}>
-                  {wishlist.length} {wishlist.length === 1 ? "Piece Saved" : "Pieces Saved"}
+                  {hydratedWishlist.length} {hydratedWishlist.length === 1 ? "Piece Saved" : "Pieces Saved"}
                 </span>
 
                 <button
@@ -322,7 +275,21 @@ export default function WishlistPage() {
 
               {/* Responsive Product Grid */}
               <div className="responsive-product-grid">
-                {wishlist.map((product) => (
+                {hydratedWishlist.map((product) => {
+                  const detailRows = getProductDetailRows(product);
+                  const summaryText =
+                    detailRows.length > 0
+                      ? detailRows
+                          .slice(0, 2)
+                          .map((r) => `${r.label}: ${r.value}`)
+                          .join(" · ")
+                      : cleanDescription(product.description);
+                  const isOutOfStock =
+                    !product.pre_order &&
+                    typeof product.stock_count === "number" &&
+                    product.stock_count <= 0;
+
+                  return (
                   <div
                     key={product.id}
                     className="luxury-hover-card product-card-container"
@@ -454,7 +421,7 @@ export default function WishlistPage() {
                           flex: 1,
                         }}
                       >
-                        {product.description}
+                        {summaryText}
                       </p>
 
                       <div
@@ -476,22 +443,28 @@ export default function WishlistPage() {
                               color: "#261B13",
                             }}
                           >
-                            ₹{product.price.toLocaleString("en-IN")}
+                            {formatINR(product.price)}
                           </span>
 
-                          <Link
-                            href={`/contact?inquire=${encodeURIComponent(product.name)}`}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{
-                              fontSize: "11px",
-                              fontWeight: 600,
-                              color: "#866951",
-                              textDecoration: "underline",
-                              textUnderlineOffset: "3px",
-                            }}
-                          >
-                            Inquire ↗
-                          </Link>
+                          {isOutOfStock ? (
+                            <span style={{ fontSize: "11px", fontWeight: 700, color: "#B42318" }}>
+                              Sold Out
+                            </span>
+                          ) : (
+                            <Link
+                              href={`/contact?inquire=${encodeURIComponent(product.name)}`}
+                              onClick={(e) => e.stopPropagation()}
+                              style={{
+                                fontSize: "11px",
+                                fontWeight: 600,
+                                color: "#866951",
+                                textDecoration: "underline",
+                                textUnderlineOffset: "3px",
+                              }}
+                            >
+                              Inquire ↗
+                            </Link>
+                          )}
                         </div>
 
                         <button
@@ -512,17 +485,18 @@ export default function WishlistPage() {
                             gap: "6px",
                             borderRadius: "20px",
                             width: "100%",
-                            backgroundColor: "#261B13",
+                            backgroundColor: isOutOfStock ? "#6E5B4E" : "#261B13",
                             transition: "background-color 0.3s ease",
                             cursor: "pointer",
                           }}
                         >
-                          <span>Select Size & Order →</span>
+                          <span>{isOutOfStock ? "View Piece →" : "Select Size & Order →"}</span>
                         </button>
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

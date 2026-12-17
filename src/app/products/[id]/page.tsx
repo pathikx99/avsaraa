@@ -46,21 +46,40 @@ export default async function ProductPage({ params }: PageProps) {
 
   let ratingCount = 0;
   let ratingAvg = 0;
+  let totalBought = Number(product.sales_count) || 0;
   try {
     const adminClient = getAdminSupabaseClient();
-    const { data: reviewRatings } = await adminClient
-      .from("product_reviews")
-      .select("rating")
-      .eq("product_id", product.id)
-      .eq("status", "published");
-    if (Array.isArray(reviewRatings) && reviewRatings.length > 0) {
-      ratingCount = reviewRatings.length;
-      const total = reviewRatings.reduce((acc, r) => acc + Number(r.rating || 5), 0);
+    const [reviewsRes, ordersRes] = await Promise.all([
+      adminClient
+        .from("product_reviews")
+        .select("rating")
+        .eq("product_id", product.id)
+        .eq("status", "published"),
+      adminClient
+        .from("order_items")
+        .select("quantity, orders!inner(order_status)")
+        .eq("product_id", product.id)
+        .neq("orders.order_status", "Cancelled"),
+    ]);
+    if (Array.isArray(reviewsRes.data) && reviewsRes.data.length > 0) {
+      ratingCount = reviewsRes.data.length;
+      const total = reviewsRes.data.reduce((acc, r) => acc + Number(r.rating || 5), 0);
       ratingAvg = Math.round((total / ratingCount) * 10) / 10;
+    }
+    if (Array.isArray(ordersRes.data) && ordersRes.data.length > 0) {
+      const orderQty = ordersRes.data.reduce(
+        (acc, item) => acc + Math.max(1, Number((item as { quantity?: number }).quantity) || 1),
+        0
+      );
+      totalBought = Math.max(totalBought, orderQty);
     }
   } catch {
     // Non-blocking rich-snippet enrichment
   }
+
+  product.rating_avg = ratingAvg;
+  product.rating_count = ratingCount;
+  product.total_bought = totalBought;
 
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in";
   const variantOffers = Array.isArray(product.color_variants) && product.color_variants.length > 0

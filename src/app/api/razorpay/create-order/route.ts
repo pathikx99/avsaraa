@@ -17,9 +17,11 @@ import {
   validateOrderContacts,
   isContactProofTokenConsumed,
   consumeContactProofTokens,
+  syncVerifiedOrderPhone,
 } from "@/lib/contactVerification";
 import { generateSequentialOrderNumber, formatOrderNumber, extractTrailingSequence } from "@/lib/idGenerator";
 import { getClientIp } from "@/lib/requestIp";
+import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
 import { deductInventory, restoreInventory } from "@/lib/inventory";
 import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
 import {
@@ -53,8 +55,20 @@ export async function POST(request: Request) {
 
     const serverClient = await createSupabaseServerClient();
     const {
-      data: { user },
+      data: { user: cookieUser },
     } = await serverClient.auth.getUser();
+
+    let user = cookieUser;
+    if (!user) {
+      const authHeader = request.headers.get("authorization");
+      if (authHeader?.startsWith("Bearer ")) {
+        const token = authHeader.substring(7);
+        const { data: jwtData } = await serverClient.auth.getUser(token);
+        if (jwtData?.user) {
+          user = jwtData.user;
+        }
+      }
+    }
 
     let currentUserId = user?.id;
     if (!currentUserId) {
@@ -84,6 +98,10 @@ export async function POST(request: Request) {
         { success: false, message: "A valid delivery address snapshot is required." },
         { status: 400 }
       );
+    }
+
+    if (isGuest) {
+      shipping_address_snapshot.is_guest = true;
     }
 
     const postalCode = shipping_address_snapshot.postal_code;
@@ -197,7 +215,7 @@ export async function POST(request: Request) {
       try {
         const { data: dbProducts } = await adminClient
           .from("products")
-          .select("id, price, name, category, image_url, stock_count, publish_status, available_sizes, color_variants, specifications")
+          .select("id, price, name, category, image_url, stock_count, publish_status, pre_order, pre_order_deposit_percent, available_sizes, color_variants, specifications")
           .in("id", productIds);
 
         if (dbProducts) {
@@ -225,6 +243,7 @@ export async function POST(request: Request) {
       unit_price: number;
       quantity: number;
       total_price: number;
+      is_pre_order?: boolean;
     }> = [];
 
     for (const item of items) {
@@ -274,7 +293,7 @@ export async function POST(request: Request) {
       }
 
       const baseStockCount = dbProduct.stock_count == null ? null : Number(dbProduct.stock_count);
-      if (baseStockCount !== null && baseStockCount < cumulativeProductQty) {
+      if (baseStockCount !== null && baseStockCount < cumulativeProductQty && !variantCheck.isPreOrder && !dbProduct.pre_order) {
         return NextResponse.json(
           {
             success: false,
@@ -330,6 +349,7 @@ export async function POST(request: Request) {
         unit_price: verifiedPrice,
         quantity,
         total_price: totalPrice,
+        is_pre_order: Boolean(variantCheck.isPreOrder),
       });
     }
 
@@ -345,6 +365,7 @@ export async function POST(request: Request) {
         subtotal: rawSubtotal,
         userId: isGuest ? null : currentUserId,
         contact: shipping_address_snapshot?.email || shipping_address_snapshot?.phone_number || null,
+        contacts: [shipping_address_snapshot?.email, shipping_address_snapshot?.phone_number],
       });
 
       if (!coupValidation.valid) {
@@ -443,11 +464,38 @@ export async function POST(request: Request) {
     const estDelivery = new Date();
     estDelivery.setDate(estDelivery.getDate() + 3);
 
+    const sanitizedAddressSnapshot = {
+      recipient_name: String(shipping_address_snapshot.recipient_name || "").trim().slice(0, 120),
+      phone_number: String(shipping_address_snapshot.phone_number || "").trim().slice(0, 30),
+      email: shipping_address_snapshot.email
+        ? String(shipping_address_snapshot.email).trim().toLowerCase().slice(0, 200)
+        : null,
+      is_guest: Boolean(isGuest || shipping_address_snapshot.is_guest),
+      address_line1: String(shipping_address_snapshot.address_line1 || "").trim().slice(0, 250),
+      address_line2: shipping_address_snapshot.address_line2
+        ? String(shipping_address_snapshot.address_line2).trim().slice(0, 250)
+        : null,
+      landmark: shipping_address_snapshot.landmark
+        ? String(shipping_address_snapshot.landmark).trim().slice(0, 150)
+        : null,
+      city: String(shipping_address_snapshot.city || "").trim().slice(0, 100),
+      state: shipping_address_snapshot.state
+        ? String(shipping_address_snapshot.state).trim().slice(0, 100)
+        : "",
+      postal_code: String(shipping_address_snapshot.postal_code || "").trim().slice(0, 12),
+      country: shipping_address_snapshot.country
+        ? String(shipping_address_snapshot.country).trim().slice(0, 60)
+        : "India",
+      address_type: shipping_address_snapshot.address_type
+        ? String(shipping_address_snapshot.address_type).trim().slice(0, 40)
+        : "Home",
+    };
+
     const baseOrderPayload = {
       user_id: currentUserId,
       shipping_address_id: sanitizedAddressId,
       shipping_address_snapshot: {
-        ...shipping_address_snapshot,
+        ...sanitizedAddressSnapshot,
         verification_tokens: body.verification_tokens || null,
         stock_reserved: true,
         reward_points_used: rewardCheck.pointsToRedeem,
@@ -543,7 +591,7 @@ export async function POST(request: Request) {
 
     // Atomically reserve inventory, coupon, reward points, gift card & proof tokens BEFORE Razorpay API call (HIGH-03 / HIGH-04)
     const dbBackedItems = sanitizedItems
-      .filter((item) => Boolean(item.product_id))
+      .filter((item) => Boolean(item.product_id) && !item.is_pre_order)
       .map((item) => ({
         product_id: item.product_id || undefined,
         quantity: item.quantity,
@@ -645,6 +693,14 @@ export async function POST(request: Request) {
           },
           { status: 400 }
         );
+      }
+      if (!isGuest && user?.id && body.verification_tokens.phone_token) {
+        await syncVerifiedOrderPhone(adminClient, {
+          userId: user.id,
+          phone: shipping_address_snapshot.phone_number,
+          phoneToken: body.verification_tokens.phone_token,
+          existingProfile: userProfile,
+        });
       }
     }
 
@@ -817,7 +873,7 @@ export async function POST(request: Request) {
       return { ...createdOrder, order_items: createdItems };
     })();
 
-    return NextResponse.json({
+    const jsonResponse = NextResponse.json({
       success: true,
       order: responseOrder,
       razorpay_order_id: razorpayOrderId,
@@ -829,6 +885,10 @@ export async function POST(request: Request) {
       is_demo: isMockDemoMode,
       ...(isMockDemoMode ? { test_payment_id: testPaymentId, test_signature: testSignature } : {}),
     });
+    if (isGuest) {
+      attachGuestOrderAccessCookie(jsonResponse, request, [createdOrder.id, orderNumber]);
+    }
+    return jsonResponse;
   } catch (err: unknown) {
     console.error("Razorpay create-order unexpected error:", err);
     return NextResponse.json(

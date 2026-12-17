@@ -3,6 +3,7 @@ import {
   computeVolumetricWeight,
   isValidGujaratPincode,
   isValidIndianPincode,
+  STANDARD_COURIER_FEE,
 } from "./financials.ts";
 
 export interface PackagingDimension {
@@ -34,6 +35,41 @@ const memoryServiceabilityCache = new Map<
   { data: ServiceabilityResult; cachedAt: number }
 >();
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 Hours
+let cachedServiceabilityToken: { token: string; expiresAt: number } | null = null;
+
+async function getLiveShiprocketToken(): Promise<string | null> {
+  if (process.env.SHIPROCKET_API_TOKEN?.trim()) {
+    return process.env.SHIPROCKET_API_TOKEN.trim();
+  }
+  if (cachedServiceabilityToken && cachedServiceabilityToken.expiresAt > Date.now() + 60_000) {
+    return cachedServiceabilityToken.token;
+  }
+  const email = process.env.SHIPROCKET_EMAIL?.trim();
+  const password = process.env.SHIPROCKET_PASSWORD?.trim();
+  if (!email || !password || email.includes("your_") || password.includes("your_")) {
+    return null;
+  }
+  try {
+    const res = await fetch("https://apiv2.shiprocket.in/v1/external/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data?.token) {
+      cachedServiceabilityToken = {
+        token: String(data.token),
+        expiresAt: Date.now() + 8 * 24 * 60 * 60 * 1000,
+      };
+      return cachedServiceabilityToken.token;
+    }
+  } catch {
+    // Graceful fallback to matrix
+  }
+  return null;
+}
 
 /**
  * Calculates chargeable weight for parcel
@@ -64,7 +100,7 @@ export function calculateParcelWeights(dimensions: PackagingDimension): {
 /**
  * Two-tier Cached Serviceability Checker
  * Layer 1: In-memory process cache (0ms)
- * Layer 2: API / Dynamic Rule Engine fallback (with Gujarat validation)
+ * Layer 2: Live Shiprocket Serviceability API v2 -> deterministic fallback matrix
  */
 export async function getShiprocketServiceability(
   deliveryPincode: string,
@@ -107,6 +143,77 @@ export async function getShiprocketServiceability(
     return { ...cached.data, source: "cache" };
   }
 
+  // Layer 2A: Live Shiprocket Serviceability API when credentials are configured
+  const token = await getLiveShiprocketToken();
+  if (token) {
+    try {
+      const pickupPin = (process.env.SHIPROCKET_PICKUP_PINCODE || "395007").trim();
+      const qs = new URLSearchParams({
+        pickup_postcode: pickupPin,
+        delivery_postcode: cleanPin,
+        cod: "1",
+        weight: String(Math.max(0.2, chargeableWeightKg)),
+      });
+      const res = await fetch(
+        `https://apiv2.shiprocket.in/v1/external/courier/serviceability/?${qs.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        const rawCouriers = json?.data?.available_courier_companies;
+        if (Array.isArray(rawCouriers) && rawCouriers.length > 0) {
+          type SrCourier = {
+            courier_name?: string;
+            estimated_delivery_days?: string | number;
+            cod?: number;
+            rate?: number;
+            is_surface?: boolean;
+            mode?: number;
+          };
+          const couriers = rawCouriers as SrCourier[];
+          const modeFiltered = isSurfaceRequired
+            ? couriers.filter((c) => c.is_surface === true || Number(c.mode) === 0 || /surface/i.test(String(c.courier_name || "")))
+            : couriers;
+          const pool = modeFiltered.length > 0 ? modeFiltered : couriers;
+          const sorted = [...pool].sort(
+            (a, b) =>
+              (Number(a.estimated_delivery_days) || 99) - (Number(b.estimated_delivery_days) || 99) ||
+              (Number(a.rate) || 999) - (Number(b.rate) || 999)
+          );
+          const best = sorted[0];
+          const firstWithCity = couriers[0] as SrCourier & { city?: string; state?: string };
+          const etdDays = Math.max(1, parseInt(String(best?.estimated_delivery_days || "4"), 10) || 4);
+          const liveResult: ServiceabilityResult = {
+            pincode: cleanPin,
+            serviceable: true,
+            city: String(firstWithCity?.city || (isValidGujaratPincode(cleanPin) ? "Gujarat" : "India")),
+            state: String(firstWithCity?.state || (isValidGujaratPincode(cleanPin) ? "Gujarat" : "India")),
+            estimatedDeliveryDays: isSurfaceRequired ? Math.max(etdDays, 4) : etdDays,
+            courierPartner: String(best?.courier_name || (isSurfaceRequired ? "Shiprocket Surface Cargo" : "Shiprocket Express")),
+            codAvailable: couriers.some((c) => Number(c.cod) === 1),
+            rate: STANDARD_COURIER_FEE,
+            chargeableWeightKg,
+            source: "shiprocket_api",
+          };
+          if (!memoryServiceabilityCache.has(cacheKey) && memoryServiceabilityCache.size >= MAX_SERVICEABILITY_CACHE_ENTRIES) {
+            const oldestKey = memoryServiceabilityCache.keys().next().value;
+            if (oldestKey) memoryServiceabilityCache.delete(oldestKey);
+          }
+          memoryServiceabilityCache.set(cacheKey, { data: liveResult, cachedAt: Date.now() });
+          return liveResult;
+        }
+      }
+    } catch {
+      // Fall through to deterministic matrix cleanly
+    }
+  }
+
   // Validate Pan-India 6-digit pincode & regional tier
   const isGujarat = isValidGujaratPincode(cleanPin);
 
@@ -123,7 +230,7 @@ export async function getShiprocketServiceability(
       estimatedDeliveryDays: isLocalHub ? 1 : 2,
       courierPartner: isLocalHub ? "Avsaraa White Glove Dedicated" : "Blue Dart Express",
       codAvailable: true,
-      rate: 50,
+      rate: STANDARD_COURIER_FEE,
       chargeableWeightKg,
       source: "fallback_matrix",
     };
@@ -147,7 +254,7 @@ export async function getShiprocketServiceability(
       estimatedDeliveryDays: (matched ? matched[3] : 5) + (isSurfaceRequired ? 2 : 0),
       courierPartner: isSurfaceRequired ? "Shiprocket Surface Cargo" : "Shiprocket Air Express",
       codAvailable: true,
-      rate: 50,
+      rate: STANDARD_COURIER_FEE,
       chargeableWeightKg,
       source: "fallback_matrix",
     };

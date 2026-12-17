@@ -5,6 +5,7 @@ import { ProductReview } from "@/types/review";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { getClientIp } from "@/lib/requestIp";
+import { invalidateProductsCache } from "@/app/api/products/route";
 
 const PUBLIC_REVIEW_COLUMNS =
   "id, product_id, product_name, customer_name, customer_city, rating, title, comment, photos, verified_purchase, helpful_count, status, created_at, updated_at";
@@ -256,6 +257,10 @@ export async function POST(request: Request) {
         { success: false, error: "Unable to submit your review at this time. Please try again." },
         { status: 500 }
       );
+    }
+
+    if (verifiedPurchase) {
+      invalidateProductsCache();
     }
 
     const safeReview = data

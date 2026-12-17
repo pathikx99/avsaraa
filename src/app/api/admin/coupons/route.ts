@@ -82,11 +82,55 @@ export async function POST(request: Request) {
         : "percentage";
     const isFreeShipping = discountType === "free_shipping";
     const discountValue = isFreeShipping ? 0 : Number(body.discount_value);
-    const minOrderAmount = Number(body.min_order_amount) || 0;
-    const maxDiscountAmount = body.max_discount_amount ? Number(body.max_discount_amount) : null;
-    const usageLimit = body.usage_limit ? Number(body.usage_limit) : null;
-    const validUntil = body.valid_until ? new Date(body.valid_until).toISOString() : null;
-    const perUserLimit = body.per_user_limit ? Number(body.per_user_limit) : 1;
+    const minOrderAmount = body.min_order_amount === undefined || body.min_order_amount === null || body.min_order_amount === ""
+      ? 0
+      : Number(body.min_order_amount);
+    const maxDiscountAmount = body.max_discount_amount !== undefined && body.max_discount_amount !== null && body.max_discount_amount !== ""
+      ? Number(body.max_discount_amount)
+      : null;
+    const usageLimit = body.usage_limit !== undefined && body.usage_limit !== null && body.usage_limit !== ""
+      ? Number(body.usage_limit)
+      : null;
+    const perUserLimit = body.per_user_limit !== undefined && body.per_user_limit !== null && body.per_user_limit !== ""
+      ? Number(body.per_user_limit)
+      : 1;
+
+    let validUntil: string | null = null;
+    if (body.valid_until !== undefined && body.valid_until !== null && String(body.valid_until).trim() !== "") {
+      const parsedTs = Date.parse(String(body.valid_until));
+      if (!Number.isFinite(parsedTs)) {
+        return NextResponse.json(
+          { success: false, error: "Expiry date (valid_until) must be a valid date." },
+          { status: 400 }
+        );
+      }
+      validUntil = new Date(parsedTs).toISOString();
+    }
+
+    if (!Number.isFinite(minOrderAmount) || minOrderAmount < 0) {
+      return NextResponse.json(
+        { success: false, error: "Minimum order amount cannot be negative." },
+        { status: 400 }
+      );
+    }
+    if (maxDiscountAmount !== null && (!Number.isFinite(maxDiscountAmount) || maxDiscountAmount <= 0)) {
+      return NextResponse.json(
+        { success: false, error: "Maximum discount amount must be greater than ₹0." },
+        { status: 400 }
+      );
+    }
+    if (usageLimit !== null && (!Number.isInteger(usageLimit) || usageLimit < 1)) {
+      return NextResponse.json(
+        { success: false, error: "Usage limit must be a positive whole number." },
+        { status: 400 }
+      );
+    }
+    if (!Number.isInteger(perUserLimit) || perUserLimit < 1) {
+      return NextResponse.json(
+        { success: false, error: "Per-user redemption limit must be at least 1." },
+        { status: 400 }
+      );
+    }
 
     if (!rawCode || rawCode.length < 3 || rawCode.length > 30) {
       return NextResponse.json(
@@ -305,11 +349,53 @@ export async function PATCH(request: Request) {
     }
 
     if (typeof is_active === "boolean") updates.is_active = is_active;
-    if (min_order_amount !== undefined) updates.min_order_amount = Number(min_order_amount) || 0;
-    if (max_discount_amount !== undefined) updates.max_discount_amount = max_discount_amount ? Number(max_discount_amount) : null;
-    if (usage_limit !== undefined) updates.usage_limit = usage_limit ? Number(usage_limit) : null;
-    if (valid_until !== undefined) updates.valid_until = valid_until ? new Date(valid_until).toISOString() : null;
-    if (per_user_limit !== undefined && Number(per_user_limit) > 0) updates.per_user_limit = Number(per_user_limit);
+    if (min_order_amount !== undefined) {
+      const nextMin = min_order_amount === null || min_order_amount === "" ? 0 : Number(min_order_amount);
+      if (!Number.isFinite(nextMin) || nextMin < 0) {
+        return NextResponse.json({ success: false, error: "Minimum order amount cannot be negative." }, { status: 400 });
+      }
+      updates.min_order_amount = nextMin;
+    }
+    if (max_discount_amount !== undefined) {
+      if (max_discount_amount === null || max_discount_amount === "") {
+        updates.max_discount_amount = null;
+      } else {
+        const nextMax = Number(max_discount_amount);
+        if (!Number.isFinite(nextMax) || nextMax <= 0) {
+          return NextResponse.json({ success: false, error: "Maximum discount amount must be greater than ₹0." }, { status: 400 });
+        }
+        updates.max_discount_amount = nextMax;
+      }
+    }
+    if (usage_limit !== undefined) {
+      if (usage_limit === null || usage_limit === "") {
+        updates.usage_limit = null;
+      } else {
+        const nextLimit = Number(usage_limit);
+        if (!Number.isInteger(nextLimit) || nextLimit < 1) {
+          return NextResponse.json({ success: false, error: "Usage limit must be a positive whole number." }, { status: 400 });
+        }
+        updates.usage_limit = nextLimit;
+      }
+    }
+    if (valid_until !== undefined) {
+      if (!valid_until) {
+        updates.valid_until = null;
+      } else {
+        const parsedTs = Date.parse(String(valid_until));
+        if (!Number.isFinite(parsedTs)) {
+          return NextResponse.json({ success: false, error: "Expiry date (valid_until) must be a valid date." }, { status: 400 });
+        }
+        updates.valid_until = new Date(parsedTs).toISOString();
+      }
+    }
+    if (per_user_limit !== undefined) {
+      const nextPerUser = Number(per_user_limit);
+      if (!Number.isInteger(nextPerUser) || nextPerUser < 1) {
+        return NextResponse.json({ success: false, error: "Per-user limit must be at least 1." }, { status: 400 });
+      }
+      updates.per_user_limit = nextPerUser;
+    }
 
     let updatedCoupon: Coupon | null = null;
     if (Object.keys(updates).length > 0) {

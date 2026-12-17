@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { parseCartItemDisplay } from "@/lib/cartUtils";
+import type { Product } from "@/types/product";
 
 // Fallback in-memory store for server-side cart sync
-const fallbackUserCarts = new Map<string, unknown[]>();
+const fallbackUserCarts = new Map<string, { items: unknown[]; updatedAt: string }>();
 
 export async function GET() {
   try {
@@ -22,7 +24,7 @@ export async function GET() {
     try {
       const { data: profileData, error } = await adminClient
         .from("profiles")
-        .select("cart_items")
+        .select("cart_items, cart_updated_at")
         .eq("id", user.id)
         .maybeSingle();
 
@@ -45,31 +47,69 @@ export async function GET() {
             .select("id, name, price, image_url, category, stock_count, available_sizes, color_variants, publish_status")
             .in("id", prodIds);
           const liveMap = new Map((liveProds || []).map((p) => [p.id, p]));
-          const hydrated = storedItems.map((it) => {
-            const pid = typeof it.product?.id === "string" ? it.product.id.trim() : "";
-            const live = liveMap.get(pid);
-            if (!live) return it;
-            return {
-              ...it,
-              product: {
-                ...it.product,
-                price: Number(live.price ?? it.product?.price ?? 0),
-                stock_count: live.stock_count,
-                available_sizes: live.available_sizes,
-                color_variants: live.color_variants,
-              },
-            };
+          const hydrated = storedItems
+            .filter((it) => {
+              const pid = typeof it.product?.id === "string" ? it.product.id.trim() : "";
+              const live = liveMap.get(pid);
+              return !live || !live.publish_status || live.publish_status === "published";
+            })
+            .map((it) => {
+              const pid = typeof it.product?.id === "string" ? it.product.id.trim() : "";
+              const live = liveMap.get(pid);
+              if (!live) return it;
+
+              // Resolve variant/size-specific price when applicable so base price doesn't clobber variant pricing
+              let resolvedPrice = Number(live.price ?? it.product?.price ?? 0);
+              const parsed = parseCartItemDisplay((it.product || {}) as unknown as Product);
+              if (Array.isArray(live.color_variants) && parsed.color) {
+                const variantMatch = live.color_variants.find(
+                  (v: { name?: string }) =>
+                    String(v.name || "").trim().toLowerCase() === parsed.color?.toLowerCase()
+                );
+                if (variantMatch && Array.isArray(variantMatch.sizes) && parsed.size) {
+                  const sizeMatch = variantMatch.sizes.find(
+                    (s: { size?: string; price?: number }) =>
+                      String(s.size || "").trim().toLowerCase() === parsed.size?.toLowerCase()
+                  );
+                  if (sizeMatch && typeof sizeMatch.price === "number" && sizeMatch.price > 0) {
+                    resolvedPrice = sizeMatch.price;
+                  }
+                }
+              }
+
+              return {
+                ...it,
+                product: {
+                  ...it.product,
+                  price: resolvedPrice,
+                  stock_count: live.stock_count,
+                  available_sizes: live.available_sizes,
+                  color_variants: live.color_variants,
+                },
+              };
+            });
+          return NextResponse.json({
+            success: true,
+            items: hydrated,
+            updatedAt: profileData.cart_updated_at || null,
           });
-          return NextResponse.json({ success: true, items: hydrated });
         }
-        return NextResponse.json({ success: true, items: storedItems });
+        return NextResponse.json({
+          success: true,
+          items: storedItems,
+          updatedAt: profileData.cart_updated_at || null,
+        });
       }
     } catch {
       // Fallback
     }
 
-    const items = fallbackUserCarts.get(user.id) || [];
-    return NextResponse.json({ success: true, items });
+    const fallback = fallbackUserCarts.get(user.id);
+    return NextResponse.json({
+      success: true,
+      items: fallback?.items || [],
+      updatedAt: fallback?.updatedAt || null,
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal error";
     return NextResponse.json({ success: false, error: message }, { status: 500 });
@@ -129,6 +169,13 @@ export async function PUT(request: Request) {
             ...(typeof prod.stock_count === "number" && Number.isFinite(prod.stock_count)
               ? { stock_count: Math.max(0, Math.floor(prod.stock_count)) }
               : {}),
+            ...(typeof prod.selectedSize === "string" && prod.selectedSize.trim()
+              ? { selectedSize: prod.selectedSize.trim().slice(0, 48) }
+              : {}),
+            ...(typeof prod.selectedColor === "string" && prod.selectedColor.trim()
+              ? { selectedColor: prod.selectedColor.trim().slice(0, 48) }
+              : {}),
+            ...(prod.tailored_blouse === true ? { tailored_blouse: true } : {}),
             ...(Array.isArray(prod.available_sizes)
               ? { available_sizes: prod.available_sizes.slice(0, 20) }
               : {}),
@@ -143,12 +190,12 @@ export async function PUT(request: Request) {
     }
 
     // Store in-memory
-    fallbackUserCarts.set(user.id, sanitizedItems);
+    const nowIso = new Date().toISOString();
+    fallbackUserCarts.set(user.id, { items: sanitizedItems, updatedAt: nowIso });
 
     // Persist cart items directly on user profile in database
     const adminClient = getAdminSupabaseClient();
     try {
-      const nowIso = new Date().toISOString();
       await adminClient
         .from("profiles")
         .update({

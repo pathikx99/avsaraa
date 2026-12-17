@@ -8,6 +8,7 @@ let inFlightAuthPromise: Promise<{ token?: string; error?: string; configured: b
 export interface ShiprocketShipmentResult {
   success: boolean;
   configured: boolean;
+  shiprocketOrderId?: string | number;
   shipmentId?: string | number;
   awbCode?: string;
   courierName?: string;
@@ -26,6 +27,11 @@ export interface ShiprocketReversePickupResult {
 }
 
 export async function authenticateShiprocket(forceRefresh = false): Promise<{ token?: string; error?: string; configured: boolean }> {
+  const directToken = process.env.SHIPROCKET_API_TOKEN?.trim();
+  if (directToken) {
+    return { configured: true, token: directToken };
+  }
+
   const email = process.env.SHIPROCKET_EMAIL?.trim();
   const password = process.env.SHIPROCKET_PASSWORD?.trim();
   if (!email || !password) {
@@ -192,6 +198,7 @@ export async function createShiprocketShipment(
       };
     }
 
+    const shiprocketOrderId = createData.order_id;
     const shipmentId = createData.shipment_id;
     let awbCode = createData.awb_code ? String(createData.awb_code) : undefined;
     let courierName = createData.courier_name ? String(createData.courier_name) : undefined;
@@ -199,15 +206,15 @@ export async function createShiprocketShipment(
 
     // Attempt automatic AWB assignment
     try {
-      const awbRes = await fetch("https://apiv2.shiprocket.in/v1/external/courier/assign/awb", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${auth.token}`,
-          "Content-Type": "application/json",
+      const awbRes = await fetchShiprocketWithTokenRetry(
+        "https://apiv2.shiprocket.in/v1/external/courier/assign/awb",
+        {
+          method: "POST",
+          body: JSON.stringify({ shipment_id: shipmentId }),
+          signal: AbortSignal.timeout(8000),
         },
-        body: JSON.stringify({ shipment_id: shipmentId }),
-        signal: AbortSignal.timeout(8000),
-      });
+        auth.token
+      );
       const awbData = await awbRes.json().catch(() => ({}));
       const assigned = awbData?.response?.data;
       if (assigned?.awb_code) {
@@ -221,15 +228,15 @@ export async function createShiprocketShipment(
     // Attempt shipping label PDF generation
     if (shipmentId) {
       try {
-        const labelRes = await fetch("https://apiv2.shiprocket.in/v1/external/courier/generate/label", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${auth.token}`,
-            "Content-Type": "application/json",
+        const labelRes = await fetchShiprocketWithTokenRetry(
+          "https://apiv2.shiprocket.in/v1/external/courier/generate/label",
+          {
+            method: "POST",
+            body: JSON.stringify({ shipment_id: [shipmentId] }),
+            signal: AbortSignal.timeout(8000),
           },
-          body: JSON.stringify({ shipment_id: [shipmentId] }),
-          signal: AbortSignal.timeout(8000),
-        });
+          auth.token
+        );
         const labelData = await labelRes.json().catch(() => ({}));
         if (labelData?.label_url) {
           labelUrl = String(labelData.label_url);
@@ -242,6 +249,7 @@ export async function createShiprocketShipment(
     return {
       success: true,
       configured: true,
+      shiprocketOrderId,
       shipmentId,
       awbCode,
       courierName: courierName || "Shiprocket Express",
@@ -398,5 +406,166 @@ export async function createShiprocketReversePickup(
       configured: true,
       message: err instanceof Error ? err.message : "Shiprocket reverse pickup error.",
     };
+  }
+}
+
+/**
+ * Cancels an order and/or AWB shipment inside Shiprocket when an Avsaraa order is cancelled.
+ */
+export async function cancelShiprocketForOrder(params: {
+  shiprocketOrderId?: string | number | null;
+  awbCode?: string | null;
+}): Promise<{ success: boolean; configured: boolean; message: string }> {
+  const { shiprocketOrderId, awbCode } = params;
+  if (!shiprocketOrderId && !awbCode) {
+    return { success: true, configured: true, message: "No Shiprocket shipment linked." };
+  }
+
+  const auth = await authenticateShiprocket();
+  if (!auth.configured || !auth.token) {
+    return { success: false, configured: auth.configured, message: auth.error || "Shiprocket is not configured." };
+  }
+
+  try {
+    if (awbCode && !String(awbCode).startsWith("BLUEDART-") && !String(awbCode).startsWith("BD-")) {
+      await fetchShiprocketWithTokenRetry(
+        "https://apiv2.shiprocket.in/v1/external/orders/cancel/shipment/awbs",
+        {
+          method: "POST",
+          body: JSON.stringify({ awbs: [String(awbCode)] }),
+          signal: AbortSignal.timeout(8000),
+        },
+        auth.token
+      ).catch(() => null);
+    }
+
+    if (shiprocketOrderId) {
+      const numericId = Number(shiprocketOrderId);
+      const idPayload = Number.isFinite(numericId) && numericId > 0 ? numericId : shiprocketOrderId;
+      const res = await fetchShiprocketWithTokenRetry(
+        "https://apiv2.shiprocket.in/v1/external/orders/cancel",
+        {
+          method: "POST",
+          body: JSON.stringify({ ids: [idPayload] }),
+          signal: AbortSignal.timeout(8000),
+        },
+        auth.token
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        return {
+          success: false,
+          configured: true,
+          message: errData?.message || `Shiprocket cancel failed (${res.status}).`,
+        };
+      }
+    }
+
+    return { success: true, configured: true, message: "Cancelled in Shiprocket." };
+  } catch (err) {
+    return {
+      success: false,
+      configured: true,
+      message: err instanceof Error ? err.message : "Shiprocket cancel error.",
+    };
+  }
+}
+
+/**
+ * Idempotently pushes a confirmed order to Shiprocket (creating order, assigning AWB & label)
+ * without duplicating shipments across concurrent verify + webhook calls.
+ */
+export async function syncConfirmedOrderToShiprocket(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any,
+  orderId: string
+): Promise<ShiprocketShipmentResult | null> {
+  if (!adminClient || !orderId) return null;
+
+  const auth = await authenticateShiprocket();
+  if (!auth.configured || !auth.token) {
+    return null;
+  }
+
+  try {
+    const { data: order } = await adminClient
+      .from("orders")
+      .select("*, order_items (*)")
+      .eq("id", orderId)
+      .maybeSingle();
+
+    if (!order || order.order_status === "Cancelled") {
+      return null;
+    }
+
+    const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
+    if (snap.shiprocket_shipment_id || snap.shiprocket_order_id) {
+      return null;
+    }
+
+    // Atomic optimistic claim so concurrent verify & webhook don't create duplicate Shiprocket orders
+    const claimMarker = new Date().toISOString();
+    const { data: claimed } = await adminClient
+      .from("orders")
+      .update({
+        shipping_address_snapshot: {
+          ...snap,
+          shiprocket_sync_started_at: claimMarker,
+        },
+      })
+      .eq("id", order.id)
+      .is("shipping_address_snapshot->shiprocket_sync_started_at", null)
+      .is("shipping_address_snapshot->shiprocket_shipment_id", null)
+      .select("id")
+      .maybeSingle();
+
+    if (!claimed) {
+      return null;
+    }
+
+    const result = await createShiprocketShipment(order as Order);
+    if (!result.success) {
+      // Clear lock marker so admin can retry later
+      await adminClient
+        .from("orders")
+        .update({
+          shipping_address_snapshot: {
+            ...snap,
+            shiprocket_last_error: result.message,
+          },
+        })
+        .eq("id", order.id);
+      return result;
+    }
+
+    const nextSnap = {
+      ...snap,
+      shiprocket_sync_started_at: claimMarker,
+      shiprocket_order_id: result.shiprocketOrderId || null,
+      shiprocket_shipment_id: result.shipmentId || null,
+      shiprocket_awb: result.awbCode || null,
+      shiprocket_label_url: result.labelUrl || null,
+    };
+
+    const nextStatus =
+      result.awbCode && (order.order_status === "Confirmed" || order.order_status === "Processing")
+        ? "Dispatched"
+        : order.order_status;
+
+    await adminClient
+      .from("orders")
+      .update({
+        order_status: nextStatus,
+        courier_partner: result.courierName || order.courier_partner,
+        ...(result.awbCode ? { tracking_number: result.awbCode } : {}),
+        shipping_address_snapshot: nextSnap,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    return result;
+  } catch (err) {
+    console.warn("Shiprocket auto-sync notice:", err);
+    return null;
   }
 }

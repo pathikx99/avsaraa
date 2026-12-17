@@ -251,6 +251,19 @@ export async function POST(request: Request) {
       if (item.fabric) insertPayload.fabric = String(item.fabric).trim();
       if (item.weave) insertPayload.weave = String(item.weave).trim();
       const specs = (item.specifications && typeof item.specifications === "object") ? { ...(item.specifications as Record<string, unknown>) } : {};
+      for (const [k, v] of Object.entries(specs)) {
+        if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) {
+          delete specs[k];
+        }
+      }
+      if (
+        specs.size_chart &&
+        typeof specs.size_chart === "object" &&
+        (!Array.isArray((specs.size_chart as { rows?: unknown }).rows) ||
+          (specs.size_chart as { rows: unknown[] }).rows.length === 0)
+      ) {
+        delete specs.size_chart;
+      }
       specs.categories = resolvedCats.all;
       if (item.size_inventory && typeof item.size_inventory === "object") {
         specs.size_inventory = item.size_inventory;
@@ -264,6 +277,9 @@ export async function POST(request: Request) {
       }
       if (item.stock_count !== undefined) {
         insertPayload.stock_count = Math.max(0, parseInt(String(item.stock_count), 10) || 0);
+      }
+      if (item.sales_count !== undefined) {
+        insertPayload.sales_count = Math.max(0, parseInt(String(item.sales_count), 10) || 0);
       }
       if (item.mrp !== undefined) insertPayload.mrp = Number(item.mrp) || numericPrice;
       if (item.discount_percent !== undefined) insertPayload.discount_percent = Number(item.discount_percent);
@@ -462,11 +478,30 @@ export async function PUT(request: Request) {
     }
     if (Array.isArray(body.available_sizes)) updatePayload.available_sizes = body.available_sizes;
 
-    if (hasSpecUpdates || computedPrimarySku) {
+    if (hasSpecUpdates || computedPrimarySku || body.fabric !== undefined || body.weave !== undefined) {
       const putSpecs =
         body.specifications && typeof body.specifications === "object"
           ? { ...existingProdSpecs, ...(body.specifications as Record<string, unknown>) }
           : { ...existingProdSpecs };
+      for (const [k, v] of Object.entries(putSpecs)) {
+        if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) {
+          delete putSpecs[k];
+        }
+      }
+      if (
+        putSpecs.size_chart &&
+        typeof putSpecs.size_chart === "object" &&
+        (!Array.isArray((putSpecs.size_chart as { rows?: unknown }).rows) ||
+          (putSpecs.size_chart as { rows: unknown[] }).rows.length === 0)
+      ) {
+        delete putSpecs.size_chart;
+      }
+      if (body.fabric !== undefined && !String(body.fabric || "").trim()) {
+        delete putSpecs.fabric;
+      }
+      if (body.weave !== undefined && !String(body.weave || "").trim()) {
+        delete putSpecs.work;
+      }
       if (resolvedUpdateCategories) {
         putSpecs.categories = resolvedUpdateCategories.all;
       }
@@ -486,6 +521,13 @@ export async function PUT(request: Request) {
         return NextResponse.json({ success: false, error: "Stock count must be a non-negative integer." }, { status: 400 });
       }
       updatePayload.stock_count = parsedStock;
+    }
+    if (body.sales_count !== undefined) {
+      const parsedSales = parseInt(String(body.sales_count), 10);
+      if (isNaN(parsedSales) || parsedSales < 0) {
+        return NextResponse.json({ success: false, error: "Total bought count must be a non-negative integer." }, { status: 400 });
+      }
+      updatePayload.sales_count = parsedSales;
     }
     if (body.mrp !== undefined) {
       const parsedMrp = Number(body.mrp);

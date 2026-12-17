@@ -5,13 +5,19 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DetailedProduct, fetchRelatedProducts } from "@/lib/productDetailData";
+import { OFFER_BADGE_OPTIONS } from "@/types/product";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import {
+  formatBoughtCount,
   formatINR,
+  formatSizeChartCellValue,
   getActiveProductGalleryImages,
   getCategoryRouteHref,
   getProductCategories,
+  getProductDetailRows,
+  resolveProductSizeChart,
+  resolveVariantUnitPrice,
 } from "@/lib/productUtils";
 import { prepareImageForUpload, readUploadResponse } from "@/lib/clientImageUpload";
 import { isValidGujaratPincode, isValidIndianPincode } from "@/lib/financials";
@@ -92,6 +98,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   const [quantity, setQuantity] = useState(1);
   const [isAddedToCart, setIsAddedToCart] = useState(false);
   const [preOrderMode, setPreOrderMode] = useState(false);
+  const [tailoredBlouse, setTailoredBlouse] = useState(false);
 
   // Suggest Size for You state (Changes 9-11)
   const [showSizeSuggester, setShowSizeSuggester] = useState(false);
@@ -113,14 +120,9 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
     isJewelryProduct &&
     (Boolean(initialProduct.specifications?.pierced_hygiene) ||
       /earring|jhumka|stud|chandbali/i.test(initialProduct.name));
-  const [sizeGuideTab, setSizeGuideTab] = useState<"standard" | "saree" | "mens" | "jewelry">(
-    initialProduct.category === "Sarees"
-      ? "saree"
-      : initialProduct.category === "Men's Wear"
-      ? "mens"
-      : initialProduct.category === "Jewelry"
-      ? "jewelry"
-      : "standard"
+  const { chart: productSizeChart } = useMemo(
+    () => resolveProductSizeChart(initialProduct),
+    [initialProduct]
   );
   const [isZoomOpen, setIsZoomOpen] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
@@ -131,14 +133,16 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   const [viewingPhotoUrl, setViewingPhotoUrl] = useState<string | null>(null);
 
   // Size Guide unit toggle: true = inches, false = cm
-  const [isUnitInches, setIsUnitInches] = useState(true);
+  const [isUnitInches, setIsUnitInches] = useState(() => productSizeChart.unit !== "cm");
 
   // PIN code checker state
   const [pinCode, setPinCode] = useState("");
   const [pinResult, setPinResult] = useState<{
-    status: "idle" | "valid" | "invalid" | "unserviceable";
+    status: "idle" | "checking" | "valid" | "invalid" | "unserviceable";
     deliveryDate?: string;
     city?: string;
+    courierPartner?: string;
+    codAvailable?: boolean;
     message?: string;
   }>({ status: "idle" });
 
@@ -228,7 +232,11 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   const [shareFeedback, setShareFeedback] = useState(false);
 
   // Accordion state
-  const [openAccordion, setOpenAccordion] = useState<string | null>("specifications");
+  const detailRows = useMemo(() => getProductDetailRows(product), [product]);
+  const hasDetailRows = detailRows.length > 0;
+  const [openAccordion, setOpenAccordion] = useState<string | null>(() =>
+    getProductDetailRows(initialProduct).length > 0 ? "specifications" : "care"
+  );
 
   // Sticky purchase bar visibility
   const [showStickyBar, setShowStickyBar] = useState(false);
@@ -257,6 +265,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
     photos: [],
   });
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [reviewSuccessMessage, setReviewSuccessMessage] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const reviewFileInputRef = useRef<HTMLInputElement>(null);
@@ -265,7 +274,17 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
 
   const isFavorited = isInWishlist(product.id);
-  const currentPrice = product.price;
+  const currentPrice = useMemo(
+    () => resolveVariantUnitPrice(product, selectedColor, selectedSize),
+    [product, selectedColor, selectedSize]
+  );
+  const preOrderUnitPrice = useMemo(() => {
+    const pct = Number(product.pre_order_deposit_percent ?? 100);
+    if (Number.isFinite(pct) && pct > 0 && pct < 100) {
+      return Math.max(1, Math.round((currentPrice * pct) / 100));
+    }
+    return currentPrice;
+  }, [currentPrice, product.pre_order_deposit_percent]);
   const savingsAmount = product.mrp > currentPrice ? product.mrp - currentPrice : 0;
 
   // Load related products & reviews
@@ -599,18 +618,26 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
     return true;
   };
 
+  const buildCartProduct = (isPreOrder: boolean): DetailedProduct & {
+    selectedSize?: string;
+    selectedColor?: string;
+    tailored_blouse?: boolean;
+  } => ({
+    ...product,
+    price: isPreOrder ? preOrderUnitPrice : currentPrice,
+    stock_count: isPreOrder ? 20 : Math.max(1, currentVariantStock),
+    image_url: currentGalleryImg,
+    name: `${product.name}${isPreOrder ? " · Pre-Order" : ""} · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
+    selectedSize,
+    selectedColor: selectedColor && selectedColor !== "Default" ? selectedColor : undefined,
+    tailored_blouse: product.category === "Sarees" ? tailoredBlouse : false,
+  });
+
   // Add to Cart (Change 12: require color & size, allow customer to keep browsing instead of forcing checkout)
   const handleAddToCart = () => {
     if (isCurrentVariantOutOfStock) return;
     if (!validateVariantSelection()) return;
-    const cartProduct: DetailedProduct = {
-      ...product,
-      price: product.price,
-      image_url: currentGalleryImg,
-      name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
-    };
-
-    const success = addToCart(cartProduct, effectiveQuantity, { openCartDrawer: false });
+    const success = addToCart(buildCartProduct(false), effectiveQuantity, { openCartDrawer: false });
     if (success) {
       setIsAddedToCart(true);
       setTimeout(() => setIsAddedToCart(false), 3200);
@@ -621,14 +648,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   const handleBuyNow = () => {
     if (isCurrentVariantOutOfStock) return;
     if (!validateVariantSelection()) return;
-    const cartProduct: DetailedProduct = {
-      ...product,
-      price: product.price,
-      image_url: currentGalleryImg,
-      name: `${product.name} · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
-    };
-
-    const success = addToCart(cartProduct, effectiveQuantity, { openCartDrawer: false });
+    const success = addToCart(buildCartProduct(false), effectiveQuantity, { openCartDrawer: false });
     if (success) {
       router.push("/checkout");
     }
@@ -637,13 +657,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   // Pre-order handlers
   const handlePreOrderAddToCart = () => {
     if (!validateVariantSelection()) return;
-    const cartProduct: DetailedProduct = {
-      ...product,
-      price: product.price,
-      image_url: currentGalleryImg,
-      name: `${product.name} · Pre-Order · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
-    };
-    const success = addToCart(cartProduct, quantity, { openCartDrawer: false });
+    const success = addToCart(buildCartProduct(true), quantity, { openCartDrawer: false });
     if (success) {
       setIsAddedToCart(true);
       setPreOrderMode(false);
@@ -653,20 +667,14 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
 
   const handlePreOrderBuyNow = () => {
     if (!validateVariantSelection()) return;
-    const cartProduct: DetailedProduct = {
-      ...product,
-      price: product.price,
-      image_url: currentGalleryImg,
-      name: `${product.name} · Pre-Order · ${selectedSize}${selectedColor && selectedColor !== "Default" ? ` · ${selectedColor}` : ""}`,
-    };
-    const success = addToCart(cartProduct, quantity, { openCartDrawer: false });
+    const success = addToCart(buildCartProduct(true), quantity, { openCartDrawer: false });
     if (success) {
       router.push("/checkout");
     }
   };
 
-  // PIN Code check logic (All-India Pan-India delivery)
-  const checkPinValue = (pinString: string) => {
+  // PIN Code check logic (Live Shiprocket Serviceability API + Pan-India fallback)
+  const checkPinValue = async (pinString: string) => {
     const cleanPin = pinString.trim();
     if (!isValidIndianPincode(cleanPin)) {
       setPinResult({
@@ -676,45 +684,64 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       return;
     }
 
+    setPinResult({ status: "checking" });
+    const isSurface = Boolean(product.category === "Perfumes" || product.specifications?.surface_only);
+
+    try {
+      const params = new URLSearchParams({
+        pincode: cleanPin,
+        category: product.category,
+        ...(isSurface ? { surfaceOnly: "true" } : {}),
+      });
+      const res = await fetch(`/api/shiprocket/serviceability?${params.toString()}`);
+      const json = await res.json().catch(() => null);
+      const svc = json?.serviceability;
+      if (res.ok && json?.success && svc) {
+        if (!svc.serviceable) {
+          setPinResult({
+            status: "unserviceable",
+            message: `Delivery is currently unavailable to PIN ${cleanPin}. Please try a nearby PIN code.`,
+          });
+          return;
+        }
+        const days = Math.max(1, Number(svc.estimatedDeliveryDays) || 4);
+        const date = new Date();
+        date.setDate(date.getDate() + days);
+        const formattedDate = date.toLocaleDateString("en-IN", {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+        });
+        setPinResult({
+          status: "valid",
+          deliveryDate: formattedDate,
+          city: svc.city || "India",
+          courierPartner: svc.courierPartner || "Shiprocket Express",
+          codAvailable: Boolean(svc.codAvailable),
+        });
+        return;
+      }
+    } catch {
+      // Fall through to local deterministic fallback
+    }
+
     const isLocalHub = cleanPin.startsWith("395");
     const isGujarat = isValidGujaratPincode(cleanPin);
-    const isMumbai = cleanPin.startsWith("40");
-    const isDelhi = cleanPin.startsWith("11");
-    const isBengaluru = cleanPin.startsWith("56");
-    const isHyderabad = cleanPin.startsWith("50");
-    const isChennai = cleanPin.startsWith("60");
-    const isKolkata = cleanPin.startsWith("70");
-    const isMetro = isMumbai || isDelhi || isBengaluru || isHyderabad || isChennai || isKolkata;
-
+    const isMetro = /^(40|11|56|50|60|70)/.test(cleanPin);
     const date = new Date();
-    date.setDate(date.getDate() + (isLocalHub ? 1 : isGujarat ? 2 : isMetro ? 3 : 5));
-    const options: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" };
-    const formattedDate = date.toLocaleDateString("en-IN", options);
-
-    const detectedCity = isLocalHub
-      ? "Gujarat Express Hub (Next-day)"
-      : cleanPin.startsWith("380")
-      ? "Ahmedabad"
-      : isGujarat
-      ? "Gujarat Express"
-      : isMumbai
-      ? "Mumbai"
-      : isDelhi
-      ? "Delhi NCR"
-      : isBengaluru
-      ? "Bengaluru"
-      : isHyderabad
-      ? "Hyderabad"
-      : isChennai
-      ? "Chennai"
-      : isKolkata
-      ? "Kolkata"
-      : "Pan-India Express";
+    date.setDate(date.getDate() + (isLocalHub ? 1 : isGujarat ? 2 : isMetro ? 3 : 5) + (isSurface ? 2 : 0));
+    const formattedDate = date.toLocaleDateString("en-IN", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
 
     setPinResult({
       status: "valid",
       deliveryDate: formattedDate,
-      city: detectedCity,
+      city: isLocalHub ? "Gujarat Express Hub" : isGujarat ? "Gujarat" : "Pan-India Express",
+      courierPartner: isSurface ? "Shiprocket Surface Cargo" : "Shiprocket Express",
+      codAvailable: true,
     });
   };
 
@@ -814,11 +841,19 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
 
       const data = await res.json();
       if (res.ok && data.success && data.review) {
-        setReviews((prev) => [data.review, ...prev]);
+        if (data.review.status === "published") {
+          setReviews((prev) => [data.review, ...prev]);
+        }
+        setReviewSuccessMessage(
+          typeof data.message === "string" && data.message.trim()
+            ? data.message
+            : "Your review has been received and submitted."
+        );
         setReviewSubmitted(true);
         setTimeout(() => {
           setIsWriteReviewOpen(false);
           setReviewSubmitted(false);
+          setReviewSuccessMessage(null);
           setReviewError(null);
           setNewReviewForm({ name: "", city: "", rating: 5, title: "", comment: "", photos: [] });
           setUploadError(null);
@@ -831,17 +866,6 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       setReviewError("Network error while submitting review. Please try again.");
     }
   };
-
-  // Size measurement chart data
-  const sizeMeasurements = [
-    { size: "XS", bust: isUnitInches ? "32″" : "81 cm", waist: isUnitInches ? "26″" : "66 cm", hip: isUnitInches ? "36″" : "91 cm", length: isUnitInches ? "46″" : "117 cm" },
-    { size: "S", bust: isUnitInches ? "34″" : "86 cm", waist: isUnitInches ? "28″" : "71 cm", hip: isUnitInches ? "38″" : "96 cm", length: isUnitInches ? "46″" : "117 cm" },
-    { size: "M", bust: isUnitInches ? "36″" : "91 cm", waist: isUnitInches ? "30″" : "76 cm", hip: isUnitInches ? "40″" : "101 cm", length: isUnitInches ? "47″" : "119 cm" },
-    { size: "L", bust: isUnitInches ? "38″" : "96 cm", waist: isUnitInches ? "32″" : "81 cm", hip: isUnitInches ? "42″" : "106 cm", length: isUnitInches ? "47″" : "119 cm" },
-    { size: "XL", bust: isUnitInches ? "40″" : "101 cm", waist: isUnitInches ? "34″" : "86 cm", hip: isUnitInches ? "44″" : "111 cm", length: isUnitInches ? "48″" : "122 cm" },
-    { size: "XXL", bust: isUnitInches ? "42″" : "106 cm", waist: isUnitInches ? "36″" : "91 cm", hip: isUnitInches ? "46″" : "116 cm", length: isUnitInches ? "48″" : "122 cm" },
-    { size: "XXXL", bust: isUnitInches ? "44″" : "111 cm", waist: isUnitInches ? "38″" : "96 cm", hip: isUnitInches ? "48″" : "121 cm", length: isUnitInches ? "48″" : "122 cm" },
-  ];
 
   return (
     <div className="product-page-wrapper" style={{ backgroundColor: "#FAF7F2", minHeight: "100vh" }}>
@@ -1140,7 +1164,8 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 )}
                 {(product.occasion_tags || [])
                   .filter((tag) =>
-                    ["Special Promo", "Festive Offer", "Sale", "Under ₹1,299", "Flash Deal", "Limited Deal"].includes(tag)
+                    // Render configured offer badges (Best Seller, Special Promo, Festive Offer, etc.)
+                    (OFFER_BADGE_OPTIONS as readonly string[]).includes(tag)
                   )
                   .map((tag) => (
                     <span
@@ -1190,11 +1215,83 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 fontWeight: 500,
                 color: "#261B13",
                 lineHeight: 1.2,
-                marginBottom: "12px",
+                marginBottom: "10px",
               }}
             >
               {product.name}
             </h1>
+
+            {/* Myntra-Style Rating & Total Bought Pill */}
+            {(() => {
+              const effectiveRatingCount = reviewsLoading
+                ? product.rating_count || 0
+                : reviews.length;
+              const effectiveRatingAvg = reviewsLoading
+                ? product.rating_avg || 0
+                : reviews.length > 0
+                ? Math.round(
+                    (reviews.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) /
+                      reviews.length) *
+                      10
+                  ) / 10
+                : product.rating_avg || 0;
+              const totalBoughtCount = Math.max(
+                Number(product.total_bought) || 0,
+                Number(product.sales_count) || 0
+              );
+              const boughtLabel = formatBoughtCount(totalBoughtCount);
+
+              if (effectiveRatingCount <= 0 && !boughtLabel) return null;
+
+              return (
+                <button
+                  type="button"
+                  onClick={() =>
+                    document
+                      .getElementById("customer-reviews")
+                      ?.scrollIntoView({ behavior: "smooth" })
+                  }
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "7px",
+                    padding: "5px 11px",
+                    borderRadius: "6px",
+                    border: "1px solid #DFD2C4",
+                    backgroundColor: "#FFFFFF",
+                    fontSize: "12.5px",
+                    color: "#261B13",
+                    marginBottom: "12px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {effectiveRatingCount > 0 && (
+                    <>
+                      <span style={{ fontWeight: 700 }}>
+                        {effectiveRatingAvg.toFixed(1)}
+                      </span>
+                      <span style={{ color: "#1E5E3A", fontSize: "13px", lineHeight: 1 }}>
+                        ★
+                      </span>
+                      <span style={{ color: "#DFD2C4" }}>|</span>
+                      <span style={{ fontWeight: 500, color: "#5A4535" }}>
+                        {effectiveRatingCount}{" "}
+                        {effectiveRatingCount === 1 ? "Rating" : "Ratings"}
+                      </span>
+                    </>
+                  )}
+                  {effectiveRatingCount > 0 && boughtLabel && (
+                    <span style={{ color: "#DFD2C4" }}>|</span>
+                  )}
+                  {boughtLabel && (
+                    <span style={{ fontWeight: 600, color: "#1E5E3A" }}>
+                      {boughtLabel} Bought
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
 
             {/* Pricing Section (Selling Price, MRP with Strikethrough, Discount %, Savings amount) */}
             <div
@@ -1249,22 +1346,10 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
               )}
             </div>
 
-            <p style={{ fontSize: "12px", color: "#6E5B4E", marginBottom: "14px" }}>
-              Inclusive of all taxes · Fall &amp; Pico Included · Insured Pan-India Delivery
-            </p>
-
-            {/* Short Product Description (2-3 lines) */}
-            <p
-              style={{
-                fontSize: "14px",
-                lineHeight: 1.68,
-                color: "#4A3B30",
-                marginBottom: "20px",
-                paddingBottom: "18px",
-                borderBottom: "1px solid #E6DACF",
-              }}
-            >
-              {product.description}
+            <p style={{ fontSize: "12px", color: "#6E5B4E", marginBottom: "18px" }}>
+              {product.fall_pico_included
+                ? "Inclusive of all taxes · Fall & Pico Included · Insured Pan-India Delivery"
+                : "Inclusive of all taxes · Insured Pan-India Delivery"}
             </p>
 
             {/* =========================================================================
@@ -1408,55 +1493,59 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                   </span>
                 </span>
 
-                {!isPerfumeProduct && (
-                  <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-                    {!isJewelryProduct && (
-                      <button
-                        type="button"
-                        onClick={() => setShowSizeSuggester((prev) => !prev)}
-                        aria-expanded={showSizeSuggester}
-                        style={{
-                          background: showSizeSuggester ? "#261B13" : "#F5EFE6",
-                          border: "1px solid #C5A059",
-                          color: showSizeSuggester ? "#FAF7F2" : "#261B13",
-                          fontSize: "11.5px",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "5px",
-                          padding: "4px 10px",
-                          borderRadius: "999px",
-                        }}
-                      >
-                        <span>✦ Suggest Size for You</span>
-                      </button>
-                    )}
-
-                    {/* Size Guide Link */}
+                <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                  {!isPerfumeProduct && !isJewelryProduct && (
                     <button
                       type="button"
-                      onClick={() => setIsSizeGuideOpen(true)}
-                      aria-label="Open Size Measurement Guide"
+                      onClick={() => setShowSizeSuggester((prev) => !prev)}
+                      aria-expanded={showSizeSuggester}
                       style={{
-                        background: "none",
-                        border: "none",
-                        color: "#8A181A",
-                        fontSize: "12.5px",
+                        background: showSizeSuggester ? "#261B13" : "#F5EFE6",
+                        border: "1px solid #C5A059",
+                        color: showSizeSuggester ? "#FAF7F2" : "#261B13",
+                        fontSize: "11.5px",
                         fontWeight: 600,
                         cursor: "pointer",
-                        display: "flex",
+                        display: "inline-flex",
                         alignItems: "center",
                         gap: "5px",
-                        textDecoration: "underline",
-                        padding: 0,
+                        padding: "4px 10px",
+                        borderRadius: "999px",
                       }}
                     >
-                      <RulerIcon size={14} color="#8A181A" />
-                      <span>{isJewelryProduct ? "Sizing & Fit Guide" : "Size Guide"}</span>
+                      <span>✦ Suggest Size for You</span>
                     </button>
-                  </div>
-                )}
+                  )}
+
+                  {/* Size Guide Link (shows this product's specific size chart) */}
+                  <button
+                    type="button"
+                    onClick={() => setIsSizeGuideOpen(true)}
+                    aria-label="Open Size Measurement Guide"
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "#8A181A",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      textDecoration: "underline",
+                      padding: 0,
+                    }}
+                  >
+                    <RulerIcon size={14} color="#8A181A" />
+                    <span>
+                      {isPerfumeProduct
+                        ? "Volume Guide"
+                        : isJewelryProduct
+                        ? "Sizing & Fit Guide"
+                        : "Size Guide"}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {/* Change 9: Interactive Suggest Size for You Panel */}
@@ -1942,6 +2031,34 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
               </div>
             )}
 
+            {/* Optional Tailored Blouse Finishing for Sarees */}
+            {product.category === "Sarees" && (
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "10px",
+                  padding: "10px 12px",
+                  marginBottom: "14px",
+                  borderRadius: "10px",
+                  border: tailoredBlouse ? "1.5px solid #261B13" : "1px solid #E2D5C7",
+                  backgroundColor: tailoredBlouse ? "#FAF5EE" : "#FFFFFF",
+                  cursor: "pointer",
+                  fontSize: "12.5px",
+                  color: "#261B13",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={tailoredBlouse}
+                  onChange={(e) => setTailoredBlouse(e.target.checked)}
+                />
+                <span>
+                  <strong>Include Tailored Blouse Stitching Note</strong> (0.8m matching blouse piece included — complimentary sizing request)
+                </span>
+              </label>
+            )}
+
             {/* =========================================================================
                 9. ADD TO CART & BUY NOW (Primary Chocolate-Brown Styling)
                ========================================================================= */}
@@ -2378,6 +2495,12 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 ))}
               </div>
 
+              {pinResult.status === "checking" && (
+                <div style={{ marginTop: "12px", fontSize: "12px", color: "#866951", fontWeight: 500 }}>
+                  Checking live Shiprocket serviceability...
+                </div>
+              )}
+
               {pinResult.status === "valid" && (
                 <div
                   style={{
@@ -2393,7 +2516,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                     <span>Delivery by {pinResult.deliveryDate} ({pinResult.city})</span>
                   </div>
                   <div style={{ fontSize: "11.5px", color: "#3B5244", marginTop: "4px", lineHeight: 1.4 }}>
-                    ✦ Cash on Delivery (COD) available<br />
+                    ✦ {pinResult.courierPartner || "Shiprocket Express"} · {pinResult.codAvailable === false ? "Prepaid Only" : "Cash on Delivery (COD) available"}<br />
                     ✦ Insured Pan-India Delivery · Use promo code FREESHIP in bag for free shipping
                   </div>
                 </div>
@@ -2428,19 +2551,23 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 12, 13, 14. HORIZONTAL SIDE-BY-SIDE TABS (Product Details, Fabric & Care, Shipping & Exchange)
                ========================================================================= */}
             <div className="product-accordions-group" style={{ marginBottom: "32px" }}>
-              {/* Horizontal 3-button row — stays strictly side-by-side even on mobile */}
+              {/* Horizontal button row — stays strictly side-by-side even on mobile */}
               <div className="product-info-tabs-row" role="tablist" aria-label="Product Information Tabs">
                 {[
-                  {
-                    id: "specifications",
-                    label: isPerfumeProduct ? "Scent & Notes" : isJewelryProduct ? "Craft & Metal" : "Product Details",
-                    icon: (active: boolean) => (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={active ? "#FAF7F2" : "#261B13"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-                        <path d="M12 6a2 2 0 1 0-2-2" />
-                        <path d="M12 6v2l8 5.5a1.5 1.5 0 0 1-.85 2.75H4.85A1.5 1.5 0 0 1 4 13.5L12 8z" />
-                      </svg>
-                    ),
-                  },
+                  ...(hasDetailRows
+                    ? [
+                        {
+                          id: "specifications",
+                          label: isPerfumeProduct ? "Scent & Notes" : isJewelryProduct ? "Craft & Metal" : "Product Details",
+                          icon: (active: boolean) => (
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={active ? "#FAF7F2" : "#261B13"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                              <path d="M12 6a2 2 0 1 0-2-2" />
+                              <path d="M12 6v2l8 5.5a1.5 1.5 0 0 1-.85 2.75H4.85A1.5 1.5 0 0 1 4 13.5L12 8z" />
+                            </svg>
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     id: "care",
                     label: isPerfumeProduct ? "Storage & Care" : isJewelryProduct ? "Jewelry Care" : "Fabric & Care",
@@ -2526,63 +2653,23 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                     boxShadow: "0 4px 18px rgba(38, 27, 19, 0.04)",
                   }}
                 >
-                  {openAccordion === "specifications" && (
+                  {openAccordion === "specifications" && hasDetailRows && (
                     <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr",
-                        gap: "12px",
-                        fontSize: "13px",
-                      }}
+                      className="product-detail-table-wrap"
+                      tabIndex={0}
+                      role="region"
+                      aria-label={isPerfumeProduct ? "Scent and Notes" : isJewelryProduct ? "Craft and Metal" : "Product Details"}
                     >
-                      {(isPerfumeProduct
-                        ? [
-                            { label: "Fragrance Family", value: product.specifications.fragrance_family || product.specifications.pattern },
-                            { label: "Concentration", value: product.specifications.concentration || product.specifications.fabric },
-                            { label: "Top Notes", value: product.specifications.top_notes || "Saffron, Bergamot" },
-                            { label: "Heart Notes", value: product.specifications.heart_notes || "Rose, Jasmine" },
-                            { label: "Base Notes", value: product.specifications.base_notes || "Sandalwood, Aged Oud" },
-                            { label: "Longevity", value: product.specifications.longevity || product.specifications.fit },
-                            { label: "Occasion", value: product.specifications.occasion },
-                            { label: "Box Includes", value: product.specifications.set_includes },
-                            { label: "Storage & Care", value: product.specifications.care_instructions },
-                          ]
-                        : isJewelryProduct
-                        ? [
-                            { label: "Base Metal", value: product.specifications.base_metal || product.specifications.fabric },
-                            { label: "Plating / Finish", value: product.specifications.plating || product.specifications.work },
-                            { label: "Stone / Craft", value: product.specifications.stone_type || product.specifications.pattern },
-                            { label: "Closure / Fit", value: product.specifications.closure_type || product.specifications.fit },
-                            { label: "Occasion", value: product.specifications.occasion },
-                            { label: "Set Includes", value: product.specifications.set_includes },
-                            { label: "Dimensions", value: product.specifications.product_length },
-                            { label: "Care Instructions", value: product.specifications.care_instructions },
-                          ]
-                        : [
-                            { label: "Fabric", value: product.specifications.fabric },
-                            { label: "Work / Embroidery", value: product.specifications.work },
-                            { label: "Pattern", value: product.specifications.pattern },
-                            { label: "Fit", value: product.specifications.fit },
-                            { label: "Occasion", value: product.specifications.occasion },
-                            { label: "Set Includes", value: product.specifications.set_includes },
-                            { label: "Product Length", value: product.specifications.product_length },
-                            { label: "Care Instructions", value: product.specifications.care_instructions },
-                          ]
-                      ).map((row, rIdx, arr) => (
-                        <div
-                          key={row.label}
-                          style={{
-                            display: "grid",
-                            gridTemplateColumns: "minmax(96px, 34%) 1fr",
-                            gap: "10px",
-                            borderBottom: rIdx < arr.length - 1 ? "1px solid #EAE0D5" : "none",
-                            paddingBottom: rIdx < arr.length - 1 ? "8px" : 0,
-                          }}
-                        >
-                          <span style={{ color: "#866951", fontWeight: 500 }}>{row.label}</span>
-                          <span style={{ color: "#261B13", fontWeight: 500 }}>{String(row.value || "—")}</span>
-                        </div>
-                      ))}
+                      <table className="product-detail-table">
+                        <tbody>
+                          {detailRows.map((row, rIdx) => (
+                            <tr key={`${row.label}-${rIdx}`}>
+                              <th scope="row">{row.label}</th>
+                              <td>{row.value}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   )}
 
@@ -3348,10 +3435,10 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" }}>
               <div>
                 <span style={{ fontSize: "11px", fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: "#866951" }}>
-                  ✦ SIZE & FIT GUIDE ✦
+                  ✦ {product.category.toUpperCase()} · SIZE GUIDE ✦
                 </span>
-                <h3 style={{ fontFamily: "var(--font-serif), Georgia, serif", fontSize: "22px", fontWeight: 500, color: "#261B13", margin: "2px 0 0 0" }}>
-                  Size &amp; Measurement Guide
+                <h3 style={{ fontFamily: "var(--font-serif), Georgia, serif", fontSize: "21px", fontWeight: 500, color: "#261B13", margin: "2px 0 0 0" }}>
+                  {product.name}
                 </h3>
               </div>
               <button
@@ -3369,266 +3456,191 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                   alignItems: "center",
                   justifyContent: "center",
                   cursor: "pointer",
+                  flexShrink: 0,
                 }}
               >
                 <CloseIcon size={16} />
               </button>
             </div>
 
-            {/* Category Tab Selector inside Guide */}
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "16px" }}>
-              {[
-                { id: "standard", label: "Kurtas & Dresses" },
-                { id: "saree", label: "Sarees" },
-                { id: "mens", label: "Men's Kurtas" },
-                { id: "jewelry", label: "Jewelry Fit" },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setSizeGuideTab(tab.id as "standard" | "saree" | "mens" | "jewelry")}
+            {/* Unit Toggle (only when chart uses inches / cm) */}
+            {(productSizeChart.unit === "in" || productSizeChart.unit === "cm") && (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+                <span style={{ fontSize: "12px", color: "#6E5B4E" }}>Measurements for this piece</span>
+                <div
                   style={{
-                    flex: "1 1 110px",
-                    padding: "8px",
-                    borderRadius: "8px",
-                    border: sizeGuideTab === tab.id ? "1.5px solid #261B13" : "1px solid #D8CABE",
-                    backgroundColor: sizeGuideTab === tab.id ? "#261B13" : "#FFFFFF",
-                    color: sizeGuideTab === tab.id ? "#FAF7F2" : "#261B13",
-                    fontSize: "11.5px",
-                    fontWeight: 600,
-                    cursor: "pointer",
+                    display: "inline-flex",
+                    backgroundColor: "#EADED2",
+                    borderRadius: "20px",
+                    padding: "2px",
                   }}
                 >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {sizeGuideTab === "standard" ? (
-              <>
-                {/* Measurement Unit Toggle (Inches vs Centimeters) */}
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
-                  <span style={{ fontSize: "12px", color: "#6E5B4E" }}>Garment body measurements</span>
-                  <div
+                  <button
+                    type="button"
+                    onClick={() => setIsUnitInches(true)}
                     style={{
-                      display: "inline-flex",
-                      backgroundColor: "#EADED2",
-                      borderRadius: "20px",
-                      padding: "2px",
+                      padding: "4px 12px",
+                      borderRadius: "16px",
+                      border: "none",
+                      backgroundColor: isUnitInches ? "#261B13" : "transparent",
+                      color: isUnitInches ? "#FAF7F2" : "#6E5B4E",
+                      fontSize: "11.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
                     }}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setIsUnitInches(true)}
-                      style={{
-                        padding: "4px 12px",
-                        borderRadius: "16px",
-                        border: "none",
-                        backgroundColor: isUnitInches ? "#261B13" : "transparent",
-                        color: isUnitInches ? "#FAF7F2" : "#6E5B4E",
-                        fontSize: "11.5px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Inches (in)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsUnitInches(false)}
-                      style={{
-                        padding: "4px 12px",
-                        borderRadius: "16px",
-                        border: "none",
-                        backgroundColor: !isUnitInches ? "#261B13" : "transparent",
-                        color: !isUnitInches ? "#FAF7F2" : "#6E5B4E",
-                        fontSize: "11.5px",
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      CM (cm)
-                    </button>
-                  </div>
+                    Inches (in)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsUnitInches(false)}
+                    style={{
+                      padding: "4px 12px",
+                      borderRadius: "16px",
+                      border: "none",
+                      backgroundColor: !isUnitInches ? "#261B13" : "transparent",
+                      color: !isUnitInches ? "#FAF7F2" : "#6E5B4E",
+                      fontSize: "11.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    CM (cm)
+                  </button>
                 </div>
-
-                {/* Measurement Chart Table */}
-                <div style={{ overflowX: "auto", marginBottom: "24px", borderRadius: "10px", border: "1px solid #E6DACF" }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "center", fontSize: "12.5px" }}>
-                    <thead>
-                      <tr style={{ backgroundColor: "#261B13", color: "#FAF7F2" }}>
-                        <th style={{ padding: "10px 8px", fontWeight: 600 }}>Size</th>
-                        <th style={{ padding: "10px 8px", fontWeight: 600 }}>Bust</th>
-                        <th style={{ padding: "10px 8px", fontWeight: 600 }}>Waist</th>
-                        <th style={{ padding: "10px 8px", fontWeight: 600 }}>Hip</th>
-                        <th style={{ padding: "10px 8px", fontWeight: 600 }}>Length</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sizeMeasurements.map((m, idx) => (
-                        <tr
-                          key={m.size}
-                          style={{
-                            backgroundColor: idx % 2 === 0 ? "#FFFFFF" : "#FAF7F2",
-                            borderBottom: "1px solid #EEDFCE",
-                          }}
-                        >
-                          <td style={{ padding: "10px 8px", fontWeight: 700, color: "#261B13" }}>{m.size}</td>
-                          <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{m.bust}</td>
-                          <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{m.waist}</td>
-                          <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{m.hip}</td>
-                          <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{m.length}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            ) : sizeGuideTab === "mens" ? (
-              <div style={{ overflowX: "auto", marginBottom: "24px", borderRadius: "10px", border: "1px solid #E6DACF" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "center", fontSize: "12.5px" }}>
-                  <thead>
-                    <tr style={{ backgroundColor: "#261B13", color: "#FAF7F2" }}>
-                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Size</th>
-                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Chest</th>
-                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Shoulder</th>
-                      <th style={{ padding: "10px 8px", fontWeight: 600 }}>Kurta Length</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      { size: "38 (S)", chest: "38″", shoulder: "17″", len: "40″" },
-                      { size: "40 (M)", chest: "40″", shoulder: "17.75″", len: "41″" },
-                      { size: "42 (L)", chest: "42″", shoulder: "18.5″", len: "42″" },
-                      { size: "44 (XL)", chest: "44″", shoulder: "19.25″", len: "43″" },
-                      { size: "46 (XXL)", chest: "46″", shoulder: "20″", len: "44″" },
-                    ].map((row, idx) => (
-                      <tr key={row.size} style={{ backgroundColor: idx % 2 === 0 ? "#FFFFFF" : "#FAF7F2", borderBottom: "1px solid #EEDFCE" }}>
-                        <td style={{ padding: "10px 8px", fontWeight: 700, color: "#261B13" }}>{row.size}</td>
-                        <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{row.chest}</td>
-                        <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{row.shoulder}</td>
-                        <td style={{ padding: "10px 8px", color: "#4A3B30" }}>{row.len}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : sizeGuideTab === "jewelry" ? (
-              <div
-                style={{
-                  backgroundColor: "#FFFFFF",
-                  borderRadius: "12px",
-                  border: "1px solid #E6DACF",
-                  padding: "16px",
-                  marginBottom: "20px",
-                  fontSize: "13px",
-                  color: "#4A3B30",
-                  lineHeight: 1.7,
-                }}
-              >
-                <h4 style={{ margin: "0 0 8px 0", color: "#261B13", fontSize: "15px" }}>Bangle &amp; Necklace Fit Guide</h4>
-                <div>✦ <strong>Bangle Size 2.4:</strong> 2.25 in inner diameter (57.2 mm)</div>
-                <div>✦ <strong>Bangle Size 2.6:</strong> 2.37 in inner diameter (60.3 mm)</div>
-                <div>✦ <strong>Bangle Size 2.8:</strong> 2.50 in inner diameter (63.5 mm)</div>
-                <div>✦ <strong>Chokers &amp; Sets:</strong> Adjustable silk dori cord fits all necklines comfortably</div>
-              </div>
-            ) : (
-              <div
-                style={{
-                  backgroundColor: "#FFFFFF",
-                  borderRadius: "12px",
-                  border: "1px solid #E6DACF",
-                  padding: "16px",
-                  marginBottom: "20px",
-                  fontSize: "13px",
-                  color: "#4A3B30",
-                  lineHeight: 1.6,
-                }}
-              >
-                <h4 style={{ margin: "0 0 8px 0", color: "#261B13", fontSize: "15px" }}>Saree Dimensions &amp; Fit</h4>
-                <div>✦ <strong>Saree Length:</strong> 5.5 Meters standard graceful drape</div>
-                <div>✦ <strong>Saree Width:</strong> 44–45 Inches (fits all heights comfortably)</div>
-                <div>✦ <strong>Blouse Piece:</strong> 0.8 Meters unstitched matching running fabric</div>
-                <div>✦ <strong>Finishing:</strong> Fall and Pico pre-stitched with care</div>
               </div>
             )}
 
-            {/* "How to Measure Yourself for the Perfect Fit" Guide Section */}
-            <div
-              style={{
-                backgroundColor: "#FFFFFF",
-                borderRadius: "14px",
-                border: "1px solid #E6DACF",
-                padding: "16px",
-                marginBottom: "16px",
-              }}
-            >
-              <h4
-                style={{
-                  fontFamily: "var(--font-serif), Georgia, serif",
-                  fontSize: "17px",
-                  fontWeight: 600,
-                  color: "#261B13",
-                  margin: "0 0 6px 0",
-                }}
-              >
-                How to Measure Yourself for the Perfect Fit
-              </h4>
-              <p style={{ fontSize: "12px", color: "#6E5B4E", margin: "0 0 12px 0", lineHeight: 1.45 }}>
-                Not sure about your size? Follow our tailored measurement guide to find your ideal fit.
-              </p>
+            {/* Single Product Size Chart Table */}
+            <div style={{ overflowX: "auto", marginBottom: "16px", borderRadius: "10px", border: "1px solid #E6DACF" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "center", fontSize: "12.5px" }}>
+                <thead>
+                  <tr style={{ backgroundColor: "#261B13", color: "#FAF7F2" }}>
+                    {productSizeChart.columns.map((col, colIdx) => (
+                      <th key={`${col}-${colIdx}`} style={{ padding: "10px 8px", fontWeight: 600 }}>
+                        {col}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {productSizeChart.rows.map((row, idx) => (
+                    <tr
+                      key={`size-row-${idx}`}
+                      style={{
+                        backgroundColor: idx % 2 === 0 ? "#FFFFFF" : "#FAF7F2",
+                        borderBottom: idx < productSizeChart.rows.length - 1 ? "1px solid #EEDFCE" : "none",
+                      }}
+                    >
+                      {productSizeChart.columns.map((_, colIdx) => {
+                        const rawCell = row[colIdx] || "";
+                        const displayVal =
+                          colIdx === 0
+                            ? rawCell
+                            : formatSizeChartCellValue(
+                                rawCell,
+                                productSizeChart.unit || "in",
+                                isUnitInches ? "in" : "cm"
+                              );
+                        return (
+                          <td
+                            key={`cell-${idx}-${colIdx}`}
+                            style={{
+                              padding: "10px 8px",
+                              fontWeight: colIdx === 0 ? 700 : 500,
+                              color: colIdx === 0 ? "#261B13" : "#4A3B30",
+                            }}
+                          >
+                            {displayVal || "—"}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-              {/* Atelier Visual Measurement Guide Card */}
+            {(productSizeChart.note || product.fit_notes) && (
               <div
                 style={{
-                  position: "relative",
-                  width: "100%",
+                  backgroundColor: "#FFFFFF",
                   borderRadius: "10px",
-                  overflow: "hidden",
-                  backgroundColor: "#261B13",
-                  color: "#FAF7F2",
-                  padding: "18px 16px",
-                  border: "1px solid #C4AB94",
+                  border: "1px solid #E6DACF",
+                  padding: "11px 14px",
+                  marginBottom: "16px",
+                  fontSize: "12.5px",
+                  color: "#4A3B30",
+                  lineHeight: 1.5,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px", borderBottom: "1px solid rgba(196, 171, 148, 0.3)", paddingBottom: "8px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <span style={{ fontSize: "16px" }}>📏</span>
-                    <span style={{ fontSize: "12.5px", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: "#E0CDBC" }}>
-                      Bespoke Fitting Standard
-                    </span>
-                  </div>
-                  <span style={{ fontSize: "11px", color: "#C4AB94", fontStyle: "italic" }}>
-                    Artisan Master Craftsmen
-                  </span>
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "11.5px", lineHeight: 1.45 }}>
-                  <div style={{ backgroundColor: "rgba(255,255,255,0.06)", padding: "10px 12px", borderRadius: "6px" }}>
-                    <div style={{ fontWeight: 600, color: "#E0CDBC", marginBottom: "3px" }}>1. Bust & Torso</div>
-                    <div style={{ color: "rgba(255,255,255,0.8)" }}>Keep tape comfortably snug across fullest bust line.</div>
-                  </div>
-                  <div style={{ backgroundColor: "rgba(255,255,255,0.06)", padding: "10px 12px", borderRadius: "6px" }}>
-                    <div style={{ fontWeight: 600, color: "#E0CDBC", marginBottom: "3px" }}>2. Natural Waist</div>
-                    <div style={{ color: "rgba(255,255,255,0.8)" }}>Measure 1 inch above navel where blouse waistband rests.</div>
-                  </div>
-                  <div style={{ backgroundColor: "rgba(255,255,255,0.06)", padding: "10px 12px", borderRadius: "6px" }}>
-                    <div style={{ fontWeight: 600, color: "#E0CDBC", marginBottom: "3px" }}>3. Petticoat / Hip</div>
-                    <div style={{ color: "rgba(255,255,255,0.8)" }}>Stand feet together; measure around widest hips.</div>
-                  </div>
-                  <div style={{ backgroundColor: "rgba(255,255,255,0.06)", padding: "10px 12px", borderRadius: "6px" }}>
-                    <div style={{ fontWeight: 600, color: "#E0CDBC", marginBottom: "3px" }}>4. Blouse Length</div>
-                    <div style={{ color: "rgba(255,255,255,0.8)" }}>Shoulder apex down to back hem (standard 14–15 in).</div>
-                  </div>
-                </div>
+                <strong style={{ color: "#261B13" }}>Fit Note:</strong> {productSizeChart.note || product.fit_notes}
               </div>
+            )}
 
-              {/* Quick Measure Guidelines */}
-              <div style={{ marginTop: "14px", display: "flex", flexDirection: "column", gap: "8px", fontSize: "11.5px", color: "#4A3B30" }}>
-                <div><strong>1. Bust:</strong> Measure across the fullest part of your bust with tape parallel to floor.</div>
-                <div><strong>2. Waist:</strong> Measure around your natural waistline, about an inch above the navel.</div>
-                <div><strong>3. Hip:</strong> Stand with feet together and measure around the fullest part of your hips.</div>
+            {/* Category-Specific Measurement Guidance */}
+            {!isPerfumeProduct && !isJewelryProduct && product.category !== "Sarees" && (
+              <div
+                style={{
+                  backgroundColor: "#FFFFFF",
+                  borderRadius: "14px",
+                  border: "1px solid #E6DACF",
+                  padding: "16px",
+                  marginBottom: "16px",
+                }}
+              >
+                <h4
+                  style={{
+                    fontFamily: "var(--font-serif), Georgia, serif",
+                    fontSize: "17px",
+                    fontWeight: 600,
+                    color: "#261B13",
+                    margin: "0 0 6px 0",
+                  }}
+                >
+                  How to Measure Yourself for the Perfect Fit
+                </h4>
+                <p style={{ fontSize: "12px", color: "#6E5B4E", margin: "0 0 12px 0", lineHeight: 1.45 }}>
+                  Not sure about your size? Follow our tailored measurement guide to find your ideal fit.
+                </p>
+
+                <div
+                  style={{
+                    position: "relative",
+                    width: "100%",
+                    borderRadius: "10px",
+                    overflow: "hidden",
+                    backgroundColor: "#261B13",
+                    color: "#FAF7F2",
+                    padding: "16px",
+                    border: "1px solid #C4AB94",
+                  }}
+                >
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "11.5px", lineHeight: 1.45 }}>
+                    <div style={{ backgroundColor: "rgba(255,255,255,0.06)", padding: "10px 12px", borderRadius: "6px" }}>
+                      <div style={{ fontWeight: 600, color: "#E0CDBC", marginBottom: "3px" }}>
+                        {product.category === "Men's Wear" ? "1. Chest" : "1. Bust & Torso"}
+                      </div>
+                      <div style={{ color: "rgba(255,255,255,0.8)" }}>
+                        {product.category === "Men's Wear"
+                          ? "Measure horizontally around the fullest part of your chest."
+                          : "Keep tape comfortably snug across fullest bust line."}
+                      </div>
+                    </div>
+                    <div style={{ backgroundColor: "rgba(255,255,255,0.06)", padding: "10px 12px", borderRadius: "6px" }}>
+                      <div style={{ fontWeight: 600, color: "#E0CDBC", marginBottom: "3px" }}>
+                        {product.category === "Men's Wear" ? "2. Shoulder" : "2. Natural Waist"}
+                      </div>
+                      <div style={{ color: "rgba(255,255,255,0.8)" }}>
+                        {product.category === "Men's Wear"
+                          ? "Measure across the upper back from shoulder seam to seam."
+                          : "Measure around your natural waistline about an inch above navel."}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
 
             <button
               type="button"
@@ -3903,7 +3915,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 <div style={{ fontSize: "36px", marginBottom: "8px" }}>✦</div>
                 <div style={{ fontSize: "16px", fontWeight: 600, color: "#1E5E3A" }}>Thank you!</div>
                 <div style={{ fontSize: "13px", color: "#6E5B4E", marginTop: "4px" }}>
-                  Your review has been received and submitted.
+                  {reviewSuccessMessage || "Your review has been received and submitted."}
                 </div>
               </div>
             ) : (

@@ -42,6 +42,9 @@ export default function NavigationDrawer({
     { label: "UP TO ₹1,299 EDIT", subtitle: "Daily Wear Kurtas & Stoles", href: "/products?maxPrice=1299" },
     { label: "SAREES", subtitle: "Banarasi & Organza Weaves", href: "/products?category=Sarees" },
     { label: "DRESSES", subtitle: "Anarkalis & Chanderi Sets", href: "/products?category=Dresses" },
+    { label: "SHORT KURTI", subtitle: "Artisanal Everyday & Festive Kurtis", href: "/products?category=Short%20Kurti" },
+    { label: "INDO WESTERN", subtitle: "Contemporary Fusion Silhouettes", href: "/products?category=Indo%20Western" },
+    { label: "LEHNGA", subtitle: "Bridal & Festive Flared Ensembles", href: "/products?category=Lehnga" },
     { label: "OCCASION WEAR", subtitle: "Bridal Zari & Heavy Drapes", href: "/products?category=Occasion%20Wear" },
   ];
 

@@ -15,6 +15,8 @@ import {
   normalizeOccasionSlug,
   resolveProductImage,
   getColorVariantPrimaryImage,
+  getProductDetailRows,
+  resolveVariantUnitPrice,
   formatINR,
 } from "@/lib/productUtils";
 import { SlidersIcon, CloseIcon, SearchIcon, ShoppingBagIcon, CheckIcon } from "./Icons";
@@ -74,6 +76,12 @@ export default function ProductsSection({
         derivedCategory = "Dresses";
       } else if (normalized.includes("co-ord") || normalized.includes("coord")) {
         derivedCategory = "Co-ords";
+      } else if (normalized.includes("short kurti") || normalized.includes("kurti")) {
+        derivedCategory = "Short Kurti";
+      } else if (normalized.includes("indo western") || normalized.includes("indo-western")) {
+        derivedCategory = "Indo Western";
+      } else if (normalized.includes("lehnga") || normalized.includes("lehenga")) {
+        derivedCategory = "Lehnga";
       } else if (normalized.includes("men")) {
         derivedCategory = "Men's Wear";
       } else if (normalized.includes("perfume")) {
@@ -204,6 +212,9 @@ export default function ProductsSection({
     "Sarees",
     "Dresses",
     "Co-ords",
+    "Short Kurti",
+    "Indo Western",
+    "Lehnga",
     "Under ₹1,299",
     "New Arrivals",
     "Occasion Wear",
@@ -406,11 +417,16 @@ export default function ProductsSection({
       getColorVariantPrimaryImage(activeVariant) ||
       resolveProductImage(selectedProduct.image_url);
     const colorSuffix = quickViewColor ? ` · ${quickViewColor}` : "";
-    const cartProduct: Product = {
+    const effectivePrice = resolveVariantUnitPrice(selectedProduct, quickViewColor, quickViewSize);
+    const cartProduct = {
       ...selectedProduct,
+      price: effectivePrice,
+      stock_count: quickViewVariantStock ?? selectedProduct.stock_count,
       image_url: imgUrl,
       name: `${selectedProduct.name} · ${quickViewSize}${colorSuffix}`,
-    };
+      selectedSize: quickViewSize,
+      selectedColor: quickViewColor || undefined,
+    } as Product;
     const ok = addToCart(cartProduct, 1);
     if (ok) {
       setQuickViewAdded(true);
@@ -1228,9 +1244,9 @@ export default function ProductsSection({
 
                   <div style={{ display: "flex", alignItems: "baseline", gap: "8px", marginBottom: "4px" }}>
                     <span style={{ fontSize: "21px", fontWeight: 700, color: "#261B13" }}>
-                      {formatINR(selectedProduct.price)}
+                      {formatINR(resolveVariantUnitPrice(selectedProduct, quickViewColor, quickViewSize))}
                     </span>
-                    {selectedProduct.mrp && selectedProduct.mrp > selectedProduct.price && (
+                    {selectedProduct.mrp && selectedProduct.mrp > resolveVariantUnitPrice(selectedProduct, quickViewColor, quickViewSize) && (
                       <span style={{ fontSize: "14px", color: "#6A584B", textDecoration: "line-through" }}>
                         {formatINR(selectedProduct.mrp)}
                       </span>
@@ -1248,9 +1264,24 @@ export default function ProductsSection({
                     Inclusive of all taxes · Apply FREESHIP in bag for free shipping
                   </p>
 
-                  <p style={{ fontSize: "13px", color: "#543E2E", lineHeight: 1.6, marginBottom: "16px" }}>
-                    {selectedProduct.description || "Handcrafted pure silk with delicate handwork and timeless elegance."}
-                  </p>
+                  {(() => {
+                    const quickDetailRows = getProductDetailRows(selectedProduct);
+                    if (quickDetailRows.length === 0) return null;
+                    return (
+                      <div className="product-detail-table-wrap" style={{ marginBottom: "16px" }}>
+                        <table className="product-detail-table">
+                          <tbody>
+                            {quickDetailRows.map((row, idx) => (
+                              <tr key={`${row.label}-${idx}`}>
+                                <th scope="row">{row.label}</th>
+                                <td>{row.value}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
 
                   {/* Quick Color Swatch Picker */}
                   {selectedProduct.color_variants && selectedProduct.color_variants.length > 0 && (

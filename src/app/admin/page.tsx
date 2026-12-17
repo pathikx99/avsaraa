@@ -31,9 +31,11 @@ import { AdminUser, CustomerProfile, ContactInquiry, NewsletterSubscriber, Produ
 import {
   Product,
   ProductCategory,
+  ProductSizeChart,
   WOMEN_APPAREL_CATEGORIES,
   SECONDARY_SECTION_CATEGORIES,
   OCCASIONS_LIST,
+  OFFER_BADGE_OPTIONS,
   GST_RATE_OPTIONS,
   HSN_CODE_PRESETS,
 } from "@/types/product";
@@ -41,10 +43,19 @@ import { Order } from "@/types/order";
 import type { WaitlistRow, WaitlistSummaryItem } from "@/components/admin/AdminWaitlistModal";
 import type { AdminTabKey } from "@/components/admin/AdminCommandPalette";
 import type { AdminColorVariant } from "@/components/admin/VariantBuilderSection";
+import SizeChartEditorSection from "@/components/admin/SizeChartEditorSection";
+import ReviewAdminModal from "@/components/admin/ReviewAdminModal";
 import { isSuperAdminUser } from "@/lib/adminConstants";
 import { extractTrailingSequence, formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
 import { prepareImageForUpload, readUploadResponse } from "@/lib/clientImageUpload";
-import { getProductCategories, normalizeProduct, productMatchesCategory } from "@/lib/productUtils";
+import {
+  getProductCategories,
+  getProductDetailRows,
+  normalizeProduct,
+  parseDescriptionToDetailRows,
+  productMatchesCategory,
+  serializeDetailRowsToSummary,
+} from "@/lib/productUtils";
 
 const AdminTabLoader = () => (
   <div
@@ -136,6 +147,8 @@ export default function AdminDashboardPage() {
   // Reviews Modals & Actions
   const [isDeletingReviewId, setIsDeletingReviewId] = useState<string | null>(null);
   const [previewMediaModal, setPreviewMediaModal] = useState<{ url: string; title?: string } | null>(null);
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [editingReview, setEditingReview] = useState<ProductReview | null>(null);
 
   // Modals state for Products
   const [showAddProductModal, setShowAddProductModal] = useState(false);
@@ -220,6 +233,7 @@ export default function AdminDashboardPage() {
     mrp: string;
     discount_percent: string;
     stock_count: string;
+    sales_count: string;
     publish_status: "published" | "draft" | "scheduled" | "archived";
     promo_tag: string;
     occasion_tags: string[];
@@ -227,6 +241,7 @@ export default function AdminDashboardPage() {
     gallery_images: string[];
     available_sizes: string[];
     size_inventory: Record<string, number>;
+    size_chart: ProductSizeChart | null;
     color_variants: AdminColorVariant[];
     description: string;
     fabric: string;
@@ -236,6 +251,13 @@ export default function AdminDashboardPage() {
     gst_rate: string;
     cluster_origin: string;
     extra_specs: {
+      pattern: string;
+      fit: string;
+      occasion: string;
+      set_includes: string;
+      product_length: string;
+      care_instructions: string;
+      custom_details: Array<{ label: string; value: string }>;
       fragrance_family: string;
       concentration: string;
       top_notes: string;
@@ -257,12 +279,14 @@ export default function AdminDashboardPage() {
     mrp: "",
     discount_percent: "0",
     stock_count: "10",
+    sales_count: "0",
     promo_tag: "",
     occasion_tags: [],
     image_url: "",
     gallery_images: [],
     available_sizes: ["Free Size"],
     size_inventory: { "Free Size": 10 },
+    size_chart: null,
     color_variants: [],
     description: "",
     fabric: "",
@@ -273,6 +297,13 @@ export default function AdminDashboardPage() {
     cluster_origin: "",
     publish_status: "published",
     extra_specs: {
+      pattern: "",
+      fit: "",
+      occasion: "",
+      set_includes: "",
+      product_length: "",
+      care_instructions: "",
+      custom_details: [],
       fragrance_family: "",
       concentration: "",
       top_notes: "",
@@ -289,6 +320,8 @@ export default function AdminDashboardPage() {
   });
 
   const [uploadingColorVariantIdx, setUploadingColorVariantIdx] = useState<number | null>(null);
+  const [showDescriptionImport, setShowDescriptionImport] = useState(false);
+  const [legacyDescriptionDraft, setLegacyDescriptionDraft] = useState("");
 
   // Customer Form state (with Concierge Notes)
   const [customerForm, setCustomerForm] = useState<{
@@ -854,7 +887,7 @@ export default function AdminDashboardPage() {
     return Math.max(maxSeq, products.length) + 1;
   }, [products, editingProduct]);
 
-  const PROMO_TAG_LIST = ["Special Promo", "Festive Offer", "Sale", "Under ₹1,299", "Flash Deal", "Limited Deal"];
+  const PROMO_TAG_LIST: readonly string[] = OFFER_BADGE_OPTIONS;
 
   const openAddProductModal = () => {
     setEditingProduct(null);
@@ -866,6 +899,7 @@ export default function AdminDashboardPage() {
       mrp: "",
       discount_percent: "0",
       stock_count: "10",
+      sales_count: "0",
       publish_status: "published",
       promo_tag: "",
       occasion_tags: [],
@@ -873,6 +907,7 @@ export default function AdminDashboardPage() {
       gallery_images: [],
       available_sizes: ["Free Size"],
       size_inventory: { "Free Size": 10 },
+      size_chart: null,
       color_variants: [],
       description: "",
       fabric: "",
@@ -882,6 +917,13 @@ export default function AdminDashboardPage() {
       gst_rate: "5",
       cluster_origin: "",
       extra_specs: {
+        pattern: "",
+        fit: "",
+        occasion: "",
+        set_includes: "",
+        product_length: "",
+        care_instructions: "",
+        custom_details: [],
         fragrance_family: "",
         concentration: "",
         top_notes: "",
@@ -899,6 +941,8 @@ export default function AdminDashboardPage() {
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
     setShowProductUrlInput(false);
+    setShowDescriptionImport(false);
+    setLegacyDescriptionDraft("");
     setProductModalStep("basics");
     setShowAddProductModal(true);
   };
@@ -974,6 +1018,7 @@ export default function AdminDashboardPage() {
       mrp: product.mrp ? String(product.mrp) : "",
       discount_percent: product.discount_percent !== undefined ? String(product.discount_percent) : "0",
       stock_count: product.stock_count !== undefined ? String(product.stock_count) : "10",
+      sales_count: product.sales_count !== undefined ? String(product.sales_count) : "0",
       publish_status: (product.publish_status as "published" | "draft" | "scheduled" | "archived") || "published",
       promo_tag: promoTag,
       occasion_tags: nonPromoOccasions,
@@ -981,6 +1026,11 @@ export default function AdminDashboardPage() {
       gallery_images: Array.isArray(product.gallery_images) ? product.gallery_images : [],
       available_sizes: sizes,
       size_inventory: sizeInv,
+      size_chart:
+        product.size_chart ||
+        (product.specifications?.size_chart && typeof product.specifications.size_chart === "object"
+          ? (product.specifications.size_chart as ProductSizeChart)
+          : null),
       color_variants: colors,
       description: product.description || "",
       fabric: product.fabric || (typeof product.specifications?.fabric === "string" ? product.specifications.fabric : ""),
@@ -989,24 +1039,60 @@ export default function AdminDashboardPage() {
       hsn_code: product.hsn_code || (typeof product.specifications?.hsn_code === "string" ? product.specifications.hsn_code : ""),
       gst_rate: String(existingGst),
       cluster_origin: product.cluster_origin || (typeof product.specifications?.cluster_origin === "string" ? product.specifications.cluster_origin : ""),
-      extra_specs: {
-        fragrance_family: typeof product.specifications?.fragrance_family === "string" ? product.specifications.fragrance_family : "",
-        concentration: typeof product.specifications?.concentration === "string" ? product.specifications.concentration : "",
-        top_notes: typeof product.specifications?.top_notes === "string" ? product.specifications.top_notes : "",
-        heart_notes: typeof product.specifications?.heart_notes === "string" ? product.specifications.heart_notes : "",
-        base_notes: typeof product.specifications?.base_notes === "string" ? product.specifications.base_notes : "",
-        longevity: typeof product.specifications?.longevity === "string" ? product.specifications.longevity : "",
-        surface_only: Boolean(product.specifications?.surface_only),
-        base_metal: typeof product.specifications?.base_metal === "string" ? product.specifications.base_metal : "",
-        plating: typeof product.specifications?.plating === "string" ? product.specifications.plating : "",
-        stone_type: typeof product.specifications?.stone_type === "string" ? product.specifications.stone_type : "",
-        closure_type: typeof product.specifications?.closure_type === "string" ? product.specifications.closure_type : "",
-        pierced_hygiene: Boolean(product.specifications?.pierced_hygiene),
-      },
+      extra_specs: (() => {
+        const baseCustomDetails = Array.isArray(product.specifications?.custom_details)
+          ? (product.specifications.custom_details as Array<{ label?: unknown; value?: unknown }>)
+              .map((row) => ({
+                label: typeof row?.label === "string" ? row.label : "",
+                value: typeof row?.value === "string" ? row.value : "",
+              }))
+              .filter((row) => row.label.trim() || row.value.trim())
+          : [];
+        const existingRows = getProductDetailRows({
+          category: resolvedCategories[0] || product.category,
+          fabric: product.fabric,
+          weave: product.weave,
+          specifications: product.specifications,
+        });
+        const seenLabels = new Set(existingRows.map((r) => r.label.trim().toLowerCase()));
+        const seenValues = new Set(existingRows.map((r) => r.value.trim().toLowerCase()));
+        const parsedFromDesc = parseDescriptionToDetailRows(product.description).filter((row) => {
+          const l = row.label.trim().toLowerCase();
+          const v = row.value.trim().toLowerCase();
+          if (seenLabels.has(l) || seenValues.has(v)) return false;
+          seenLabels.add(l);
+          seenValues.add(v);
+          return true;
+        });
+
+        return {
+          pattern: typeof product.specifications?.pattern === "string" ? product.specifications.pattern : "",
+          fit: typeof product.specifications?.fit === "string" ? product.specifications.fit : "",
+          occasion: typeof product.specifications?.occasion === "string" ? product.specifications.occasion : "",
+          set_includes: typeof product.specifications?.set_includes === "string" ? product.specifications.set_includes : "",
+          product_length: typeof product.specifications?.product_length === "string" ? product.specifications.product_length : "",
+          care_instructions: typeof product.specifications?.care_instructions === "string" ? product.specifications.care_instructions : "",
+          custom_details: [...baseCustomDetails, ...parsedFromDesc],
+          fragrance_family: typeof product.specifications?.fragrance_family === "string" ? product.specifications.fragrance_family : "",
+          concentration: typeof product.specifications?.concentration === "string" ? product.specifications.concentration : "",
+          top_notes: typeof product.specifications?.top_notes === "string" ? product.specifications.top_notes : "",
+          heart_notes: typeof product.specifications?.heart_notes === "string" ? product.specifications.heart_notes : "",
+          base_notes: typeof product.specifications?.base_notes === "string" ? product.specifications.base_notes : "",
+          longevity: typeof product.specifications?.longevity === "string" ? product.specifications.longevity : "",
+          surface_only: Boolean(product.specifications?.surface_only),
+          base_metal: typeof product.specifications?.base_metal === "string" ? product.specifications.base_metal : "",
+          plating: typeof product.specifications?.plating === "string" ? product.specifications.plating : "",
+          stone_type: typeof product.specifications?.stone_type === "string" ? product.specifications.stone_type : "",
+          closure_type: typeof product.specifications?.closure_type === "string" ? product.specifications.closure_type : "",
+          pierced_hygiene: Boolean(product.specifications?.pierced_hygiene),
+        };
+      })(),
     });
     setProductPhotoUploadNotice(null);
     setGalleryUploadNotice(null);
     setShowProductUrlInput(false);
+    setShowDescriptionImport(false);
+    setLegacyDescriptionDraft("");
     setProductModalStep("basics");
   };
 
@@ -1109,6 +1195,60 @@ export default function AdminDashboardPage() {
         ? cleanColors.reduce((sum, c) => sum + (c.stock || 0), 0)
         : numStock;
 
+    const nextFabric = primaryCat === "Perfumes" || primaryCat === "Jewelry" ? "" : productForm.fabric?.trim() || "";
+    const nextWeave = primaryCat === "Perfumes" || primaryCat === "Jewelry" ? "" : productForm.weave?.trim() || "";
+    const nextSpecs: Record<string, unknown> = {
+      ...(editingProduct?.specifications && typeof editingProduct.specifications === "object"
+        ? editingProduct.specifications
+        : {}),
+      pattern: productForm.extra_specs.pattern.trim(),
+      fit: productForm.extra_specs.fit.trim(),
+      occasion: productForm.extra_specs.occasion.trim(),
+      set_includes: productForm.extra_specs.set_includes.trim(),
+      product_length: productForm.extra_specs.product_length.trim(),
+      care_instructions: productForm.extra_specs.care_instructions.trim(),
+      custom_details: (productForm.extra_specs.custom_details || [])
+        .map((row) => ({ label: row.label.trim(), value: row.value.trim() }))
+        .filter((row) => row.label.length > 0 && row.value.length > 0),
+      size_chart: productForm.size_chart
+        ? {
+            unit: productForm.size_chart.unit || "in",
+            columns: productForm.size_chart.columns.map((c) => c.trim()).filter(Boolean),
+            rows: productForm.size_chart.rows
+              .map((r) => r.map((cell) => (cell || "").trim()))
+              .filter((r) => r.some((cell) => cell.length > 0)),
+            ...(productForm.size_chart.note?.trim() ? { note: productForm.size_chart.note.trim() } : {}),
+          }
+        : null,
+      ...(primaryCat === "Perfumes"
+        ? {
+            fragrance_family: productForm.extra_specs.fragrance_family.trim(),
+            concentration: productForm.extra_specs.concentration.trim(),
+            top_notes: productForm.extra_specs.top_notes.trim(),
+            heart_notes: productForm.extra_specs.heart_notes.trim(),
+            base_notes: productForm.extra_specs.base_notes.trim(),
+            longevity: productForm.extra_specs.longevity.trim(),
+            surface_only: productForm.extra_specs.surface_only,
+          }
+        : {}),
+      ...(primaryCat === "Jewelry"
+        ? {
+            base_metal: productForm.extra_specs.base_metal.trim(),
+            plating: productForm.extra_specs.plating.trim(),
+            stone_type: productForm.extra_specs.stone_type.trim(),
+            closure_type: productForm.extra_specs.closure_type.trim(),
+            pierced_hygiene: productForm.extra_specs.pierced_hygiene,
+          }
+        : {}),
+    };
+    const configuredRows = getProductDetailRows({
+      category: primaryCat,
+      fabric: nextFabric,
+      weave: nextWeave,
+      specifications: nextSpecs,
+    });
+    const generatedDescription = serializeDetailRowsToSummary(configuredRows);
+
     return {
       ...(includeId ? { id: includeId } : {}),
       name: productForm.name,
@@ -1118,6 +1258,7 @@ export default function AdminDashboardPage() {
       mrp: numMrp,
       discount_percent: numDiscount,
       stock_count: derivedStockCount,
+      sales_count: Math.max(0, parseInt(String(productForm.sales_count || "0"), 10) || 0),
       publish_status: productForm.publish_status || "published",
       occasion_tags: occasionTags,
       image_url: productForm.image_url,
@@ -1125,38 +1266,14 @@ export default function AdminDashboardPage() {
       available_sizes: derivedAvailableSizes,
       size_inventory: derivedSizeInventory,
       color_variants: cleanColors,
-      description: productForm.description,
-      fabric: primaryCat === "Perfumes" || primaryCat === "Jewelry" ? undefined : productForm.fabric?.trim() || undefined,
-      weave: primaryCat === "Perfumes" || primaryCat === "Jewelry" ? undefined : productForm.weave?.trim() || undefined,
+      description: generatedDescription,
+      fabric: nextFabric,
+      weave: nextWeave,
       sku: productForm.sku?.trim() || undefined,
       hsn_code: productForm.hsn_code?.trim() || undefined,
       gst_rate: productForm.gst_rate !== "" ? Number(productForm.gst_rate) : 5,
       cluster_origin: productForm.cluster_origin?.trim() || undefined,
-      specifications: {
-        ...(editingProduct?.specifications && typeof editingProduct.specifications === "object"
-          ? editingProduct.specifications
-          : {}),
-        ...(primaryCat === "Perfumes"
-          ? {
-              ...(productForm.extra_specs.fragrance_family.trim() ? { fragrance_family: productForm.extra_specs.fragrance_family.trim() } : {}),
-              ...(productForm.extra_specs.concentration.trim() ? { concentration: productForm.extra_specs.concentration.trim() } : {}),
-              ...(productForm.extra_specs.top_notes.trim() ? { top_notes: productForm.extra_specs.top_notes.trim() } : {}),
-              ...(productForm.extra_specs.heart_notes.trim() ? { heart_notes: productForm.extra_specs.heart_notes.trim() } : {}),
-              ...(productForm.extra_specs.base_notes.trim() ? { base_notes: productForm.extra_specs.base_notes.trim() } : {}),
-              ...(productForm.extra_specs.longevity.trim() ? { longevity: productForm.extra_specs.longevity.trim() } : {}),
-              surface_only: productForm.extra_specs.surface_only,
-            }
-          : {}),
-        ...(primaryCat === "Jewelry"
-          ? {
-              ...(productForm.extra_specs.base_metal.trim() ? { base_metal: productForm.extra_specs.base_metal.trim() } : {}),
-              ...(productForm.extra_specs.plating.trim() ? { plating: productForm.extra_specs.plating.trim() } : {}),
-              ...(productForm.extra_specs.stone_type.trim() ? { stone_type: productForm.extra_specs.stone_type.trim() } : {}),
-              ...(productForm.extra_specs.closure_type.trim() ? { closure_type: productForm.extra_specs.closure_type.trim() } : {}),
-              pierced_hygiene: productForm.extra_specs.pierced_hygiene,
-            }
-          : {}),
-      },
+      specifications: nextSpecs,
     };
   };
 
@@ -3323,22 +3440,48 @@ export default function AdminDashboardPage() {
                     )}
 
                     {activeTab === "reviews" && (
-                      <div
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          padding: "8px 14px",
-                          backgroundColor: "#FAF6F0",
-                          border: "1px solid #E8DED3",
-                          borderRadius: "8px",
-                          fontSize: "12px",
-                          fontWeight: 600,
-                          color: "#866951",
-                        }}
-                      >
-                        <CameraIcon size={14} color="#866951" />
-                        <span>{reviews.reduce((acc, r) => acc + (r.photos?.length || 0), 0)} Customer Photos</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "6px",
+                            padding: "8px 14px",
+                            backgroundColor: "#FAF6F0",
+                            border: "1px solid #E8DED3",
+                            borderRadius: "8px",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            color: "#866951",
+                          }}
+                        >
+                          <CameraIcon size={14} color="#866951" />
+                          <span>{reviews.reduce((acc, r) => acc + (r.photos?.length || 0), 0)} Customer Photos</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingReview(null);
+                            setShowReviewModal(true);
+                          }}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "6px",
+                            padding: "9px 16px",
+                            backgroundColor: "#261B13",
+                            color: "#FAF7F2",
+                            borderRadius: "10px",
+                            fontSize: "13px",
+                            fontWeight: 600,
+                            border: "none",
+                            cursor: "pointer",
+                            boxShadow: "0 4px 14px rgba(38,27,19,0.15)",
+                          }}
+                        >
+                          <PlusIcon size={15} color="#C5A059" />
+                          <span>Add Review</span>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -3678,6 +3821,9 @@ export default function AdminDashboardPage() {
                     <option value="Sarees">Sarees</option>
                     <option value="Dresses">Dresses</option>
                     <option value="Co-ords">Co-ords</option>
+                    <option value="Short Kurti">Short Kurti</option>
+                    <option value="Indo Western">Indo Western</option>
+                    <option value="Lehnga">Lehnga</option>
                     <option value="Men's Wear">{"Men's Wear"}</option>
                     <option value="Perfumes">Perfumes</option>
                     <option value="Jewelry">Jewelry</option>
@@ -4417,7 +4563,31 @@ export default function AdminDashboardPage() {
                       </div>
 
                       {/* Admin Actions */}
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingReview(review);
+                            setShowReviewModal(true);
+                          }}
+                          title="Edit review"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                            padding: "7px 12px",
+                            borderRadius: "8px",
+                            border: "1px solid #CFBEAD",
+                            backgroundColor: "#FFFFFF",
+                            color: "#261B13",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <EditIcon size={13} />
+                          <span>Edit</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleToggleReviewStatus(review)}
@@ -4988,7 +5158,21 @@ export default function AdminDashboardPage() {
                   {
                     id: "details",
                     label: "4. Details & Tax",
-                    ready: Boolean(productForm.fabric.trim() || productForm.hsn_code.trim()),
+                    ready: Boolean(
+                      productForm.fabric.trim() ||
+                        productForm.weave.trim() ||
+                        productForm.extra_specs.pattern.trim() ||
+                        productForm.extra_specs.fit.trim() ||
+                        productForm.extra_specs.occasion.trim() ||
+                        productForm.extra_specs.set_includes.trim() ||
+                        productForm.extra_specs.product_length.trim() ||
+                        productForm.extra_specs.care_instructions.trim() ||
+                        productForm.extra_specs.fragrance_family.trim() ||
+                        productForm.extra_specs.base_metal.trim() ||
+                        productForm.extra_specs.custom_details.some((r) => r.label.trim() && r.value.trim()) ||
+                        productForm.cluster_origin.trim() ||
+                        productForm.hsn_code.trim()
+                    ),
                   },
                 ] as const
               ).map((step) => {
@@ -5495,35 +5679,504 @@ export default function AdminDashboardPage() {
                       </div>
                     </div>
 
-                    <div>
-                      <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "6px" }}>
-                        Product Description
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={productForm.description}
-                        onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}
-                        placeholder={
-                          (productForm.categories[0] || productForm.category) === "Perfumes"
-                            ? "Scent story, botanical extracts, sillage, and keepsake box details..."
-                            : (productForm.categories[0] || productForm.category) === "Jewelry"
-                            ? "Craftsmanship, stone setting, finish, weight, and festive styling notes..."
-                            : (productForm.categories[0] || productForm.category) === "Men's Wear"
-                            ? "Fabric weave, collar finish, pocket details, and tailored fit..."
-                            : "Fabric details, weave style, fit, and care highlights..."
+                    {(() => {
+                      const activeCat = productForm.categories[0] || productForm.category;
+                      const isPerfumeCat = activeCat === "Perfumes";
+                      const isJewelryCat = activeCat === "Jewelry";
+                      const isMensCat = activeCat === "Men's Wear";
+
+                      const standardRows: Array<{
+                        key: string;
+                        label: string;
+                        placeholder: string;
+                        value: string;
+                        onChange: (val: string) => void;
+                      }> = isPerfumeCat
+                        ? [
+                            {
+                              key: "fragrance_family",
+                              label: "Fragrance Family",
+                              placeholder: "e.g. Amber · Saffron · Oud",
+                              value: productForm.extra_specs.fragrance_family,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, fragrance_family: val } })),
+                            },
+                            {
+                              key: "concentration",
+                              label: "Concentration",
+                              placeholder: "e.g. Eau de Parfum (20%)",
+                              value: productForm.extra_specs.concentration,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, concentration: val } })),
+                            },
+                            {
+                              key: "top_notes",
+                              label: "Top Notes",
+                              placeholder: "e.g. Saffron, Bergamot",
+                              value: productForm.extra_specs.top_notes,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, top_notes: val } })),
+                            },
+                            {
+                              key: "heart_notes",
+                              label: "Heart Notes",
+                              placeholder: "e.g. Kannauj Rose, Jasmine",
+                              value: productForm.extra_specs.heart_notes,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, heart_notes: val } })),
+                            },
+                            {
+                              key: "base_notes",
+                              label: "Base Notes",
+                              placeholder: "e.g. Mysore Sandalwood, Musk",
+                              value: productForm.extra_specs.base_notes,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, base_notes: val } })),
+                            },
+                            {
+                              key: "longevity",
+                              label: "Longevity",
+                              placeholder: "e.g. 8–12 Hours on Skin",
+                              value: productForm.extra_specs.longevity,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, longevity: val } })),
+                            },
+                            {
+                              key: "occasion",
+                              label: "Occasion",
+                              placeholder: "e.g. Evening, Festive, Wedding",
+                              value: productForm.extra_specs.occasion,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, occasion: val } })),
+                            },
+                            {
+                              key: "set_includes",
+                              label: "Box Includes",
+                              placeholder: "e.g. 1 Glass Flacon in Keepsake Box",
+                              value: productForm.extra_specs.set_includes,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, set_includes: val } })),
+                            },
+                            {
+                              key: "product_length",
+                              label: "Shelf Life / Volume",
+                              placeholder: "e.g. 50 ml · 36 Months",
+                              value: productForm.extra_specs.product_length,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, product_length: val } })),
+                            },
+                            {
+                              key: "care_instructions",
+                              label: "Storage & Care",
+                              placeholder: "e.g. Store cool & dry away from sun",
+                              value: productForm.extra_specs.care_instructions,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, care_instructions: val } })),
+                            },
+                          ]
+                        : isJewelryCat
+                        ? [
+                            {
+                              key: "base_metal",
+                              label: "Base Metal",
+                              placeholder: "e.g. Lead-Free Brass Alloy",
+                              value: productForm.extra_specs.base_metal,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, base_metal: val } })),
+                            },
+                            {
+                              key: "plating",
+                              label: "Plating / Finish",
+                              placeholder: "e.g. 22k Antique Gold",
+                              value: productForm.extra_specs.plating,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, plating: val } })),
+                            },
+                            {
+                              key: "stone_type",
+                              label: "Stone / Craft",
+                              placeholder: "e.g. Uncut Polki & Pearls",
+                              value: productForm.extra_specs.stone_type,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, stone_type: val } })),
+                            },
+                            {
+                              key: "closure_type",
+                              label: "Closure / Fit",
+                              placeholder: "e.g. Adjustable Dori / Push-Back",
+                              value: productForm.extra_specs.closure_type,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, closure_type: val } })),
+                            },
+                            {
+                              key: "occasion",
+                              label: "Occasion",
+                              placeholder: "e.g. Bridal, Festive, Reception",
+                              value: productForm.extra_specs.occasion,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, occasion: val } })),
+                            },
+                            {
+                              key: "set_includes",
+                              label: "Set Includes",
+                              placeholder: "e.g. 1 Choker + 1 Pair Jhumkas",
+                              value: productForm.extra_specs.set_includes,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, set_includes: val } })),
+                            },
+                            {
+                              key: "product_length",
+                              label: "Dimensions",
+                              placeholder: "e.g. Necklace 18 in · Adjustable",
+                              value: productForm.extra_specs.product_length,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, product_length: val } })),
+                            },
+                            {
+                              key: "care_instructions",
+                              label: "Care Instructions",
+                              placeholder: "e.g. Wipe with dry cloth; keep in velvet box",
+                              value: productForm.extra_specs.care_instructions,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, care_instructions: val } })),
+                            },
+                          ]
+                        : [
+                            {
+                              key: "fabric",
+                              label: "Fabric",
+                              placeholder: isMensCat ? "e.g. Pure Indian Raw Silk & Linen" : "e.g. Pure Mulberry Katan Silk",
+                              value: productForm.fabric,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, fabric: val })),
+                            },
+                            {
+                              key: "weave",
+                              label: "Work / Embroidery",
+                              placeholder: isMensCat ? "e.g. Mandarin Collar & Pintuck Placket" : "e.g. Real Gold Zari Kadhwa Weave",
+                              value: productForm.weave,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, weave: val })),
+                            },
+                            {
+                              key: "pattern",
+                              label: "Pattern",
+                              placeholder: "e.g. Floral Boota / Solid / Block Print",
+                              value: productForm.extra_specs.pattern,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, pattern: val } })),
+                            },
+                            {
+                              key: "fit",
+                              label: "Fit",
+                              placeholder: "e.g. Regular Fit / Flared / Relaxed",
+                              value: productForm.extra_specs.fit,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, fit: val } })),
+                            },
+                            {
+                              key: "occasion",
+                              label: "Occasion",
+                              placeholder: "e.g. Festive, Wedding, Casual",
+                              value: productForm.extra_specs.occasion,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, occasion: val } })),
+                            },
+                            {
+                              key: "set_includes",
+                              label: "Set Includes",
+                              placeholder: "e.g. 1 Saree + 0.8m Unstitched Blouse Piece",
+                              value: productForm.extra_specs.set_includes,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, set_includes: val } })),
+                            },
+                            {
+                              key: "product_length",
+                              label: "Product Length",
+                              placeholder: "e.g. Top 28 in / Saree 5.5m",
+                              value: productForm.extra_specs.product_length,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, product_length: val } })),
+                            },
+                            {
+                              key: "care_instructions",
+                              label: "Care Instructions",
+                              placeholder: "e.g. Dry clean only / Gentle cold wash",
+                              value: productForm.extra_specs.care_instructions,
+                              onChange: (val) => setProductForm((prev) => ({ ...prev, extra_specs: { ...prev.extra_specs, care_instructions: val } })),
+                            },
+                          ];
+
+                      const handleSplitLegacyText = () => {
+                        const parsed = parseDescriptionToDetailRows(legacyDescriptionDraft);
+                        if (parsed.length === 0) {
+                          showToast("Paste some description text or Key: Value lines first.", "error");
+                          return;
                         }
-                        style={{
-                          width: "100%",
-                          padding: "10px 14px",
-                          borderRadius: "8px",
-                          border: "1px solid #CFBEAD",
-                          backgroundColor: "#FCFAF7",
-                          fontSize: "13px",
-                          color: "#261B13",
-                          resize: "vertical",
-                        }}
-                      />
-                    </div>
+                        setProductForm((prev) => {
+                          let nextFabric = prev.fabric;
+                          let nextWeave = prev.weave;
+                          const nextSpecs = { ...prev.extra_specs };
+                          const extraCustom = [...prev.extra_specs.custom_details];
+                          const existingLabels = new Set(extraCustom.map((r) => r.label.trim().toLowerCase()));
+
+                          for (const row of parsed) {
+                            const key = row.label.trim().toLowerCase();
+                            if (!isPerfumeCat && !isJewelryCat && key === "fabric" && !nextFabric.trim()) {
+                              nextFabric = row.value;
+                            } else if (!isPerfumeCat && !isJewelryCat && (key === "work / embroidery" || key === "work" || key === "weave") && !nextWeave.trim()) {
+                              nextWeave = row.value;
+                            } else if (key === "pattern" && !nextSpecs.pattern.trim()) {
+                              nextSpecs.pattern = row.value;
+                            } else if (key === "fit" && !nextSpecs.fit.trim()) {
+                              nextSpecs.fit = row.value;
+                            } else if (key === "occasion" && !nextSpecs.occasion.trim()) {
+                              nextSpecs.occasion = row.value;
+                            } else if ((key === "set includes" || key === "box includes") && !nextSpecs.set_includes.trim()) {
+                              nextSpecs.set_includes = row.value;
+                            } else if ((key === "product length" || key === "dimensions" || key === "shelf life / volume") && !nextSpecs.product_length.trim()) {
+                              nextSpecs.product_length = row.value;
+                            } else if ((key === "care instructions" || key === "storage & care") && !nextSpecs.care_instructions.trim()) {
+                              nextSpecs.care_instructions = row.value;
+                            } else if (!existingLabels.has(key)) {
+                              existingLabels.add(key);
+                              extraCustom.push({ label: row.label, value: row.value });
+                            }
+                          }
+                          nextSpecs.custom_details = extraCustom;
+                          return {
+                            ...prev,
+                            fabric: nextFabric,
+                            weave: nextWeave,
+                            extra_specs: nextSpecs,
+                          };
+                        });
+                        setLegacyDescriptionDraft("");
+                        setShowDescriptionImport(false);
+                        showToast(`Added ${parsed.length} row(s) into the Product Details Table.`);
+                      };
+
+                      const filledCount =
+                        standardRows.filter((r) => r.value.trim().length > 0).length +
+                        productForm.extra_specs.custom_details.filter((r) => r.label.trim() && r.value.trim()).length;
+
+                      return (
+                        <div style={{ padding: "14px", borderRadius: "10px", border: "1px solid #DFD2C4", backgroundColor: "#FAF7F2" }}>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                            <div>
+                              <span style={{ display: "block", fontSize: "12.5px", fontWeight: 700, color: "#261B13" }}>
+                                Product Details Table ({filledCount} filled)
+                              </span>
+                              <span style={{ fontSize: "11px", color: "#6E5B4E" }}>
+                                Displayed in table form under the Product Details tab on the storefront. Blank rows are hidden.
+                              </span>
+                            </div>
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                onClick={() => setShowDescriptionImport((prev) => !prev)}
+                                style={{
+                                  padding: "5px 10px",
+                                  borderRadius: "6px",
+                                  border: "1px solid #CFBEAD",
+                                  backgroundColor: "#FFFFFF",
+                                  color: "#543E2E",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {showDescriptionImport ? "Close Text Splitter" : "Paste Text to Split"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setProductForm((prev) => ({
+                                    ...prev,
+                                    extra_specs: {
+                                      ...prev.extra_specs,
+                                      custom_details: [...prev.extra_specs.custom_details, { label: "", value: "" }],
+                                    },
+                                  }))
+                                }
+                                style={{
+                                  padding: "5px 10px",
+                                  borderRadius: "6px",
+                                  border: "1px solid #C5A059",
+                                  backgroundColor: "#261B13",
+                                  color: "#FAF7F2",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                + Add Custom Row
+                              </button>
+                            </div>
+                          </div>
+
+                          {showDescriptionImport && (
+                            <div style={{ padding: "10px", borderRadius: "8px", border: "1px dashed #C5A059", backgroundColor: "#FFFFFF", marginBottom: "10px" }}>
+                              <textarea
+                                rows={3}
+                                value={legacyDescriptionDraft}
+                                onChange={(e) => setLegacyDescriptionDraft(e.target.value)}
+                                placeholder={"Paste lines like:\nFabric: Pure Mulberry Silk\nSleeve: 3/4th Bell Sleeve\nOr multi-sentence text to split into table rows..."}
+                                style={{
+                                  width: "100%",
+                                  padding: "8px 10px",
+                                  borderRadius: "6px",
+                                  border: "1px solid #CFBEAD",
+                                  backgroundColor: "#FCFAF7",
+                                  fontSize: "12px",
+                                  color: "#261B13",
+                                  marginBottom: "8px",
+                                  resize: "vertical",
+                                }}
+                              />
+                              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                                <button
+                                  type="button"
+                                  onClick={handleSplitLegacyText}
+                                  style={{
+                                    padding: "5px 12px",
+                                    borderRadius: "6px",
+                                    border: "none",
+                                    backgroundColor: "#261B13",
+                                    color: "#FAF7F2",
+                                    fontSize: "11.5px",
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Break into Table Rows
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="product-detail-table-wrap">
+                            <table className="product-detail-table">
+                              <thead>
+                                <tr>
+                                  <th style={{ width: "36%", backgroundColor: "#EFE6DC", color: "#261B13", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                                    Detail Label
+                                  </th>
+                                  <th style={{ backgroundColor: "#EFE6DC", color: "#261B13", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                                    Value (Shown in Storefront Table)
+                                  </th>
+                                  <th style={{ width: "44px", backgroundColor: "#EFE6DC" }} aria-label="Actions" />
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {standardRows.map((row) => (
+                                  <tr key={row.key}>
+                                    <th scope="row" style={{ verticalAlign: "middle" }}>
+                                      {row.label}
+                                    </th>
+                                    <td style={{ padding: "6px 8px" }}>
+                                      <input
+                                        type="text"
+                                        value={row.value}
+                                        onChange={(e) => row.onChange(e.target.value)}
+                                        placeholder={row.placeholder}
+                                        aria-label={row.label}
+                                        style={{
+                                          width: "100%",
+                                          padding: "7px 10px",
+                                          borderRadius: "6px",
+                                          border: "1px solid #CFBEAD",
+                                          backgroundColor: "#FFFFFF",
+                                          fontSize: "12.5px",
+                                          color: "#261B13",
+                                        }}
+                                      />
+                                    </td>
+                                    <td style={{ textAlign: "center", verticalAlign: "middle" }}>
+                                      {row.value.trim() ? (
+                                        <button
+                                          type="button"
+                                          aria-label={`Clear ${row.label}`}
+                                          onClick={() => row.onChange("")}
+                                          style={{
+                                            width: "26px",
+                                            height: "26px",
+                                            borderRadius: "6px",
+                                            border: "1px solid #E8DED3",
+                                            backgroundColor: "#FAF7F2",
+                                            color: "#866951",
+                                            fontSize: "11px",
+                                            cursor: "pointer",
+                                          }}
+                                        >
+                                          ✕
+                                        </button>
+                                      ) : null}
+                                    </td>
+                                  </tr>
+                                ))}
+
+                                {productForm.extra_specs.custom_details.map((row, rowIdx) => (
+                                  <tr key={`custom-${rowIdx}`}>
+                                    <th scope="row" style={{ padding: "6px 8px", verticalAlign: "middle" }}>
+                                      <input
+                                        type="text"
+                                        value={row.label}
+                                        onChange={(e) => {
+                                          const next = [...productForm.extra_specs.custom_details];
+                                          next[rowIdx] = { ...next[rowIdx], label: e.target.value };
+                                          setProductForm({
+                                            ...productForm,
+                                            extra_specs: { ...productForm.extra_specs, custom_details: next },
+                                          });
+                                        }}
+                                        placeholder="Custom Label (e.g. Sleeve)"
+                                        aria-label={`Custom row ${rowIdx + 1} label`}
+                                        style={{
+                                          width: "100%",
+                                          padding: "6px 8px",
+                                          borderRadius: "6px",
+                                          border: "1px solid #CFBEAD",
+                                          backgroundColor: "#FFFFFF",
+                                          fontSize: "12px",
+                                          fontWeight: 600,
+                                          color: "#261B13",
+                                        }}
+                                      />
+                                    </th>
+                                    <td style={{ padding: "6px 8px", verticalAlign: "middle" }}>
+                                      <input
+                                        type="text"
+                                        value={row.value}
+                                        onChange={(e) => {
+                                          const next = [...productForm.extra_specs.custom_details];
+                                          next[rowIdx] = { ...next[rowIdx], value: e.target.value };
+                                          setProductForm({
+                                            ...productForm,
+                                            extra_specs: { ...productForm.extra_specs, custom_details: next },
+                                          });
+                                        }}
+                                        placeholder="Detail Value (e.g. 3/4th Bell Sleeve)"
+                                        aria-label={`Custom row ${rowIdx + 1} value`}
+                                        style={{
+                                          width: "100%",
+                                          padding: "6px 8px",
+                                          borderRadius: "6px",
+                                          border: "1px solid #CFBEAD",
+                                          backgroundColor: "#FFFFFF",
+                                          fontSize: "12.5px",
+                                          color: "#261B13",
+                                        }}
+                                      />
+                                    </td>
+                                    <td style={{ textAlign: "center", verticalAlign: "middle" }}>
+                                      <button
+                                        type="button"
+                                        aria-label="Remove detail row"
+                                        onClick={() => {
+                                          const next = productForm.extra_specs.custom_details.filter((_, idx) => idx !== rowIdx);
+                                          setProductForm({
+                                            ...productForm,
+                                            extra_specs: { ...productForm.extra_specs, custom_details: next },
+                                          });
+                                        }}
+                                        style={{
+                                          width: "26px",
+                                          height: "26px",
+                                          borderRadius: "6px",
+                                          border: "1px solid #FCA5A5",
+                                          backgroundColor: "#FFF5F5",
+                                          color: "#DC2626",
+                                          fontSize: "11px",
+                                          cursor: "pointer",
+                                        }}
+                                      >
+                                        ✕
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </>
                 )}
 
@@ -5670,6 +6323,29 @@ export default function AdminDashboardPage() {
                           />
                         </div>
                       </div>
+                      <div style={{ marginTop: "10px", maxWidth: "240px" }}>
+                        <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#866951", marginBottom: "4px" }}>
+                          Total Bought Count (Social Proof)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={productForm.sales_count}
+                          onChange={(e) => setProductForm({ ...productForm, sales_count: e.target.value })}
+                          placeholder="0"
+                          style={{
+                            width: "100%",
+                            padding: "8px 10px",
+                            borderRadius: "6px",
+                            border: "1px solid #CFBEAD",
+                            backgroundColor: "#FFFFFF",
+                            fontSize: "13px",
+                            fontWeight: 600,
+                            color: "#261B13",
+                          }}
+                        />
+                      </div>
                     </div>
 
                     <div className="admin-form-grid-2">
@@ -5691,6 +6367,7 @@ export default function AdminDashboardPage() {
                           }}
                         >
                           <option value="">None (Standard Catalog)</option>
+                          <option value="Best Seller">⭐ Best Seller</option>
                           <option value="Special Promo">🏷️ Special Promo</option>
                           <option value="Festive Offer">✨ Festive Offer</option>
                           <option value="Sale">🔥 Sale</option>
@@ -5800,6 +6477,13 @@ export default function AdminDashboardPage() {
                       getUploadAuthHeaders={getUploadAuthHeaders}
                       onAuthExpired={handleSessionExpired}
                     />
+
+                    <SizeChartEditorSection
+                      primaryCategory={productForm.categories[0] || productForm.category}
+                      availableSizes={productForm.available_sizes}
+                      sizeChart={productForm.size_chart}
+                      onChange={(nextChart) => setProductForm((prev) => ({ ...prev, size_chart: nextChart }))}
+                    />
                   </>
                 )}
 
@@ -5831,10 +6515,10 @@ export default function AdminDashboardPage() {
                   const isJewelryCat = activeCat === "Jewelry";
                   const isMensCat = activeCat === "Men's Wear";
                   const sectionHeading = isPerfumeCat
-                    ? "Fragrance Notes, Origin & Tax Details"
+                    ? "Origin, Courier Rules & Tax Details"
                     : isJewelryCat
-                    ? "Jewelry Craft, Hygiene & Tax Details"
-                    : "Fabric, Origin & Tax Details (Optional)";
+                    ? "Origin, Hygiene Rules & Tax Details"
+                    : "Origin & Tax Details (Optional)";
                   const filteredHsnPresets = HSN_CODE_PRESETS.filter((h) =>
                     isPerfumeCat
                       ? h.code === "3303"
@@ -5854,59 +6538,6 @@ export default function AdminDashboardPage() {
                           {productForm.hsn_code ? `HSN ${productForm.hsn_code}` : "HSN Auto"} · {productForm.gst_rate === "0" ? "No GST" : `${productForm.gst_rate || 5}% GST`}
                         </span>
                       </div>
-
-                      {!isPerfumeCat && !isJewelryCat && (
-                        <div className="admin-form-grid-2" style={{ marginBottom: "12px" }}>
-                          <div>
-                            <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                              Fabric Material
-                            </label>
-                            <input
-                              type="text"
-                              value={productForm.fabric}
-                              onChange={(e) => setProductForm({ ...productForm, fabric: e.target.value })}
-                              placeholder={
-                                isMensCat
-                                  ? "e.g. Pure Indian Raw Silk & Handloom Linen"
-                                  : "e.g. Pure Mulberry Katan Silk / Chanderi Blend"
-                              }
-                              style={{
-                                width: "100%",
-                                padding: "8px 10px",
-                                borderRadius: "6px",
-                                border: "1px solid #CFBEAD",
-                                backgroundColor: "#FFFFFF",
-                                fontSize: "13px",
-                                color: "#261B13",
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
-                              Weave / Work / Detailing
-                            </label>
-                            <input
-                              type="text"
-                              value={productForm.weave}
-                              onChange={(e) => setProductForm({ ...productForm, weave: e.target.value })}
-                              placeholder={
-                                isMensCat
-                                  ? "e.g. Mandarin Collar & Pintuck Placket"
-                                  : "e.g. Real Gold Zari Kadhwa Weave & Floral Jaal"
-                              }
-                              style={{
-                                width: "100%",
-                                padding: "8px 10px",
-                                borderRadius: "6px",
-                                border: "1px solid #CFBEAD",
-                                backgroundColor: "#FFFFFF",
-                                fontSize: "13px",
-                                color: "#261B13",
-                              }}
-                            />
-                          </div>
-                        </div>
-                      )}
 
                       <div style={{ marginBottom: "12px" }}>
                         <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
@@ -5939,105 +6570,19 @@ export default function AdminDashboardPage() {
 
                       {isPerfumeCat && (
                         <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
-                          <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
-                            Fragrance Pyramid &amp; Shipping Specs
-                          </div>
-                          <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
                             <input
-                              type="text"
-                              value={productForm.extra_specs.fragrance_family}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, fragrance_family: e.target.value } })}
-                              placeholder="Fragrance Family (e.g. Amber · Saffron · Oud)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
+                              type="checkbox"
+                              checked={productForm.extra_specs.surface_only}
+                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, surface_only: e.target.checked } })}
                             />
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.concentration}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, concentration: e.target.value } })}
-                              placeholder="Concentration (e.g. Eau de Parfum 20%)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                          </div>
-                          <div className="admin-form-grid-3" style={{ marginBottom: "8px" }}>
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.top_notes}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, top_notes: e.target.value } })}
-                              placeholder="Top Notes (e.g. Saffron, Bergamot)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.heart_notes}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, heart_notes: e.target.value } })}
-                              placeholder="Heart Notes (e.g. Kannauj Rose)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.base_notes}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_notes: e.target.value } })}
-                              placeholder="Base Notes (e.g. Mysore Sandalwood)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                          </div>
-                          <div className="admin-form-grid-2" style={{ alignItems: "center" }}>
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.longevity}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, longevity: e.target.value } })}
-                              placeholder="Longevity (e.g. 8–12 Hours on Skin)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                            <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
-                              <input
-                                type="checkbox"
-                                checked={productForm.extra_specs.surface_only}
-                                onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, surface_only: e.target.checked } })}
-                              />
-                              <span>Surface-Only Courier (Alcohol / Liquid EDP)</span>
-                            </label>
-                          </div>
+                            <span>Surface-Only Courier (Alcohol / Liquid EDP)</span>
+                          </label>
                         </div>
                       )}
 
                       {isJewelryCat && (
                         <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px" }}>
-                          <div style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", marginBottom: "8px", letterSpacing: "0.05em" }}>
-                            Jewelry Craft &amp; Hygiene Specs
-                          </div>
-                          <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.base_metal}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, base_metal: e.target.value } })}
-                              placeholder="Base Metal (e.g. Lead-Free Brass Alloy)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.plating}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, plating: e.target.value } })}
-                              placeholder="Plating / Finish (e.g. 22k Antique Gold)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                          </div>
-                          <div className="admin-form-grid-2" style={{ marginBottom: "8px" }}>
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.stone_type}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, stone_type: e.target.value } })}
-                              placeholder="Stone / Craft (e.g. Uncut Polki & Pearls)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                            <input
-                              type="text"
-                              value={productForm.extra_specs.closure_type}
-                              onChange={(e) => setProductForm({ ...productForm, extra_specs: { ...productForm.extra_specs, closure_type: e.target.value } })}
-                              placeholder="Closure Type (e.g. Adjustable Dori / Push-Back)"
-                              style={{ width: "100%", padding: "7px 10px", borderRadius: "6px", border: "1px solid #CFBEAD", fontSize: "12.5px" }}
-                            />
-                          </div>
                           <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#261B13", cursor: "pointer" }}>
                             <input
                               type="checkbox"
@@ -6048,6 +6593,28 @@ export default function AdminDashboardPage() {
                           </label>
                         </div>
                       )}
+
+                      <div style={{ padding: "10px 12px", borderRadius: "8px", border: "1px solid #DFD2C4", backgroundColor: "#FFFFFF", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                        <span style={{ fontSize: "12px", color: "#543E2E" }}>
+                          Product Details Table rows are configured in <strong>Step 1 (Basics &amp; Photos)</strong>.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setProductModalStep("basics")}
+                          style={{
+                            padding: "5px 10px",
+                            borderRadius: "6px",
+                            border: "1px solid #C5A059",
+                            backgroundColor: "#FAF7F2",
+                            color: "#261B13",
+                            fontSize: "11.5px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Edit Detail Table →
+                        </button>
+                      </div>
 
                       <div className="admin-form-grid-3">
                         <div>
@@ -6756,9 +7323,35 @@ export default function AdminDashboardPage() {
               </span>
             </div>
 
-            <p style={{ fontSize: "13px", color: "#543E2E", lineHeight: "1.6" }}>
-              {viewingProduct.description || "No product description added yet."}
-            </p>
+            {(() => {
+              const rows = getProductDetailRows(viewingProduct);
+              if (rows.length === 0) {
+                return (
+                  <p style={{ fontSize: "13px", color: "#866951", fontStyle: "italic", marginTop: "10px" }}>
+                    No product detail rows configured yet.
+                  </p>
+                );
+              }
+              return (
+                <div style={{ marginTop: "14px", marginBottom: "14px" }}>
+                  <span style={{ fontSize: "11px", fontWeight: 700, color: "#866951", textTransform: "uppercase", display: "block", marginBottom: "6px" }}>
+                    Product Detail Table ({rows.length})
+                  </span>
+                  <div className="product-detail-table-wrap" tabIndex={0} role="region" aria-label="Product Detail Table">
+                    <table className="product-detail-table">
+                      <tbody>
+                        {rows.map((row, idx) => (
+                          <tr key={`${row.label}-${idx}`}>
+                            <th scope="row">{row.label}</th>
+                            <td>{row.value}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Sizes in View Modal */}
             {viewingProduct.available_sizes && viewingProduct.available_sizes.length > 0 && (() => {
@@ -8421,6 +9014,30 @@ export default function AdminDashboardPage() {
             openAddProductModal();
           }}
           onRefreshData={handleRefreshData}
+        />
+      )}
+
+      {showReviewModal && (
+        <ReviewAdminModal
+          key={editingReview?.id || "new-review"}
+          isOpen={showReviewModal}
+          editingReview={editingReview}
+          products={products}
+          getAuthHeaders={getAuthHeaders}
+          getUploadAuthHeaders={getUploadAuthHeaders}
+          onClose={() => {
+            setShowReviewModal(false);
+            setEditingReview(null);
+          }}
+          onSaved={(savedReview, isEdit) => {
+            setReviews((prev) =>
+              isEdit
+                ? prev.map((r) => (r.id === savedReview.id ? savedReview : r))
+                : [savedReview, ...prev]
+            );
+          }}
+          onAuthExpired={handleSessionExpired}
+          showToast={showToast}
         />
       )}
     </div>

@@ -5,6 +5,8 @@ export interface DbProductForCheckout {
   image_url?: string | null;
   stock_count?: number | null;
   publish_status?: string | null;
+  pre_order?: boolean | null;
+  pre_order_deposit_percent?: number | null;
   available_sizes?: string[] | null;
   color_variants?: Array<{
     name?: string;
@@ -18,7 +20,16 @@ export interface VariantValidationResult {
   valid: boolean;
   unitPrice: number;
   availableStock: number | null;
+  isPreOrder?: boolean;
   error?: string;
+}
+
+function resolvePreOrderPrice(unitPrice: number, product: DbProductForCheckout): number {
+  const pct = Number(product.pre_order_deposit_percent ?? 100);
+  if (Number.isFinite(pct) && pct > 0 && pct < 100) {
+    return Math.max(1, Math.round((unitPrice * pct) / 100));
+  }
+  return unitPrice;
 }
 
 /**
@@ -27,7 +38,7 @@ export interface VariantValidationResult {
  */
 export function validateProductVariantForCheckout(
   product: DbProductForCheckout,
-  requested: { color?: string; size?: string; quantity: number }
+  requested: { color?: string; size?: string; quantity: number; isPreOrder?: boolean }
 ): VariantValidationResult {
   if (product.publish_status && product.publish_status !== "published") {
     return {
@@ -41,6 +52,7 @@ export function validateProductVariantForCheckout(
   let unitPrice = Number(product.price);
   const baseStockCount =
     product.stock_count == null ? null : Math.max(0, Number(product.stock_count));
+  const allowsPreOrder = Boolean(product.pre_order);
 
   const reqColor = (requested.color || "").trim();
   const reqSize = (requested.size || "").trim();
@@ -96,6 +108,14 @@ export function validateProductVariantForCheckout(
       }
       const sizeStock = Math.max(0, Number(matchedSize.stock ?? 0));
       if (sizeStock < requested.quantity) {
+        if (allowsPreOrder) {
+          return {
+            valid: true,
+            unitPrice: resolvePreOrderPrice(unitPrice, product),
+            availableStock: sizeStock,
+            isPreOrder: true,
+          };
+        }
         return {
           valid: false,
           unitPrice: 0,
@@ -109,6 +129,14 @@ export function validateProductVariantForCheckout(
     if (typeof matchedVariant.stock === "number") {
       const colorStock = Math.max(0, matchedVariant.stock);
       if (colorStock < requested.quantity) {
+        if (allowsPreOrder) {
+          return {
+            valid: true,
+            unitPrice: resolvePreOrderPrice(unitPrice, product),
+            availableStock: colorStock,
+            isPreOrder: true,
+          };
+        }
         return {
           valid: false,
           unitPrice: 0,
@@ -130,6 +158,14 @@ export function validateProductVariantForCheckout(
   ) {
     const szStock = Math.max(0, Number((rawSizeInv as Record<string, unknown>)[reqSize] ?? 0));
     if (szStock < requested.quantity) {
+      if (allowsPreOrder) {
+        return {
+          valid: true,
+          unitPrice: resolvePreOrderPrice(unitPrice, product),
+          availableStock: szStock,
+          isPreOrder: true,
+        };
+      }
       return {
         valid: false,
         unitPrice: 0,
@@ -141,6 +177,14 @@ export function validateProductVariantForCheckout(
   }
 
   if (baseStockCount !== null && baseStockCount < requested.quantity) {
+    if (allowsPreOrder) {
+      return {
+        valid: true,
+        unitPrice: resolvePreOrderPrice(unitPrice, product),
+        availableStock: baseStockCount,
+        isPreOrder: true,
+      };
+    }
     return {
       valid: false,
       unitPrice: 0,

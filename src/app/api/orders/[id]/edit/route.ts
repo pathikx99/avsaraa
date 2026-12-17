@@ -7,6 +7,12 @@ import { validateCsrfOrigin } from "@/lib/csrf";
 import { isValidIndianPincode } from "@/lib/financials";
 import { normalizePhoneNumber } from "@/lib/phoneUtils";
 import { verifyContactProofToken } from "@/lib/contactVerification";
+import { cancelShiprocketForOrder, syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
+import {
+  GUEST_ORDER_COOKIE_NAME,
+  readCookieFromRequest,
+  verifyGuestOrderAccessToken,
+} from "@/lib/guestOrderAccess";
 
 export async function PATCH(
   request: Request,
@@ -32,11 +38,16 @@ export async function PATCH(
 
     const serverClient = await createSupabaseServerClient();
     const { data: { user } } = await serverClient.auth.getUser();
-    if (!user && !isAdmin) {
+    const guestCookieIds = verifyGuestOrderAccessToken(
+      readCookieFromRequest(request, GUEST_ORDER_COOKIE_NAME)
+    );
+    const hasGuestCookieForTarget = guestCookieIds.includes(id);
+
+    if (!user && !isAdmin && !hasGuestCookieForTarget) {
       return NextResponse.json({ success: false, message: "Sign in to edit an order." }, { status: 401 });
     }
 
-    const rateKey = user?.id || adminAuth.user?.email || "admin";
+    const rateKey = user?.id || adminAuth.user?.email || (hasGuestCookieForTarget ? `guest:${id}` : "admin");
     const rateCheck = await checkDbRateLimit(`order-edit:${rateKey}`, 10, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -58,7 +69,11 @@ export async function PATCH(
     else orderLookup = orderLookup.eq("order_number", id);
 
     const { data: order, error: fetchErr } = await orderLookup.maybeSingle();
-    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id)) {
+    const isGuestSessionOwner = Boolean(
+      order &&
+        (guestCookieIds.includes(order.id) || guestCookieIds.includes(order.order_number))
+    );
+    if (fetchErr || !order || (!isAdmin && order.user_id !== user?.id && !isGuestSessionOwner)) {
       return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
@@ -72,7 +87,26 @@ export async function PATCH(
 
     const nowIso = new Date().toISOString();
     const updateFields: Record<string, unknown> = { updated_at: nowIso };
+    let staleShiprocketToReplace: { shiprocketOrderId: string | number } | null = null;
     if (shipping_address_snapshot) {
+      const existingSnapRaw =
+        order.shipping_address_snapshot && typeof order.shipping_address_snapshot === "object"
+          ? (order.shipping_address_snapshot as Record<string, unknown>)
+          : {};
+      if (!isAdmin && existingSnapRaw.shiprocket_awb) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Shipment AWB has already been assigned to the courier. Please contact concierge support to redirect delivery.",
+          },
+          { status: 400 }
+        );
+      }
+      if (existingSnapRaw.shiprocket_order_id && !existingSnapRaw.shiprocket_awb) {
+        staleShiprocketToReplace = {
+          shiprocketOrderId: existingSnapRaw.shiprocket_order_id as string | number,
+        };
+      }
       const postalCode = shipping_address_snapshot.postal_code;
       if (!postalCode || !isValidIndianPincode(postalCode)) {
         return NextResponse.json(
@@ -153,6 +187,9 @@ export async function PATCH(
         address_type: shipping_address_snapshot.address_type
           ? String(shipping_address_snapshot.address_type).trim().slice(0, 40)
           : existingSnap.address_type || "Home",
+        ...(staleShiprocketToReplace
+          ? { shiprocket_order_id: null, shiprocket_shipment_id: null }
+          : {}),
       };
     }
     if (notes !== undefined) {
@@ -208,6 +245,15 @@ export async function PATCH(
         { success: false, message: "Order status changed while saving. Please refresh and try again." },
         { status: 409 }
       );
+    }
+
+    if (staleShiprocketToReplace) {
+      await cancelShiprocketForOrder({
+        shiprocketOrderId: staleShiprocketToReplace.shiprocketOrderId,
+      }).catch(() => {});
+      if (["Confirmed", "Processing"].includes(updatedOrder.order_status)) {
+        syncConfirmedOrderToShiprocket(adminClient, updatedOrder.id).catch(() => {});
+      }
     }
 
     const sanitizedOrder = (() => {

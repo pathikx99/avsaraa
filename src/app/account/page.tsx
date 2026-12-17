@@ -24,6 +24,7 @@ interface UserProfile {
   full_name: string;
   email: string;
   phone_number: string | null;
+  phone_verified?: boolean | null;
   membership_tier: string;
   reward_points?: number;
   created_at?: string;
@@ -93,6 +94,14 @@ export default function AccountPage() {
   const [editFullName, setEditFullName] = useState("");
   const [editPhoneNumber, setEditPhoneNumber] = useState("");
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  // Inline Contact Verification (WhatsApp Phone Verify & Real Email Linking)
+  const [verifyTarget, setVerifyTarget] = useState<"phone" | "email" | null>(null);
+  const [verifyEmailInput, setVerifyEmailInput] = useState("");
+  const [verifyOtpInput, setVerifyOtpInput] = useState("");
+  const [verifyOtpSent, setVerifyOtpSent] = useState(false);
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
 
   // Address Modal State
   const [showAddressModal, setShowAddressModal] = useState(false);
@@ -248,10 +257,26 @@ export default function AccountPage() {
         setProducts([]);
       }
 
-      // 4. Fetch Patron Orders, Wallet & Body Profiles
+      // 4. Auto-claim any matching guest orders first, then fetch Patron Orders, Wallet & Body Profiles
       try {
         setLoadingOrders(true);
         setLoadingWallet(true);
+        try {
+          const claimRes = await fetch("/api/customer/claim-order", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ autoClaim: true }),
+          });
+          if (claimRes.ok) {
+            const claimJson = await claimRes.json().catch(() => null);
+            if (claimJson?.claimedCount > 0) {
+              showToast(`Linked ${claimJson.claimedCount} previous guest order(s) to your account!`);
+            }
+          }
+        } catch {
+          // Non-blocking auto-claim
+        }
+
         const [ordRes, profApiRes, walletRes] = await Promise.all([
           fetch("/api/orders"),
           fetch("/api/customer/profile"),
@@ -599,6 +624,12 @@ export default function AccountPage() {
               ...prev,
               full_name: data.profile?.full_name ?? editFullName.trim(),
               phone_number: data.profile?.phone_number ?? normalizedNextPhone,
+              phone_verified:
+                data.profile?.phone_verified !== undefined
+                  ? data.profile.phone_verified
+                  : normalizedNextPhone === prev.phone_number
+                  ? prev.phone_verified
+                  : false,
             }
           : null
       );
@@ -610,6 +641,152 @@ export default function AccountPage() {
       showToast("Could not update profile. Please try again.");
     } finally {
       setIsSavingProfile(false);
+    }
+  };
+
+  // Start / Send / Confirm WhatsApp Phone Verification or Real Email Linking
+  const handleSendProfileVerifyOtp = async (mode: "phone" | "email") => {
+    setVerifyError(null);
+    const contact =
+      mode === "phone"
+        ? profile?.phone_number || editPhoneNumber.trim()
+        : verifyEmailInput.trim().toLowerCase();
+
+    if (mode === "phone") {
+      const check = normalizePhoneNumber(contact || "");
+      if (!check.isValid) {
+        setVerifyError(check.error || "Please enter a valid 10-digit mobile number first.");
+        return;
+      }
+    } else if (!contact || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact) || contact.endsWith("@phone.avsaraa.in")) {
+      setVerifyError("Please enter a valid personal email address.");
+      return;
+    }
+
+    setVerifyLoading(true);
+    try {
+      const res = await fetch("/api/auth/otp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contact: mode === "phone" ? normalizePhoneNumber(contact || "").normalized : contact,
+          channel: mode === "phone" ? "whatsapp" : "email",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setVerifyError(data.error || "Failed to send verification code.");
+        return;
+      }
+      setVerifyTarget(mode);
+      setVerifyOtpSent(true);
+      setVerifyOtpInput(data.debugOtp || "");
+      showToast(
+        mode === "phone"
+          ? "WhatsApp verification code sent!"
+          : `Email verification code sent to ${contact}`
+      );
+    } catch {
+      setVerifyError("Unable to reach verification service. Please retry.");
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
+
+  const handleConfirmProfileVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyTarget) return;
+    if (verifyOtpInput.trim().length !== 6) {
+      setVerifyError("Please enter the 6-digit verification code.");
+      return;
+    }
+
+    const rawContact =
+      verifyTarget === "phone"
+        ? profile?.phone_number || editPhoneNumber.trim()
+        : verifyEmailInput.trim().toLowerCase();
+    const contact =
+      verifyTarget === "phone" ? normalizePhoneNumber(rawContact || "").normalized : rawContact;
+
+    setVerifyLoading(true);
+    setVerifyError(null);
+    try {
+      const verifyRes = await fetch("/api/auth/otp/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contact,
+          otp: verifyOtpInput.trim(),
+          purpose: verifyTarget,
+        }),
+      });
+      const verifyData = await verifyRes.json();
+      if (!verifyRes.ok || !verifyData.success) {
+        setVerifyError(verifyData.error || "Invalid or expired verification code.");
+        return;
+      }
+
+      const token = verifyData.verificationToken || verifyData.token;
+      const updatePayload =
+        verifyTarget === "phone"
+          ? { phone_number: contact, phone_token: token }
+          : { email: contact, email_token: token };
+
+      const saveRes = await fetch("/api/customer/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updatePayload),
+      });
+      const saveData = await saveRes.json();
+      if (!saveRes.ok || !saveData.success) {
+        setVerifyError(saveData.error || "Could not link verified contact.");
+        return;
+      }
+
+      if (saveData.profile) {
+        setProfile(saveData.profile as UserProfile);
+      }
+      setVerifyTarget(null);
+      setVerifyOtpSent(false);
+      setVerifyOtpInput("");
+      setVerifyEmailInput("");
+      window.dispatchEvent(new Event("avsaraa-auth-changed"));
+      showToast(
+        verifyTarget === "phone"
+          ? "Mobile number verified via WhatsApp!"
+          : "Email address verified & linked to your profile!"
+      );
+
+      // Re-run guest order auto-claim & wallet refresh after verifying new contact
+      try {
+        const claimRes = await fetch("/api/customer/claim-order", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ autoClaim: true }),
+        });
+        const claimJson = await claimRes.json().catch(() => null);
+        if (claimJson?.claimedCount > 0) {
+          const [ordRes, walRes] = await Promise.all([fetch("/api/orders"), fetch("/api/customer/wallet")]);
+          const ordJson = await ordRes.json().catch(() => null);
+          const walJson = await walRes.json().catch(() => null);
+          if (ordJson?.success && Array.isArray(ordJson.orders)) setOrders(ordJson.orders);
+          if (walJson?.success) {
+            setWalletData({
+              rewardPoints: Number(walJson.rewardPoints || 0),
+              membershipTier: walJson.membershipTier || "Standard",
+              giftCards: Array.isArray(walJson.giftCards) ? walJson.giftCards : [],
+              ledger: Array.isArray(walJson.ledger) ? walJson.ledger : [],
+            });
+          }
+          showToast(`Linked ${claimJson.claimedCount} previous guest order(s) to your account!`);
+        }
+      } catch {
+        // non-blocking
+      }
+    } catch {
+      setVerifyError("Verification failed. Please retry.");
+    } finally {
+      setVerifyLoading(false);
     }
   };
 
@@ -633,13 +810,23 @@ export default function AccountPage() {
       return;
     }
 
+    const phoneValidation = normalizePhoneNumber(newAddress.phone_number);
+    if (!phoneValidation.isValid) {
+      showToast(phoneValidation.error || "Please enter a valid 10-digit mobile number.");
+      return;
+    }
+
+    if (!isValidIndianPincode(newAddress.postal_code)) {
+      showToast("Invalid PIN code. Please enter a valid 6-digit Indian PIN code.");
+      return;
+    }
+
     setIsSavingAddress(true);
 
-    const addressRecord = {
-      user_id: authUser.id,
+    const addressPayload = {
       address_type: newAddress.address_type,
       recipient_name: newAddress.recipient_name.trim(),
-      phone_number: newAddress.phone_number.trim(),
+      phone_number: phoneValidation.normalized,
       address_line1: newAddress.address_line1.trim(),
       address_line2: newAddress.address_line2.trim() || null,
       landmark: newAddress.landmark.trim() || null,
@@ -651,40 +838,26 @@ export default function AccountPage() {
     };
 
     try {
-      if (addressRecord.is_default && addresses.length > 0) {
-        await supabase
-          .from("addresses")
-          .update({ is_default: false })
-          .eq("user_id", authUser.id);
+      const res = await fetch("/api/customer/addresses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(addressPayload),
+      });
+      const json = await res.json().catch(() => null);
+
+      if (!res.ok || !json?.success || !json?.address) {
+        showToast(json?.error || "Could not save delivery address. Please retry.");
+        return;
       }
 
-      const { data, error } = await supabase
-        .from("addresses")
-        .insert([addressRecord])
-        .select()
-        .single();
+      const saved = json.address as AddressItem;
+      const updated = addressPayload.is_default
+        ? [saved, ...addresses.map((a) => ({ ...a, is_default: false }))]
+        : [...addresses, saved];
+      setAddresses(updated);
+      localStorage.setItem(`avsaraa_addresses_${authUser.id}`, JSON.stringify(updated));
 
-      if (error) {
-        console.warn("DB insert note, saving to local cache:", error.message);
-        const fallbackItem: AddressItem = {
-          ...addressRecord,
-          id: `local-${Date.now()}`,
-          created_at: new Date().toISOString(),
-        };
-        const updated = addressRecord.is_default
-          ? [fallbackItem, ...addresses.map((a) => ({ ...a, is_default: false }))]
-          : [...addresses, fallbackItem];
-        setAddresses(updated);
-        localStorage.setItem(`avsaraa_addresses_${authUser.id}`, JSON.stringify(updated));
-      } else if (data) {
-        const updated = addressRecord.is_default
-          ? [data, ...addresses.map((a) => ({ ...a, is_default: false }))]
-          : [...addresses, data];
-        setAddresses(updated);
-        localStorage.setItem(`avsaraa_addresses_${authUser.id}`, JSON.stringify(updated));
-      }
-
-      showToast("Delivery address saved to database");
+      showToast("Delivery address saved");
       setShowAddressModal(false);
       setNewAddress({
         recipient_name: "",
@@ -693,7 +866,7 @@ export default function AccountPage() {
         address_line2: "",
         landmark: "",
         city: "",
-        state: "",
+        state: "Gujarat",
         postal_code: "",
         address_type: "Home",
         is_default: false,
@@ -711,7 +884,13 @@ export default function AccountPage() {
     if (!authUser) return;
 
     try {
-      await supabase.from("addresses").delete().eq("id", addressId);
+      const res = await fetch(`/api/customer/addresses?id=${encodeURIComponent(addressId)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        showToast("Could not remove address");
+        return;
+      }
       const filtered = addresses.filter((a) => a.id !== addressId);
       setAddresses(filtered);
       localStorage.setItem(`avsaraa_addresses_${authUser.id}`, JSON.stringify(filtered));
@@ -727,8 +906,15 @@ export default function AccountPage() {
     if (!authUser) return;
 
     try {
-      await supabase.from("addresses").update({ is_default: false }).eq("user_id", authUser.id);
-      await supabase.from("addresses").update({ is_default: true }).eq("id", addressId);
+      const res = await fetch("/api/customer/addresses", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: addressId, is_default: true }),
+      });
+      if (!res.ok) {
+        showToast("Could not update default address");
+        return;
+      }
 
       const updated = addresses.map((a) => ({
         ...a,
@@ -962,8 +1148,15 @@ export default function AccountPage() {
                   </div>
 
                   <p style={{ fontSize: "13.5px", color: "#6E5B4E", marginBottom: "3px" }}>
-                    {profile?.phone_number ? `${profile.phone_number} • ` : ""}
-                    {profile?.email || authUser.email}
+                    {[
+                      profile?.phone_number,
+                      (() => {
+                        const rawEmail = profile?.email || authUser.email || "";
+                        return rawEmail && !rawEmail.endsWith("@phone.avsaraa.in") ? rawEmail : null;
+                      })(),
+                    ]
+                      .filter(Boolean)
+                      .join(" • ") || "Avsaraa Member"}
                   </p>
                   <p style={{ fontSize: "12px", color: isSuperAdmin ? "#866951" : "#A88B70", fontWeight: isSuperAdmin ? 600 : 400 }}>
                     {isSuperAdmin ? "👑 Master Authority Administrator" : "✦ Verified Customer Member"}
@@ -1352,21 +1545,27 @@ export default function AccountPage() {
                         <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
                           Email Address
                         </label>
-                        <input
-                          type="email"
-                          value={profile?.email || authUser?.email || ""}
-                          disabled
-                          style={{
-                            width: "100%",
-                            height: "46px",
-                            padding: "0 16px",
-                            border: "1px solid #E8DED3",
-                            backgroundColor: "#F7F2EE",
-                            borderRadius: "10px",
-                            fontSize: "14px",
-                            color: "#8E7D70",
-                          }}
-                        />
+                        {(() => {
+                          const rawEmail = profile?.email || authUser?.email || "";
+                          const hasRealEmail = Boolean(rawEmail && !rawEmail.endsWith("@phone.avsaraa.in"));
+                          return (
+                            <input
+                              type="email"
+                              value={hasRealEmail ? rawEmail : "Not added yet — add below via OTP"}
+                              disabled
+                              style={{
+                                width: "100%",
+                                height: "46px",
+                                padding: "0 16px",
+                                border: "1px solid #E8DED3",
+                                backgroundColor: "#F7F2EE",
+                                borderRadius: "10px",
+                                fontSize: "14px",
+                                color: "#8E7D70",
+                              }}
+                            />
+                          );
+                        })()}
                       </div>
 
                       <button
@@ -1379,6 +1578,7 @@ export default function AccountPage() {
                       </button>
                     </form>
                   ) : (
+                    <>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "20px", marginBottom: "24px" }}>
                       <div style={{ backgroundColor: "#FAF7F2", padding: "16px", borderRadius: "12px", border: "1px solid #EFE6DC" }}>
                         <span style={{ fontSize: "11px", color: "#8E7D70", display: "block", textTransform: "uppercase", letterSpacing: "0.06em" }}>Full Name</span>
@@ -1389,16 +1589,78 @@ export default function AccountPage() {
 
                       <div style={{ backgroundColor: "#FAF7F2", padding: "16px", borderRadius: "12px", border: "1px solid #EFE6DC" }}>
                         <span style={{ fontSize: "11px", color: "#8E7D70", display: "block", textTransform: "uppercase", letterSpacing: "0.06em" }}>Mobile Number</span>
-                        <span style={{ fontSize: "15px", fontWeight: 600, color: "#261B13", marginTop: "2px", display: "block" }}>
-                          {profile?.phone_number || "Not provided"}
-                        </span>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", marginTop: "2px" }}>
+                          <span style={{ fontSize: "15px", fontWeight: 600, color: "#261B13" }}>
+                            {profile?.phone_number || "Not provided"}
+                          </span>
+                          {profile?.phone_number && (
+                            profile.phone_verified ? (
+                              <span style={{ fontSize: "10.5px", fontWeight: 700, color: "#1E5E3A", backgroundColor: "rgba(30, 94, 58, 0.12)", padding: "2px 8px", borderRadius: "999px" }}>
+                                ✓ Verified
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVerifyTarget("phone");
+                                  setVerifyOtpSent(false);
+                                  setVerifyError(null);
+                                  void handleSendProfileVerifyOtp("phone");
+                                }}
+                                disabled={verifyLoading}
+                                style={{
+                                  fontSize: "11px",
+                                  fontWeight: 700,
+                                  color: "#1E5E3A",
+                                  backgroundColor: "#FFFFFF",
+                                  border: "1px solid #1E5E3A",
+                                  padding: "3px 9px",
+                                  borderRadius: "999px",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Verify via WhatsApp
+                              </button>
+                            )
+                          )}
+                        </div>
                       </div>
 
                       <div style={{ backgroundColor: "#FAF7F2", padding: "16px", borderRadius: "12px", border: "1px solid #EFE6DC" }}>
                         <span style={{ fontSize: "11px", color: "#8E7D70", display: "block", textTransform: "uppercase", letterSpacing: "0.06em" }}>Email Address</span>
-                        <span style={{ fontSize: "15px", fontWeight: 600, color: "#261B13", marginTop: "2px", display: "block" }}>
-                          {profile?.email || authUser?.email || "guest@avsaraa.com"}
-                        </span>
+                        {(() => {
+                          const rawEmail = profile?.email || authUser?.email || "";
+                          const hasRealEmail = Boolean(rawEmail && !rawEmail.endsWith("@phone.avsaraa.in"));
+                          return hasRealEmail ? (
+                            <span style={{ fontSize: "15px", fontWeight: 600, color: "#261B13", marginTop: "2px", display: "block", wordBreak: "break-word" }}>
+                              {rawEmail}
+                            </span>
+                          ) : (
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", marginTop: "2px" }}>
+                              <span style={{ fontSize: "13px", fontWeight: 500, color: "#8E7D70" }}>Not added yet</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVerifyTarget("email");
+                                  setVerifyOtpSent(false);
+                                  setVerifyError(null);
+                                }}
+                                style={{
+                                  fontSize: "11px",
+                                  fontWeight: 700,
+                                  color: "#866951",
+                                  backgroundColor: "#FFFFFF",
+                                  border: "1px solid #866951",
+                                  padding: "3px 9px",
+                                  borderRadius: "999px",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                + Add &amp; Verify Email
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div style={{ backgroundColor: "#FAF7F2", padding: "16px", borderRadius: "12px", border: "1px solid #EFE6DC" }}>
@@ -1408,6 +1670,86 @@ export default function AccountPage() {
                         </span>
                       </div>
                     </div>
+
+                    {/* Inline Contact Verification Panel (Phone Verify or Email Linking) */}
+                    {verifyTarget && (
+                      <div
+                        style={{
+                          backgroundColor: "#FAF7F2",
+                          border: "1px solid #C5A059",
+                          borderRadius: "14px",
+                          padding: "16px 18px",
+                          marginBottom: "20px",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                          <strong style={{ fontSize: "13.5px", color: "#261B13" }}>
+                            {verifyTarget === "phone"
+                              ? `Verify Mobile (${profile?.phone_number || editPhoneNumber})`
+                              : "Link & Verify Your Email Address"}
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVerifyTarget(null);
+                              setVerifyOtpSent(false);
+                              setVerifyError(null);
+                            }}
+                            style={{ background: "none", border: "none", color: "#866951", cursor: "pointer", fontSize: "12px", textDecoration: "underline" }}
+                          >
+                            Close
+                          </button>
+                        </div>
+
+                        {verifyTarget === "email" && !verifyOtpSent && (
+                          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                            <input
+                              type="email"
+                              placeholder="you@example.com"
+                              value={verifyEmailInput}
+                              onChange={(e) => setVerifyEmailInput(e.target.value)}
+                              style={{ flex: 1, minWidth: "200px", height: "40px", padding: "0 12px", borderRadius: "8px", border: "1px solid #CFBEAD", backgroundColor: "#FFFFFF", fontSize: "13px" }}
+                            />
+                            <button
+                              type="button"
+                              disabled={verifyLoading}
+                              onClick={() => void handleSendProfileVerifyOtp("email")}
+                              className="avsaraa-btn-primary"
+                              style={{ height: "40px", padding: "0 16px", fontSize: "12px", width: "auto" }}
+                            >
+                              {verifyLoading ? "Sending..." : "Send Email Code"}
+                            </button>
+                          </div>
+                        )}
+
+                        {verifyOtpSent && (
+                          <form onSubmit={handleConfirmProfileVerifyOtp} style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              placeholder="Enter 6-digit OTP"
+                              value={verifyOtpInput}
+                              onChange={(e) => setVerifyOtpInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                              style={{ width: "170px", height: "40px", padding: "0 12px", borderRadius: "8px", border: "1px solid #1E5E3A", backgroundColor: "#FFFFFF", fontSize: "14px", fontWeight: 700, letterSpacing: "4px", textAlign: "center" }}
+                            />
+                            <button
+                              type="submit"
+                              disabled={verifyLoading || verifyOtpInput.trim().length !== 6}
+                              className="avsaraa-btn-primary"
+                              style={{ height: "40px", padding: "0 18px", fontSize: "12px", width: "auto" }}
+                            >
+                              {verifyLoading ? "Verifying..." : "Verify & Link"}
+                            </button>
+                          </form>
+                        )}
+
+                        {verifyError && (
+                          <p style={{ margin: "8px 0 0", fontSize: "12px", color: "#9A2226" }}>{verifyError}</p>
+                        )}
+                      </div>
+                    )}
+                    </>
                   )}
 
                   <div style={{ borderTop: "1px solid #EFE6DC", paddingTop: "20px", display: "flex", gap: "14px", flexWrap: "wrap" }}>
@@ -1741,6 +2083,13 @@ export default function AccountPage() {
                 orders={orders}
                 loadingOrders={loadingOrders}
                 onOrdersUpdate={(updated) => setOrders(updated)}
+                onRefreshOrders={async () => {
+                  const res = await fetch("/api/orders").catch(() => null);
+                  const json = await res?.json().catch(() => null);
+                  if (json?.success && Array.isArray(json.orders)) {
+                    setOrders(json.orders);
+                  }
+                }}
                 showToast={showToast}
               />
             )}

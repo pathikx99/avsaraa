@@ -468,3 +468,101 @@ export async function consumeContactProofTokens(
     return { success: true };
   }
 }
+
+/**
+ * Releases previously consumed proof tokens when an unpaid Pending Razorpay order
+ * is explicitly abandoned/released before capture so the customer can immediately retry checkout.
+ */
+export async function releaseContactProofTokens(
+  tokens: { phone_token?: string; email_token?: string } | undefined | null,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  customClient?: any
+): Promise<void> {
+  if (!tokens) return;
+  const tokenList = [tokens.phone_token, tokens.email_token].filter(
+    (t): t is string => Boolean(t && typeof t === "string")
+  );
+  if (tokenList.length === 0) return;
+
+  try {
+    const redis = isRedisLike(customClient) ? customClient : getRedisClient();
+    for (const token of tokenList) {
+      const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+      if (redis && typeof (redis as { del?: (k: string) => Promise<unknown> }).del === "function") {
+        await (redis as { del: (k: string) => Promise<unknown> }).del(`otp:proof_consumed:${tokenHash}`).catch(() => {});
+      }
+      devConsumedProofTokens.delete(tokenHash);
+    }
+  } catch {
+    // Best-effort release
+  }
+}
+
+/**
+ * When a signed-in customer completes WhatsApp OTP verification during checkout
+ * for their own empty or previously unverified profile phone, promote phone_verified = true
+ * so future logins/checkouts recognize it seamlessly without hijacking gift recipients' numbers.
+ */
+export async function syncVerifiedOrderPhone(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any,
+  params: {
+    userId: string;
+    phone: string;
+    phoneToken?: string;
+    existingProfile?: { phone_number?: string | null; phone_verified?: boolean | null } | null;
+  }
+): Promise<void> {
+  const { userId, phone, phoneToken, existingProfile } = params;
+  if (!userId || !phone || !phoneToken || !adminClient) return;
+
+  try {
+    const norm = normalizePhoneNumber(phone);
+    if (!norm.isValid) return;
+
+    const tokenCheck = verifyContactProofToken(phoneToken, norm.normalized, "order_phone");
+    if (!tokenCheck.valid) return;
+
+    const existingNorm = existingProfile?.phone_number
+      ? normalizePhoneNumber(existingProfile.phone_number).normalized
+      : "";
+
+    // Do not overwrite a different verified phone (e.g. ordering a gift for someone else)
+    if (existingNorm && existingProfile?.phone_verified && existingNorm !== norm.normalized) {
+      return;
+    }
+    if (existingNorm === norm.normalized && existingProfile?.phone_verified) {
+      return;
+    }
+
+    const { data: conflict } = await adminClient
+      .from("profiles")
+      .select("id, phone_verified")
+      .eq("phone_number", norm.normalized)
+      .neq("id", userId)
+      .limit(1);
+
+    if (conflict?.[0]?.phone_verified) {
+      return;
+    }
+    if (conflict?.[0] && !conflict[0].phone_verified) {
+      await adminClient
+        .from("profiles")
+        .update({ phone_number: null, phone_verified: false, phone_verified_at: null })
+        .eq("id", conflict[0].id)
+        .eq("phone_verified", false);
+    }
+
+    await adminClient
+      .from("profiles")
+      .update({
+        phone_number: norm.normalized,
+        phone_verified: true,
+        phone_verified_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", userId);
+  } catch {
+    // Non-blocking best-effort sync
+  }
+}

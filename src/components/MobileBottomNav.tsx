@@ -20,9 +20,12 @@ export default function MobileBottomNav() {
   const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      setUser(data.user);
-    });
+    const syncUser = () => {
+      supabase.auth.getUser().then(({ data }) => {
+        setUser(data.user);
+      });
+    };
+    syncUser();
 
     const {
       data: { subscription },
@@ -30,8 +33,11 @@ export default function MobileBottomNav() {
       setUser(session?.user ?? null);
     });
 
+    window.addEventListener("avsaraa-auth-changed", syncUser);
+
     return () => {
       subscription.unsubscribe();
+      window.removeEventListener("avsaraa-auth-changed", syncUser);
     };
   }, []);
 

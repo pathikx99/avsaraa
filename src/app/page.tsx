@@ -1,6 +1,7 @@
 import React from "react";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import TopDepartmentBoxes from "@/components/home/TopDepartmentBoxes";
 import HeroBanner from "@/components/home/HeroBanner";
 import ShopByOccasion from "@/components/home/ShopByOccasion";
 import PriceEdit from "@/components/home/PriceEdit";
@@ -30,6 +31,9 @@ export default async function HomePage() {
       <Header />
 
       <main style={{ flex: 1 }}>
+        {/* 1B. Top Section Quick Boxes (Women's, Men's, Perfumes, Jewelry) */}
+        <TopDepartmentBoxes />
+
         {/* 2. Hero: Arch Frame on Mobile, Cinematic Editorial on Desktop */}
         <HeroBanner />
 

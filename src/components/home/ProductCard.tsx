@@ -3,8 +3,8 @@
 import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Product } from "@/types/product";
-import { formatINR, getColorVariantPrimaryImage, resolveProductImage } from "@/lib/productUtils";
+import { OFFER_BADGE_OPTIONS, Product } from "@/types/product";
+import { formatBoughtCount, formatINR, getColorVariantPrimaryImage, resolveProductImage } from "@/lib/productUtils";
 import { HeartIcon, EyeIcon } from "@/components/Icons";
 import { useWishlist } from "@/context/WishlistContext";
 
@@ -52,6 +52,13 @@ export default function ProductCard({
       : product.discount_percent || 0;
 
   const isOutOfStock = product.stock_count === 0;
+  const offerBadge = (product.occasion_tags || []).find((tag) =>
+    (OFFER_BADGE_OPTIONS as readonly string[]).includes(tag)
+  );
+  const ratingAvg = typeof product.rating_avg === "number" ? product.rating_avg : 0;
+  const ratingCount = typeof product.rating_count === "number" ? product.rating_count : 0;
+  const totalBought = Math.max(Number(product.total_bought) || 0, Number(product.sales_count) || 0);
+  const boughtLabel = formatBoughtCount(totalBought);
 
   return (
     <article
@@ -163,7 +170,7 @@ export default function ProductCard({
             }}
           >
             <span style={{ fontSize: "8px" }}>✦</span>
-            <span>{isOutOfStock ? "Sold Out" : badge || product.category}</span>
+            <span>{isOutOfStock ? "Sold Out" : badge || offerBadge || product.category}</span>
           </div>
         )}
 
@@ -203,6 +210,45 @@ export default function ProductCard({
         >
           <HeartIcon size={17} fill={isFavorited ? "currentColor" : "none"} stroke="currentColor" />
         </button>
+
+        {/* Bottom-Left Myntra-Style Rating Pill */}
+        {ratingCount > 0 && ratingAvg > 0 && (
+          <div
+            aria-label={`Rated ${ratingAvg.toFixed(1)} out of 5 from ${ratingCount} ratings`}
+            style={{
+              position: "absolute",
+              bottom: "10px",
+              left: "10px",
+              maxWidth: onQuickView ? "calc(100% - 64px)" : "calc(100% - 20px)",
+              backgroundColor: "rgba(250, 247, 242, 0.94)",
+              backdropFilter: "blur(8px)",
+              WebkitBackdropFilter: "blur(8px)",
+              border: "1px solid rgba(197, 160, 89, 0.45)",
+              borderRadius: "8px",
+              padding: "3px 8px",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              fontSize: "11px",
+              fontWeight: 700,
+              color: "#261B13",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.12)",
+              zIndex: 2,
+              pointerEvents: "none",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+            }}
+          >
+            <span>{ratingAvg.toFixed(1)}</span>
+            <span style={{ color: "#1E5E3A", fontSize: "11px", lineHeight: 1 }}>★</span>
+            <span style={{ color: "#CFBEAD", fontWeight: 400 }}>|</span>
+            <span style={{ fontWeight: 600, color: "#5A4535", fontSize: "10.5px" }}>
+              {ratingCount >= 1000
+                ? `${(ratingCount / 1000).toFixed(1).replace(/\.0$/, "")}k`
+                : ratingCount}
+            </span>
+          </div>
+        )}
 
         {/* Quick View Trigger (Desktop pill + Touch-friendly Mobile icon) */}
         {onQuickView && (
@@ -354,13 +400,31 @@ export default function ProductCard({
             style={{
               fontSize: "11px",
               color: "#6A584B",
-              marginBottom: "8px",
+              marginBottom: boughtLabel ? "4px" : "8px",
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
             }}
           >
             {product.fabric}
+          </div>
+        )}
+
+        {/* Social Proof: Total Bought */}
+        {boughtLabel && (
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              fontSize: "11px",
+              fontWeight: 600,
+              color: "#1E5E3A",
+              marginBottom: "8px",
+            }}
+          >
+            <span aria-hidden="true" style={{ fontSize: "9px" }}>●</span>
+            <span>{boughtLabel} bought</span>
           </div>
         )}
 

@@ -6,7 +6,13 @@ import Image from "next/image";
 import { useCart } from "@/context/CartContext";
 import { Order } from "@/types/order";
 import { Product } from "@/types/product";
-import { formatINR, resolveProductImage } from "@/lib/productUtils";
+import {
+  formatINR,
+  resolveProductImage,
+  resolveVariantUnitPrice,
+  resolveVariantStock,
+  getColorVariantPrimaryImage,
+} from "@/lib/productUtils";
 import {
   ShoppingBagIcon,
   DeliveryVanIcon,
@@ -19,6 +25,7 @@ interface OrdersAccountTabProps {
   orders: Order[];
   loadingOrders: boolean;
   onOrdersUpdate: (orders: Order[]) => void;
+  onRefreshOrders?: () => Promise<void> | void;
   showToast: (message: string) => void;
 }
 
@@ -26,12 +33,15 @@ export default function OrdersAccountTab({
   orders,
   loadingOrders,
   onOrdersUpdate,
+  onRefreshOrders,
   showToast,
 }: OrdersAccountTabProps) {
   const { addToCart } = useCart();
 
   // Exchange Portal State
   const [selectedExchangeOrder, setSelectedExchangeOrder] = useState<Order | null>(null);
+  const [exchangeMode, setExchangeMode] = useState<"same" | "different">("same");
+  const [exchangeReplacementProductId, setExchangeReplacementProductId] = useState("");
   const [exchangeItemIndex, setExchangeItemIndex] = useState(0);
   const [exchangeReason, setExchangeReason] = useState("Size too small (Need larger size)");
   const [exchangeColor, setExchangeColor] = useState("");
@@ -43,8 +53,54 @@ export default function OrdersAccountTab({
   const [submittingExchange, setSubmittingExchange] = useState(false);
   const [now] = useState(() => Date.now());
 
+  // Cancel Order State
+  const [selectedCancelOrder, setSelectedCancelOrder] = useState<Order | null>(null);
+  const [cancelReason, setCancelReason] = useState("Changed my mind");
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+
+  // Edit Shipping Address State
+  const [selectedEditOrder, setSelectedEditOrder] = useState<Order | null>(null);
+  const [editRecipientName, setEditRecipientName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editAddressLine1, setEditAddressLine1] = useState("");
+  const [editAddressLine2, setEditAddressLine2] = useState("");
+  const [editLandmark, setEditLandmark] = useState("");
+  const [editCity, setEditCity] = useState("");
+  const [editState, setEditState] = useState("");
+  const [editPostalCode, setEditPostalCode] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editReason, setEditReason] = useState("Updated delivery instructions or address");
+  const [savingEditOrder, setSavingEditOrder] = useState(false);
+  const [editPhoneOtpSent, setEditPhoneOtpSent] = useState(false);
+  const [editPhoneOtpCode, setEditPhoneOtpCode] = useState("");
+  const [editPhoneToken, setEditPhoneToken] = useState("");
+  const [editPhoneVerifiedDigits, setEditPhoneVerifiedDigits] = useState("");
+  const [sendingEditOtp, setSendingEditOtp] = useState(false);
+  const [verifyingEditOtp, setVerifyingEditOtp] = useState(false);
+
+  const loadCatalogProducts = async (): Promise<Product[]> => {
+    if (exchangeCatalogProducts.length > 0) return exchangeCatalogProducts;
+    setLoadingExchangeCatalog(true);
+    try {
+      const res = await fetch("/api/products");
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.products)) {
+        const prods = data.products as Product[];
+        setExchangeCatalogProducts(prods);
+        return prods;
+      }
+    } catch {
+      // ignore; fallback behavior still works
+    } finally {
+      setLoadingExchangeCatalog(false);
+    }
+    return [];
+  };
+
   const openExchangeModal = async (order: Order) => {
     setSelectedExchangeOrder(order);
+    setExchangeMode("same");
+    setExchangeReplacementProductId("");
     setExchangeItemIndex(0);
     setExchangeReason("Size too small (Need larger size)");
     const firstItem = order.order_items?.[0];
@@ -53,24 +109,73 @@ export default function OrdersAccountTab({
     setExchangeReplacement("");
     setExchangeDetails("");
 
-    if (exchangeCatalogProducts.length === 0) {
-      setLoadingExchangeCatalog(true);
-      try {
-        const res = await fetch("/api/products");
-        const data = await res.json();
-        if (data?.success && Array.isArray(data.products)) {
-          setExchangeCatalogProducts(data.products as Product[]);
-        }
-      } catch {
-        // ignore; user can still type replacement colour/size manually
-      } finally {
-        setLoadingExchangeCatalog(false);
-      }
-    }
+    await loadCatalogProducts();
   };
 
-  // Reorder state
+  const openEditAddressModal = (order: Order) => {
+    const snap = order.shipping_address_snapshot;
+    setSelectedEditOrder(order);
+    setEditRecipientName(snap?.recipient_name || "");
+    setEditPhone(snap?.phone_number || "");
+    setEditAddressLine1(snap?.address_line1 || "");
+    setEditAddressLine2(snap?.address_line2 || "");
+    setEditLandmark(snap?.landmark || "");
+    setEditCity(snap?.city || "");
+    setEditState(snap?.state || "");
+    setEditPostalCode(snap?.postal_code || "");
+    setEditNotes(order.notes || "");
+    setEditReason("Updated delivery address");
+    setEditPhoneOtpSent(false);
+    setEditPhoneOtpCode("");
+    setEditPhoneToken("");
+    setEditPhoneVerifiedDigits("");
+  };
+
+  // Reorder & Claim Guest Order state
   const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
+  const [showClaimBox, setShowClaimBox] = useState(false);
+  const [claimOrderNumber, setClaimOrderNumber] = useState("");
+  const [claimingOrder, setClaimingOrder] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+
+  const handleClaimOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNum = claimOrderNumber.trim().toUpperCase();
+    if (!cleanNum) {
+      setClaimError("Please enter your Order Number (e.g. AVS-20261216-XXXX).");
+      return;
+    }
+    setClaimingOrder(true);
+    setClaimError(null);
+    try {
+      const res = await fetch("/api/customer/claim-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderNumber: cleanNum }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setClaimError(data.error || "Could not link order to your account.");
+        return;
+      }
+      if (data.order) {
+        const claimed = data.order as Order;
+        if (!orders.some((o) => o.id === claimed.id)) {
+          onOrdersUpdate([claimed, ...orders]);
+        }
+      }
+      if (onRefreshOrders) {
+        await onRefreshOrders();
+      }
+      setClaimOrderNumber("");
+      setShowClaimBox(false);
+      showToast(data.message || "Guest order linked to your account!");
+    } catch {
+      setClaimError("Network error while claiming order.");
+    } finally {
+      setClaimingOrder(false);
+    }
+  };
 
   const handleSubmitExchange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,6 +191,11 @@ export default function OrdersAccountTab({
       return;
     }
 
+    if (exchangeMode === "different" && !exchangeReplacementProductId) {
+      showToast("Please select a replacement piece.");
+      return;
+    }
+
     setSubmittingExchange(true);
     try {
       const res = await fetch(`/api/orders/${selectedExchangeOrder.id}/exchange`, {
@@ -94,6 +204,7 @@ export default function OrdersAccountTab({
         body: JSON.stringify({
           item_id: targetItem?.id,
           reason: exchangeReason,
+          requested_product_id: exchangeMode === "different" ? exchangeReplacementProductId : undefined,
           requested_color: exchangeColor.trim() || undefined,
           requested_size: exchangeSize.trim() || undefined,
           requested_replacement: replacementSummary,
@@ -119,8 +230,16 @@ export default function OrdersAccountTab({
         )
       );
 
-      showToast("7-Day Exchange request sent for admin approval.");
+      if (data.storeCredit?.code) {
+        showToast(
+          `7-Day Exchange requested! Store credit ${data.storeCredit.code} (₹${Number(data.storeCredit.amount || 0).toLocaleString("en-IN")}) issued.`
+        );
+      } else {
+        showToast("7-Day Exchange request sent for admin approval.");
+      }
       setSelectedExchangeOrder(null);
+      setExchangeMode("same");
+      setExchangeReplacementProductId("");
       setExchangeReplacement("");
       setExchangeDetails("");
     } catch (err: unknown) {
@@ -128,6 +247,179 @@ export default function OrdersAccountTab({
       showToast(msg);
     } finally {
       setSubmittingExchange(false);
+    }
+  };
+
+  const handleConfirmCancelOrder = async () => {
+    if (!selectedCancelOrder) return;
+    setCancellingOrder(true);
+    try {
+      const res = await fetch(`/api/orders/${selectedCancelOrder.id}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: cancelReason }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Could not cancel order.");
+      }
+      onOrdersUpdate(
+        orders.map((ord) =>
+          ord.id === selectedCancelOrder.id
+            ? {
+                ...ord,
+                order_status: "Cancelled",
+                notes: data.order?.notes || ord.notes,
+              }
+            : ord
+        )
+      );
+      if (onRefreshOrders) {
+        await onRefreshOrders();
+      }
+      showToast(data.message || "Order cancelled successfully.");
+      setSelectedCancelOrder(null);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to cancel order.");
+    } finally {
+      setCancellingOrder(false);
+    }
+  };
+
+  const handleSendEditPhoneOtp = async () => {
+    if (!editPhone.trim()) {
+      showToast("Please enter a valid mobile number first.");
+      return;
+    }
+    setSendingEditOtp(true);
+    try {
+      const res = await fetch("/api/auth/otp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contact: editPhone.trim(), channel: "whatsapp" }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Could not send WhatsApp OTP.");
+      }
+      setEditPhoneOtpSent(true);
+      showToast("WhatsApp OTP sent to your new phone number.");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to send OTP.");
+    } finally {
+      setSendingEditOtp(false);
+    }
+  };
+
+  const handleVerifyEditPhoneOtp = async () => {
+    if (!editPhoneOtpCode.trim()) {
+      showToast("Enter the 6-digit OTP sent to your new number.");
+      return;
+    }
+    setVerifyingEditOtp(true);
+    try {
+      const res = await fetch("/api/auth/otp/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contact: editPhone.trim(),
+          otp: editPhoneOtpCode.trim(),
+          purpose: "order_phone",
+        }),
+      });
+      const data = await res.json();
+      const verifiedToken = data.verificationToken || data.token;
+      if (!res.ok || !data.success || !verifiedToken) {
+        throw new Error(data.error || "Invalid or expired OTP.");
+      }
+      const digits = editPhone.replace(/\D/g, "").slice(-10);
+      setEditPhoneToken(verifiedToken);
+      setEditPhoneVerifiedDigits(digits);
+      showToast("New phone number verified.");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to verify OTP.");
+    } finally {
+      setVerifyingEditOtp(false);
+    }
+  };
+
+  const handleSaveEditOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEditOrder) return;
+
+    if (!/^[1-9][0-9]{5}$/.test(editPostalCode.trim())) {
+      showToast("Please enter a valid 6-digit Indian PIN code.");
+      return;
+    }
+
+    const origDigits = String(selectedEditOrder.shipping_address_snapshot?.phone_number || "")
+      .replace(/\D/g, "")
+      .slice(-10);
+    const nextDigits = editPhone.replace(/\D/g, "").slice(-10);
+    const phoneChanged = Boolean(origDigits && nextDigits !== origDigits);
+    if (phoneChanged && (!editPhoneToken || editPhoneVerifiedDigits !== nextDigits)) {
+      showToast("Please verify your new phone number with WhatsApp OTP before saving.");
+      return;
+    }
+
+    setSavingEditOrder(true);
+    try {
+      const res = await fetch(`/api/orders/${selectedEditOrder.id}/edit`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: editReason.trim() || "Customer address update",
+          notes: editNotes.trim() || null,
+          phone_token: phoneChanged ? editPhoneToken : undefined,
+          shipping_address_snapshot: {
+            ...selectedEditOrder.shipping_address_snapshot,
+            recipient_name: editRecipientName.trim(),
+            phone_number: editPhone.trim(),
+            address_line1: editAddressLine1.trim(),
+            address_line2: editAddressLine2.trim() || null,
+            landmark: editLandmark.trim() || null,
+            city: editCity.trim(),
+            state: editState.trim(),
+            postal_code: editPostalCode.trim(),
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Could not update delivery details.");
+      }
+
+      onOrdersUpdate(
+        orders.map((ord) =>
+          ord.id === selectedEditOrder.id
+            ? {
+                ...ord,
+                notes: data.order?.notes ?? editNotes.trim(),
+                shipping_address_snapshot:
+                  data.order?.shipping_address_snapshot ?? {
+                    ...ord.shipping_address_snapshot,
+                    recipient_name: editRecipientName.trim(),
+                    phone_number: editPhone.trim(),
+                    address_line1: editAddressLine1.trim(),
+                    address_line2: editAddressLine2.trim() || null,
+                    landmark: editLandmark.trim() || null,
+                    city: editCity.trim(),
+                    state: editState.trim(),
+                    postal_code: editPostalCode.trim(),
+                  },
+              }
+            : ord
+        )
+      );
+      if (onRefreshOrders) {
+        await onRefreshOrders();
+      }
+      showToast("Delivery address updated successfully.");
+      setSelectedEditOrder(null);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to update order.");
+    } finally {
+      setSavingEditOrder(false);
     }
   };
 
@@ -150,43 +442,88 @@ export default function OrdersAccountTab({
         return;
       }
 
-      const validItems = items.filter((item) => Boolean(item.product_id && item.product_id.trim()));
-      if (validItems.length === 0) {
-        showToast("Sorry, the items from this order are no longer in our catalog.");
-        return;
-      }
+      const catalog = await loadCatalogProducts();
+      const catalogMap = new Map(catalog.map((p) => [p.id, p]));
 
-      const success = validItems.every((item) => {
-        const sizeLabel = item.size && item.size !== "Standard Size" ? item.size : "";
+      let addedCount = 0;
+      let skippedCount = 0;
+
+      for (const item of items) {
+        const productId = item.product_id?.trim();
+        if (!productId) {
+          skippedCount += 1;
+          continue;
+        }
+        const liveProd = catalogMap.get(productId);
+        if (!liveProd && catalog.length > 0) {
+          skippedCount += 1;
+          continue;
+        }
+
+        const sizeLabel =
+          item.size && item.size !== "Standard Size" && item.size !== "Standard" ? item.size : "";
         const colorLabel = item.color && item.color !== "Default" ? item.color : "";
         const variantSuffix = [sizeLabel, colorLabel].filter(Boolean).join(" · ");
+        const baseName = liveProd?.name || item.product_name;
         const fullName =
-          variantSuffix && !item.product_name.includes(`· ${sizeLabel}`)
-            ? `${item.product_name} · ${variantSuffix}`
-            : item.product_name;
+          variantSuffix && !baseName.includes(`· ${sizeLabel || colorLabel}`)
+            ? `${baseName} · ${variantSuffix}`
+            : baseName;
 
-        return addToCart(
-          {
-            id: item.product_id || "",
-            name: fullName,
-            price: item.unit_price,
-            image_url: item.image_url,
-            category: "Occasion Wear",
-            description: "",
-            color_variants: colorLabel ? [{ name: colorLabel, hex: "#261B13", image_url: item.image_url }] : [],
-            available_sizes: [item.size || "Standard Size"],
-            stock_count: 10,
-          } as Product,
-          item.quantity
+        const liveStock = liveProd
+          ? resolveVariantStock(liveProd, colorLabel || undefined, sizeLabel || undefined)
+          : null;
+        if (liveProd && !liveProd.pre_order && liveStock !== null && liveStock <= 0) {
+          skippedCount += 1;
+          continue;
+        }
+
+        const unitPrice = liveProd
+          ? resolveVariantUnitPrice(liveProd, colorLabel || undefined, sizeLabel || undefined)
+          : item.unit_price;
+        const matchedColorVar = liveProd?.color_variants?.find(
+          (cv) => colorLabel && cv.name.toLowerCase() === colorLabel.toLowerCase()
         );
-      });
+        const liveImage = resolveProductImage(
+          getColorVariantPrimaryImage(matchedColorVar) || liveProd?.image_url || item.image_url
+        );
 
-      if (success) {
-        const skippedCount = items.length - validItems.length;
+        const maxQty =
+          liveProd?.pre_order || liveStock === null
+            ? item.quantity
+            : Math.min(item.quantity, liveStock);
+
+        const ok = addToCart(
+          {
+            ...(liveProd || {}),
+            id: productId,
+            name: fullName,
+            price: unitPrice,
+            image_url: liveImage,
+            category: liveProd?.category || "Occasion Wear",
+            description: liveProd?.description || "",
+            color_variants:
+              liveProd?.color_variants ||
+              (colorLabel ? [{ name: colorLabel, hex: "#261B13", image_url: liveImage }] : []),
+            available_sizes: liveProd?.available_sizes || [item.size || "Standard Size"],
+            stock_count: liveStock ?? liveProd?.stock_count ?? 10,
+            selectedSize: item.size || "Standard Size",
+            selectedColor: colorLabel || undefined,
+            tailoredBlouse: item.tailored_blouse,
+          } as Product,
+          Math.max(1, maxQty)
+        );
+        if (ok) addedCount += 1;
+        else skippedCount += 1;
+      }
+
+      if (addedCount === 0) {
+        showToast("Sorry, items from this order are currently sold out or discontinued.");
+      } else {
         showToast(
           skippedCount > 0
-            ? `Added ${validItems.length} item(s) to your bag (${skippedCount} discontinued item skipped).`
-            : `Added ${validItems.length} item(s) from order ${order.order_number} to your bag.`
+            ? `Added ${addedCount} available item(s) to your bag (${skippedCount} sold-out/discontinued skipped).`
+            : `Added ${addedCount} item(s) from order ${order.order_number} to your bag.`
         );
       }
     } catch (err: unknown) {
@@ -199,7 +536,7 @@ export default function OrdersAccountTab({
 
   return (
     <div className="fade-in-up">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "16px" }}>
         <div>
           <span style={{ fontSize: "11px", color: "#866951", fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", display: "block" }}>
             PURCHASE HISTORY
@@ -209,14 +546,77 @@ export default function OrdersAccountTab({
           </h3>
         </div>
 
-        <Link
-          href="/"
-          className="avsaraa-btn-outline"
-          style={{ height: "36px", padding: "0 16px", fontSize: "12px", width: "auto" }}
-        >
-          Explore Collection
-        </Link>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={() => {
+              setShowClaimBox((prev) => !prev);
+              setClaimError(null);
+            }}
+            className="avsaraa-btn-outline"
+            style={{ height: "36px", padding: "0 14px", fontSize: "12px", width: "auto" }}
+          >
+            {showClaimBox ? "Close" : "+ Link Guest Order"}
+          </button>
+
+          <Link
+            href="/"
+            className="avsaraa-btn-outline"
+            style={{ height: "36px", padding: "0 16px", fontSize: "12px", width: "auto" }}
+          >
+            Explore Collection
+          </Link>
+        </div>
       </div>
+
+      {showClaimBox && (
+        <form
+          onSubmit={handleClaimOrder}
+          style={{
+            backgroundColor: "#FFFFFF",
+            border: "1px solid #DFD0C2",
+            borderRadius: "14px",
+            padding: "14px 16px",
+            marginBottom: "16px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+          }}
+        >
+          <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#261B13" }}>
+            Placed an order as a guest before signing in? Enter the Order Number to add it here.
+          </div>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <input
+              type="text"
+              placeholder="Order Number (e.g. AVS-20261216-1234)"
+              value={claimOrderNumber}
+              onChange={(e) => setClaimOrderNumber(e.target.value)}
+              style={{
+                flex: 1,
+                minWidth: "210px",
+                height: "40px",
+                padding: "0 12px",
+                borderRadius: "8px",
+                border: "1px solid #CFBEAD",
+                fontSize: "13px",
+                backgroundColor: "#FAF7F2",
+              }}
+            />
+            <button
+              type="submit"
+              disabled={claimingOrder}
+              className="avsaraa-btn-primary"
+              style={{ height: "40px", padding: "0 18px", fontSize: "12px", width: "auto" }}
+            >
+              {claimingOrder ? "Linking..." : "Link Order"}
+            </button>
+          </div>
+          {claimError && (
+            <p style={{ margin: 0, fontSize: "12px", color: "#9A2226" }}>{claimError}</p>
+          )}
+        </form>
+      )}
 
       {loadingOrders ? (
         <div
@@ -312,12 +712,19 @@ export default function OrdersAccountTab({
               delivered_at?: string;
             }) | undefined;
             const deliveryTimestamp = new Date(
-              snapWithDelivery?.delivered_at || order.updated_at || order.created_at
+              snapWithDelivery?.delivered_at ||
+              (order as Order & { delivered_at?: string | null }).delivered_at ||
+              order.updated_at ||
+              order.created_at
             ).getTime();
             const daysSinceDelivery = (now - deliveryTimestamp) / (1000 * 60 * 60 * 24);
             const canRequestExchange =
               order.order_status === "Delivered" &&
               daysSinceDelivery <= 7;
+            const isCancellableWindow = ["Pending", "Confirmed", "Processing"].includes(order.order_status);
+            const canCancelOrder = isCancellableWindow && order.payment_status !== "Paid";
+            const isPrepaidUnshipped = isCancellableWindow && order.payment_status === "Paid";
+            const canEditAddress = ["Pending", "Confirmed"].includes(order.order_status);
 
             return (
               <div
@@ -587,6 +994,69 @@ export default function OrdersAccountTab({
                       )}
                     </button>
 
+                    {canEditAddress && (
+                      <button
+                        type="button"
+                        onClick={() => openEditAddressModal(order)}
+                        style={{
+                          height: "36px",
+                          padding: "0 14px",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          borderRadius: "18px",
+                          border: "1px solid #C8B49B",
+                          backgroundColor: "#FFFFFF",
+                          color: "#261B13",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Edit Address
+                      </button>
+                    )}
+
+                    {canCancelOrder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCancelOrder(order);
+                          setCancelReason("Changed my mind");
+                        }}
+                        style={{
+                          height: "36px",
+                          padding: "0 14px",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          borderRadius: "18px",
+                          border: "1px solid #E4B4B8",
+                          backgroundColor: "rgba(220, 53, 69, 0.06)",
+                          color: "#B42318",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Cancel Order
+                      </button>
+                    )}
+
+                    {isPrepaidUnshipped && (
+                      <span
+                        title="Prepaid orders are non-refundable and eligible for 7-day exchange upon delivery."
+                        style={{
+                          height: "36px",
+                          padding: "0 12px",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          borderRadius: "18px",
+                          border: "1px solid #E8DED3",
+                          backgroundColor: "#FAF7F2",
+                          color: "#866951",
+                          display: "inline-flex",
+                          alignItems: "center",
+                        }}
+                      >
+                        Exchange Only (Prepaid)
+                      </span>
+                    )}
+
                     {canRequestExchange && (
                       <button
                         type="button"
@@ -622,9 +1092,19 @@ export default function OrdersAccountTab({
       {selectedExchangeOrder && (() => {
         const orderItems = selectedExchangeOrder.order_items || [];
         const selectedItem = orderItems[exchangeItemIndex] || orderItems[0];
-        const matchedCatalogProduct = selectedItem?.product_id
-          ? exchangeCatalogProducts.find((p) => p.id === selectedItem.product_id)
-          : undefined;
+        const paidUnitPrice = Number(selectedItem?.unit_price || 0);
+        const eligibleDifferentProducts = exchangeCatalogProducts.filter(
+          (p) =>
+            p.id !== selectedItem?.product_id &&
+            Number(p.price) > 0 &&
+            Number(p.price) <= paidUnitPrice
+        );
+        const matchedCatalogProduct =
+          exchangeMode === "different"
+            ? exchangeCatalogProducts.find((p) => p.id === exchangeReplacementProductId)
+            : selectedItem?.product_id
+            ? exchangeCatalogProducts.find((p) => p.id === selectedItem.product_id)
+            : undefined;
         const catalogColors = matchedCatalogProduct?.color_variants || [];
         const activeCatalogColor = catalogColors.find(
           (c) => c.name.toLowerCase() === exchangeColor.toLowerCase()
@@ -636,6 +1116,19 @@ export default function OrdersAccountTab({
                 size: sz,
                 stock: matchedCatalogProduct?.size_inventory?.[sz] ?? matchedCatalogProduct?.stock_count ?? 5,
               }));
+        const replacementUnitPrice = matchedCatalogProduct
+          ? resolveVariantUnitPrice(matchedCatalogProduct, exchangeColor, exchangeSize)
+          : paidUnitPrice;
+        const exceedsPaidValue =
+          exchangeMode === "different" &&
+          Boolean(matchedCatalogProduct) &&
+          replacementUnitPrice > paidUnitPrice;
+        const storeCreditPerUnit =
+          exchangeMode === "different" &&
+          Boolean(matchedCatalogProduct) &&
+          replacementUnitPrice < paidUnitPrice
+            ? paidUnitPrice - replacementUnitPrice
+            : 0;
 
         return (
           <div
@@ -701,6 +1194,115 @@ export default function OrdersAccountTab({
               </p>
 
               <form onSubmit={handleSubmitExchange} style={{ display: "flex", flexDirection: "column", gap: "15px" }}>
+                {/* Exchange Type Toggle: Same Piece vs Different Design (Equal or Lower Value) */}
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
+                    Replacement Option
+                  </label>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExchangeMode("same");
+                        setExchangeReplacementProductId("");
+                        setExchangeColor(selectedItem?.color || "");
+                        setExchangeSize(selectedItem?.size || "");
+                      }}
+                      style={{
+                        padding: "9px 10px",
+                        borderRadius: "10px",
+                        border: exchangeMode === "same" ? "2px solid #261B13" : "1px solid #D6C7B7",
+                        backgroundColor: exchangeMode === "same" ? "#261B13" : "#FAF7F2",
+                        color: exchangeMode === "same" ? "#FAF7F2" : "#261B13",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Same Piece (Size / Colour)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExchangeMode("different");
+                        const firstAlt = eligibleDifferentProducts[0];
+                        if (firstAlt) {
+                          setExchangeReplacementProductId(firstAlt.id);
+                          const firstCol = firstAlt.color_variants?.[0];
+                          setExchangeColor(firstCol?.name || "");
+                          setExchangeSize(
+                            firstCol?.sizes?.find((s) => s.stock > 0)?.size ||
+                              firstAlt.available_sizes?.[0] ||
+                              "Standard"
+                          );
+                        } else {
+                          setExchangeReplacementProductId("");
+                          setExchangeColor("");
+                          setExchangeSize("");
+                        }
+                      }}
+                      style={{
+                        padding: "9px 10px",
+                        borderRadius: "10px",
+                        border: exchangeMode === "different" ? "2px solid #261B13" : "1px solid #D6C7B7",
+                        backgroundColor: exchangeMode === "different" ? "#261B13" : "#FAF7F2",
+                        color: exchangeMode === "different" ? "#FAF7F2" : "#261B13",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Different Design (≤ ₹{paidUnitPrice.toLocaleString("en-IN")})
+                    </button>
+                  </div>
+                </div>
+
+                {exchangeMode === "different" && (
+                  <div>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
+                      Select Replacement Piece (Equal or Lower Price) *
+                    </label>
+                    {eligibleDifferentProducts.length > 0 ? (
+                      <select
+                        required
+                        value={exchangeReplacementProductId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setExchangeReplacementProductId(nextId);
+                          const prod = eligibleDifferentProducts.find((p) => p.id === nextId);
+                          const firstCol = prod?.color_variants?.[0];
+                          setExchangeColor(firstCol?.name || "");
+                          setExchangeSize(
+                            firstCol?.sizes?.find((s) => s.stock > 0)?.size ||
+                              prod?.available_sizes?.[0] ||
+                              "Standard"
+                          );
+                        }}
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          borderRadius: "8px",
+                          border: "1px solid #D6C7B7",
+                          backgroundColor: "#FAF7F2",
+                          fontSize: "13px",
+                          color: "#261B13",
+                        }}
+                      >
+                        <option value="">Select an equal or lower priced design...</option>
+                        {eligibleDifferentProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — ₹{Number(p.price).toLocaleString("en-IN")}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div style={{ padding: "10px 12px", borderRadius: "8px", backgroundColor: "#FFF7ED", border: "1px solid #FED7AA", fontSize: "12px", color: "#9A3412" }}>
+                        No other catalog pieces priced at or below ₹{paidUnitPrice.toLocaleString("en-IN")} are currently available. Please switch to Same Piece exchange.
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {orderItems.length > 1 && (
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
@@ -860,6 +1462,39 @@ export default function OrdersAccountTab({
                   </div>
                 )}
 
+                {storeCreditPerUnit > 0 && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      backgroundColor: "#FBF7F1",
+                      border: "1px solid #DFCEB9",
+                      fontSize: "12px",
+                      color: "#6C4E37",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <strong>AVSARAA Store Credit Notice:</strong> Your selected replacement costs{" "}
+                    <strong>{formatINR(storeCreditPerUnit)}</strong> less per item. An automatic AVSARAA Store Credit gift card for{" "}
+                    <strong>{formatINR(storeCreditPerUnit * (selectedItem?.quantity || 1))}</strong> will be emailed &amp; WhatsApped (no cash or bank refunds).
+                  </div>
+                )}
+
+                {exceedsPaidValue && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      backgroundColor: "#FEF2F2",
+                      border: "1px solid #FECACA",
+                      fontSize: "12px",
+                      color: "#991B1B",
+                    }}
+                  >
+                    Selected variant ({formatINR(replacementUnitPrice)}) exceeds original paid unit price ({formatINR(paidUnitPrice)}). Direct exchanges only support equal or lower priced items.
+                  </div>
+                )}
+
                 <div>
                   <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
                     Additional Notes (Optional)
@@ -904,14 +1539,14 @@ export default function OrdersAccountTab({
 
                   <button
                     type="submit"
-                    disabled={submittingExchange}
+                    disabled={submittingExchange || exceedsPaidValue}
                     className="avsaraa-btn-primary"
                     style={{
                       height: "40px",
                       padding: "0 22px",
                       fontSize: "13px",
-                      opacity: submittingExchange ? 0.7 : 1,
-                      cursor: submittingExchange ? "not-allowed" : "pointer",
+                      opacity: submittingExchange || exceedsPaidValue ? 0.6 : 1,
+                      cursor: submittingExchange || exceedsPaidValue ? "not-allowed" : "pointer",
                     }}
                   >
                     {submittingExchange ? (
@@ -922,6 +1557,370 @@ export default function OrdersAccountTab({
                     ) : (
                       "Submit Exchange Request"
                     )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Cancel Unpaid / COD Order Modal */}
+      {selectedCancelOrder && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(38, 27, 19, 0.65)",
+            backdropFilter: "blur(6px)",
+            WebkitBackdropFilter: "blur(6px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: "16px",
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: "#FFFFFF",
+              borderRadius: "20px",
+              maxWidth: "460px",
+              width: "100%",
+              padding: "26px 24px",
+              boxShadow: "0 20px 40px rgba(38, 27, 19, 0.2)",
+              border: "1px solid #E8DED3",
+              position: "relative",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedCancelOrder(null)}
+              style={{
+                position: "absolute",
+                top: "18px",
+                right: "18px",
+                background: "none",
+                border: "none",
+                cursor: "pointer",
+                color: "#8E7D70",
+              }}
+            >
+              <CloseIcon size={20} />
+            </button>
+            <h3 style={{ fontFamily: "var(--font-serif)", fontSize: "20px", color: "#261B13", margin: "0 0 8px" }}>
+              Cancel Order {selectedCancelOrder.order_number}?
+            </h3>
+            <p style={{ fontSize: "13px", color: "#6E5B4E", lineHeight: 1.5, margin: "0 0 16px" }}>
+              Reserved inventory, coupons, and gift card / wallet balances will be restored automatically.
+            </p>
+            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
+              Cancellation Reason
+            </label>
+            <select
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              style={{
+                width: "100%",
+                padding: "10px 12px",
+                borderRadius: "8px",
+                border: "1px solid #D6C7B7",
+                backgroundColor: "#FAF7F2",
+                fontSize: "13px",
+                color: "#261B13",
+                marginBottom: "18px",
+              }}
+            >
+              <option value="Changed my mind">Changed my mind</option>
+              <option value="Ordered wrong size or colour">Ordered wrong size or colour</option>
+              <option value="Need to update shipping address">Need to update shipping address</option>
+              <option value="Delivery timeline longer than needed">Delivery timeline longer than needed</option>
+            </select>
+            <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setSelectedCancelOrder(null)}
+                style={{
+                  height: "38px",
+                  padding: "0 16px",
+                  borderRadius: "19px",
+                  border: "1px solid #D6C7B7",
+                  backgroundColor: "transparent",
+                  color: "#6E5B4E",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Keep Order
+              </button>
+              <button
+                type="button"
+                disabled={cancellingOrder}
+                onClick={() => void handleConfirmCancelOrder()}
+                style={{
+                  height: "38px",
+                  padding: "0 18px",
+                  borderRadius: "19px",
+                  border: "none",
+                  backgroundColor: "#B42318",
+                  color: "#FFFFFF",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  cursor: cancellingOrder ? "not-allowed" : "pointer",
+                  opacity: cancellingOrder ? 0.7 : 1,
+                }}
+              >
+                {cancellingOrder ? "Cancelling..." : "Confirm Cancel"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Delivery Address Modal */}
+      {selectedEditOrder && (() => {
+        const origPhoneDigits = String(selectedEditOrder.shipping_address_snapshot?.phone_number || "")
+          .replace(/\D/g, "")
+          .slice(-10);
+        const nextPhoneDigits = editPhone.replace(/\D/g, "").slice(-10);
+        const phoneNumberChanged = Boolean(origPhoneDigits && nextPhoneDigits !== origPhoneDigits);
+        const phoneVerifiedForNext = Boolean(editPhoneToken && editPhoneVerifiedDigits === nextPhoneDigits);
+
+        return (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              backgroundColor: "rgba(38, 27, 19, 0.65)",
+              backdropFilter: "blur(6px)",
+              WebkitBackdropFilter: "blur(6px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 1000,
+              padding: "16px",
+            }}
+          >
+            <div
+              style={{
+                backgroundColor: "#FFFFFF",
+                borderRadius: "20px",
+                maxWidth: "560px",
+                width: "100%",
+                maxHeight: "90vh",
+                overflowY: "auto",
+                padding: "26px 24px",
+                boxShadow: "0 20px 40px rgba(38, 27, 19, 0.2)",
+                border: "1px solid #E8DED3",
+                position: "relative",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedEditOrder(null)}
+                style={{
+                  position: "absolute",
+                  top: "18px",
+                  right: "18px",
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  color: "#8E7D70",
+                }}
+              >
+                <CloseIcon size={20} />
+              </button>
+              <h3 style={{ fontFamily: "var(--font-serif)", fontSize: "20px", color: "#261B13", margin: "0 0 6px" }}>
+                Edit Delivery Details · {selectedEditOrder.order_number}
+              </h3>
+              <p style={{ fontSize: "12.5px", color: "#6E5B4E", margin: "0 0 16px" }}>
+                Available while your order has not yet been dispatched.
+              </p>
+
+              <form onSubmit={handleSaveEditOrder} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      Recipient Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editRecipientName}
+                      onChange={(e) => setEditRecipientName(e.target.value)}
+                      style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      Mobile Number *
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={editPhone}
+                      onChange={(e) => setEditPhone(e.target.value)}
+                      style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                    />
+                  </div>
+                </div>
+
+                {phoneNumberChanged && (
+                  <div style={{ padding: "10px 12px", borderRadius: "10px", backgroundColor: phoneVerifiedForNext ? "#ECFDF5" : "#FFFBEB", border: `1px solid ${phoneVerifiedForNext ? "#A7F3D0" : "#FDE68A"}`, fontSize: "12px" }}>
+                    {phoneVerifiedForNext ? (
+                      <span style={{ color: "#065F46", fontWeight: 600 }}>New phone number verified via WhatsApp OTP.</span>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <span style={{ color: "#92400E" }}>
+                          Changing your mobile number requires WhatsApp OTP verification.
+                        </span>
+                        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                          <button
+                            type="button"
+                            disabled={sendingEditOtp}
+                            onClick={() => void handleSendEditPhoneOtp()}
+                            style={{ padding: "6px 12px", borderRadius: "8px", border: "1px solid #261B13", backgroundColor: "#261B13", color: "#FAF7F2", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+                          >
+                            {sendingEditOtp ? "Sending..." : editPhoneOtpSent ? "Resend OTP" : "Send WhatsApp OTP"}
+                          </button>
+                          {editPhoneOtpSent && (
+                            <>
+                              <input
+                                type="text"
+                                placeholder="6-digit OTP"
+                                value={editPhoneOtpCode}
+                                onChange={(e) => setEditPhoneOtpCode(e.target.value)}
+                                style={{ width: "110px", padding: "6px 8px", borderRadius: "8px", border: "1px solid #D6C7B7", fontSize: "12px" }}
+                              />
+                              <button
+                                type="button"
+                                disabled={verifyingEditOtp}
+                                onClick={() => void handleVerifyEditPhoneOtp()}
+                                style={{ padding: "6px 12px", borderRadius: "8px", border: "1px solid #866951", backgroundColor: "#FFFFFF", color: "#866951", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+                              >
+                                {verifyingEditOtp ? "Verifying..." : "Verify"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                    Address Line 1 *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editAddressLine1}
+                    onChange={(e) => setEditAddressLine1(e.target.value)}
+                    style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                  />
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      Address Line 2
+                    </label>
+                    <input
+                      type="text"
+                      value={editAddressLine2}
+                      onChange={(e) => setEditAddressLine2(e.target.value)}
+                      style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      Landmark
+                    </label>
+                    <input
+                      type="text"
+                      value={editLandmark}
+                      onChange={(e) => setEditLandmark(e.target.value)}
+                      style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 110px", gap: "10px" }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      City *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editCity}
+                      onChange={(e) => setEditCity(e.target.value)}
+                      style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      State *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editState}
+                      onChange={(e) => setEditState(e.target.value)}
+                      style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      PIN Code *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={6}
+                      value={editPostalCode}
+                      onChange={(e) => setEditPostalCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "11.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                    Order / Delivery Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="Gate code, preferred delivery time..."
+                    style={{ width: "100%", padding: "9px 10px", borderRadius: "8px", border: "1px solid #D6C7B7", backgroundColor: "#FAF7F2", fontSize: "13px" }}
+                  />
+                </div>
+
+                <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "6px" }}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEditOrder(null)}
+                    style={{ height: "38px", padding: "0 16px", borderRadius: "19px", border: "1px solid #D6C7B7", backgroundColor: "transparent", color: "#6E5B4E", fontSize: "13px", fontWeight: 600, cursor: "pointer" }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEditOrder || (phoneNumberChanged && !phoneVerifiedForNext)}
+                    className="avsaraa-btn-primary"
+                    style={{
+                      height: "38px",
+                      padding: "0 20px",
+                      fontSize: "13px",
+                      opacity: savingEditOrder || (phoneNumberChanged && !phoneVerifiedForNext) ? 0.6 : 1,
+                      cursor: savingEditOrder || (phoneNumberChanged && !phoneVerifiedForNext) ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {savingEditOrder ? "Saving..." : "Save Changes"}
                   </button>
                 </div>
               </form>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Product } from "@/types/product";
 import { supabase } from "@/lib/supabaseClient";
 import type { User } from "@supabase/supabase-js";
@@ -18,17 +18,20 @@ interface WishlistContextType {
 }
 
 const WishlistContext = createContext<WishlistContextType | undefined>(undefined);
+const GUEST_WISHLIST_KEY = "avsaraa_guest_wishlist";
 
 export function WishlistProvider({ children }: { children: React.ReactNode }) {
-  const { openAuthModal, showToast } = useCart();
+  const { showToast } = useCart();
   const [user, setUser] = useState<User | null>(null);
   const [wishlist, setWishlist] = useState<Product[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
     let isMounted = true;
 
     const handleUserWishlistLoad = async (currentUser: User | null) => {
+      const seq = ++loadSeqRef.current;
       setUser(currentUser);
       if (currentUser) {
         let existingWishlist: Product[] = [];
@@ -49,6 +52,32 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           console.warn("Could not load wishlist from storage", e);
           existingWishlist = [];
+        }
+
+        // Merge any guest wishlist items saved before sign-in
+        try {
+          const guestRaw = localStorage.getItem(GUEST_WISHLIST_KEY);
+          if (guestRaw) {
+            const guestItems = JSON.parse(guestRaw) as Product[];
+            if (Array.isArray(guestItems) && guestItems.length > 0) {
+              let mergedCount = 0;
+              guestItems.forEach((gp) => {
+                if (gp?.id && !existingWishlist.some((item) => item.id === gp.id)) {
+                  existingWishlist = [gp, ...existingWishlist];
+                  mergedCount += 1;
+                }
+              });
+              localStorage.removeItem(GUEST_WISHLIST_KEY);
+              localStorage.setItem(userKey, JSON.stringify(existingWishlist));
+              if (mergedCount > 0) {
+                showToast(`Synced ${mergedCount} wishlist item(s) to your account.`);
+              }
+            } else {
+              localStorage.removeItem(GUEST_WISHLIST_KEY);
+            }
+          }
+        } catch (e) {
+          console.warn("Guest wishlist merge note:", e);
         }
 
         // Check if there was a pending wishlist item waiting for authentication
@@ -80,7 +109,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
             .select("product_id, product_data, created_at")
             .eq("user_id", currentUser.id);
 
-          if (!dbErr && dbWishlist && isMounted) {
+          if (!dbErr && dbWishlist && isMounted && seq === loadSeqRef.current) {
             // Merge database items
             const dbProducts: Product[] = [];
             for (const row of dbWishlist) {
@@ -129,15 +158,29 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
           console.warn("Wishlist Supabase table sync notice:", syncErr);
         }
       } else {
-        setWishlist([]);
+        let guestWishlist: Product[] = [];
+        try {
+          const guestRaw = localStorage.getItem(GUEST_WISHLIST_KEY);
+          if (guestRaw) {
+            const parsed = JSON.parse(guestRaw);
+            if (Array.isArray(parsed)) guestWishlist = parsed;
+          }
+        } catch {
+          guestWishlist = [];
+        }
+        setWishlist(guestWishlist);
         setIsLoaded(true);
       }
     };
 
-    supabase.auth.getUser().then(({ data }) => {
-      if (!isMounted) return;
-      void handleUserWishlistLoad(data.user ?? null);
-    });
+    const syncUserWishlist = () => {
+      supabase.auth.getUser().then(({ data }) => {
+        if (!isMounted) return;
+        void handleUserWishlistLoad(data.user ?? null);
+      });
+    };
+
+    syncUserWishlist();
 
     const {
       data: { subscription },
@@ -146,33 +189,24 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
       void handleUserWishlistLoad(session?.user ?? null);
     });
 
+    window.addEventListener("avsaraa-auth-changed", syncUserWishlist);
+
     return () => {
       isMounted = false;
       subscription.unsubscribe();
+      window.removeEventListener("avsaraa-auth-changed", syncUserWishlist);
     };
   }, [showToast]);
 
   const isInWishlist = useCallback(
     (productId: string) => {
-      if (!user) return false;
       return wishlist.some((item) => item.id === productId);
     },
-    [wishlist, user]
+    [wishlist]
   );
 
   const toggleWishlist = useCallback(
     (product: Product): boolean => {
-      if (!user) {
-        try {
-          sessionStorage.setItem("avsaraa_pending_wishlist_product", JSON.stringify(product));
-        } catch {
-          // ignore
-        }
-        openAuthModal(product, "wishlist");
-        showToast("Please sign in to save items to your wishlist.");
-        return false;
-      }
-
       const isRemoving = wishlist.some((item) => item.id === product.id);
       const nextWishlist = isRemoving
         ? wishlist.filter((item) => item.id !== product.id)
@@ -180,69 +214,95 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
 
       setWishlist(nextWishlist);
 
-      // Side effects & toasts executed cleanly outside of React's pure state reducer
-      if (isRemoving) {
-        showToast(`Removed "${product.name}" from your wishlist`);
-        void supabase
-          .from("wishlists")
-          .delete()
-          .eq("user_id", user.id)
-          .eq("product_id", product.id);
-      } else {
-        showToast(`Saved "${product.name}" to your wishlist!`);
-        void supabase.from("wishlists").upsert(
-          {
-            user_id: user.id,
-            product_id: product.id,
-            product_data: product,
-          },
-          { onConflict: "user_id,product_id" }
-        );
-      }
+      if (user) {
+        if (isRemoving) {
+          showToast(`Removed "${product.name}" from your wishlist`);
+          void supabase
+            .from("wishlists")
+            .delete()
+            .eq("user_id", user.id)
+            .eq("product_id", product.id);
+        } else {
+          showToast(`Saved "${product.name}" to your wishlist!`);
+          void supabase.from("wishlists").upsert(
+            {
+              user_id: user.id,
+              product_id: product.id,
+              product_data: product,
+            },
+            { onConflict: "user_id,product_id" }
+          );
+        }
 
-      try {
-        localStorage.setItem(`avsaraa_wishlist_${user.id}`, JSON.stringify(nextWishlist));
-      } catch (e) {
-        console.warn("Could not save wishlist to storage", e);
+        try {
+          localStorage.setItem(`avsaraa_wishlist_${user.id}`, JSON.stringify(nextWishlist));
+        } catch (e) {
+          console.warn("Could not save wishlist to storage", e);
+        }
+      } else {
+        if (isRemoving) {
+          showToast(`Removed "${product.name}" from your wishlist`);
+        } else {
+          showToast(`Saved "${product.name}" to your wishlist! Sign in anytime to sync.`);
+        }
+        try {
+          localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(nextWishlist));
+        } catch (e) {
+          console.warn("Could not save guest wishlist to storage", e);
+        }
       }
 
       return true;
     },
-    [user, wishlist, openAuthModal, showToast]
+    [user, wishlist, showToast]
   );
 
   const removeFromWishlist = useCallback(
     (productId: string) => {
-      if (!user) return;
       const nextWishlist = wishlist.filter((item) => item.id !== productId);
       setWishlist(nextWishlist);
 
-      try {
-        localStorage.setItem(`avsaraa_wishlist_${user.id}`, JSON.stringify(nextWishlist));
-      } catch (e) {
-        console.warn("Could not save wishlist to storage", e);
-      }
+      if (user) {
+        try {
+          localStorage.setItem(`avsaraa_wishlist_${user.id}`, JSON.stringify(nextWishlist));
+        } catch (e) {
+          console.warn("Could not save wishlist to storage", e);
+        }
 
-      // Delete from Supabase wishlists table
-      void supabase
-        .from("wishlists")
-        .delete()
-        .eq("user_id", user.id)
-        .eq("product_id", productId);
+        // Delete from Supabase wishlists table
+        void supabase
+          .from("wishlists")
+          .delete()
+          .eq("user_id", user.id)
+          .eq("product_id", productId);
+      } else {
+        try {
+          localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(nextWishlist));
+        } catch (e) {
+          console.warn("Could not save guest wishlist to storage", e);
+        }
+      }
     },
     [user, wishlist]
   );
 
   const clearWishlist = useCallback(() => {
-    if (!user) return;
     setWishlist([]);
-    try {
-      localStorage.removeItem(`avsaraa_wishlist_${user.id}`);
-    } catch (e) {
-      console.warn("Could not clear wishlist from storage", e);
+    if (user) {
+      try {
+        localStorage.removeItem(`avsaraa_wishlist_${user.id}`);
+      } catch (e) {
+        console.warn("Could not clear wishlist from storage", e);
+      }
+      // Delete all from Supabase wishlists table
+      void supabase.from("wishlists").delete().eq("user_id", user.id);
+    } else {
+      try {
+        localStorage.removeItem(GUEST_WISHLIST_KEY);
+      } catch (e) {
+        console.warn("Could not clear guest wishlist from storage", e);
+      }
     }
-    // Delete all from Supabase wishlists table
-    void supabase.from("wishlists").delete().eq("user_id", user.id);
   }, [user]);
 
   const value = useMemo(
