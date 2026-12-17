@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import ProductsSection from "@/components/ProductsSection";
-import { getCategoryRouteHref, getOccasionTitleBySlug } from "@/lib/productUtils";
+import { canonicalizeCategoryName, getCategoryRouteHref, getOccasionTitleBySlug } from "@/lib/productUtils";
 import { SECONDARY_SECTION_ROUTES } from "@/types/product";
 
 function ProductsContent() {
@@ -25,8 +25,17 @@ function ProductsContent() {
   }, [secondaryRedirectTarget, router]);
 
   let bannerTitle = "Women's Apparel Collection";
-  let bannerSubtitle = "Explore handloom sarees, designer silhouettes, co-ords, and curated festive ensembles.";
+  let bannerSubtitle = "Explore handloom sarees, designer silhouettes, co-ord sets, and curated festive ensembles.";
   let badgeText = "✦ WOMEN'S APPAREL ✦";
+
+  const selectedCategoryLabels = (category || "")
+    .split(",")
+    .map((t) => {
+      const trimmed = t.trim();
+      if (!trimmed || trimmed.toLowerCase() === "all") return "";
+      return canonicalizeCategoryName(trimmed) || trimmed;
+    })
+    .filter(Boolean);
 
   if ((maxPrice && Number(maxPrice) <= 1299) || category?.toLowerCase().includes("1299") || category?.toLowerCase().includes("under")) {
     bannerTitle = "The Up to ₹1,299 Edit";
@@ -39,10 +48,14 @@ function ProductsContent() {
       ? "Serene white dresses, breathable cotton-silks, and dignified ivory silhouettes styled for Memorial Ceremony."
       : `Curated festive, wedding, and celebration wear styled for ${occasionTitle}.`;
     badgeText = `✦ SHOP BY OCCASION ✦`;
-  } else if (category) {
-    bannerTitle = category;
-    bannerSubtitle = `Discover our artisanal creations in ${category}.`;
-    badgeText = `✦ ${category.toUpperCase()} ✦`;
+  } else if (selectedCategoryLabels.length > 1) {
+    bannerTitle = selectedCategoryLabels.join(" · ");
+    bannerSubtitle = `Discover our artisanal creations across ${selectedCategoryLabels.join(", ")}.`;
+    badgeText = `✦ ${selectedCategoryLabels.length} SELECTED CATEGORIES ✦`;
+  } else if (selectedCategoryLabels.length === 1) {
+    bannerTitle = selectedCategoryLabels[0];
+    bannerSubtitle = `Discover our artisanal creations in ${selectedCategoryLabels[0]}.`;
+    badgeText = `✦ ${selectedCategoryLabels[0].toUpperCase()} ✦`;
   }
 
   return (
@@ -148,7 +161,7 @@ function ProductsContent() {
 function useMemoRouteRedirect(category: string | null): string | null {
   if (!category) return null;
   const lower = category.trim().toLowerCase();
-  if (lower.includes("men")) return SECONDARY_SECTION_ROUTES["Men's Wear"];
+  if (/\bmen(?:'?s)?\b/i.test(lower)) return SECONDARY_SECTION_ROUTES["Men's Wear"];
   if (lower.includes("perfume") || lower.includes("attar") || lower.includes("fragrance")) {
     return SECONDARY_SECTION_ROUTES.Perfumes;
   }

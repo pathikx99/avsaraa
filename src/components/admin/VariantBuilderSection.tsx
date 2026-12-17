@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { PlusIcon } from "@/components/Icons";
 import { formatColorSkuCode, formatVariantSku } from "@/lib/idGenerator";
 import { prepareImageForUpload, readUploadResponse } from "@/lib/clientImageUpload";
+import { reorderStringList } from "@/lib/productUtils";
 import { ProductCategory } from "@/types/product";
 
 export interface AdminColorVariantSize {
@@ -226,6 +227,8 @@ export default function VariantBuilderSection({
   const [bulkStockInput, setBulkStockInput] = useState("10");
   const [perColorSizeInputs, setPerColorSizeInputs] = useState<Record<number, string>>({});
   const [expandedUrlCards, setExpandedUrlCards] = useState<Record<number, boolean>>({});
+  const [draggingVariantImg, setDraggingVariantImg] = useState<{ vIdx: number; gIdx: number } | null>(null);
+  const [dragOverVariantImg, setDragOverVariantImg] = useState<{ vIdx: number; gIdx: number } | null>(null);
 
   const updateVariantIdentityAndSkus = (
     vIdx: number,
@@ -1210,20 +1213,84 @@ export default function VariantBuilderSection({
                     )}
 
                     {galleryList.length > 0 && (
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
+                      <div style={{ marginTop: "4px" }}>
+                        {galleryList.length > 1 && (
+                          <div style={{ fontSize: "10px", color: "#866951", marginBottom: "5px" }}>
+                            Drag photos to reorder · 1st photo is MAIN (or click any photo to make MAIN)
+                          </div>
+                        )}
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                         {galleryList.map((imgUrl, gIdx) => {
                           const isPrimary = imgUrl === variant.image_url;
+                          const isDragging =
+                            draggingVariantImg?.vIdx === vIdx && draggingVariantImg?.gIdx === gIdx;
+                          const isDragOver =
+                            dragOverVariantImg?.vIdx === vIdx &&
+                            dragOverVariantImg?.gIdx === gIdx &&
+                            draggingVariantImg?.gIdx !== gIdx;
                           return (
                             <div
                               key={`${imgUrl}-${gIdx}`}
+                              draggable
+                              onDragStart={(e) => {
+                                setDraggingVariantImg({ vIdx, gIdx });
+                                e.dataTransfer.effectAllowed = "move";
+                                e.dataTransfer.setData("text/plain", `${vIdx}:${gIdx}`);
+                              }}
+                              onDragOver={(e) => {
+                                if (draggingVariantImg?.vIdx === vIdx && draggingVariantImg.gIdx !== gIdx) {
+                                  e.preventDefault();
+                                  e.dataTransfer.dropEffect = "move";
+                                  if (dragOverVariantImg?.vIdx !== vIdx || dragOverVariantImg?.gIdx !== gIdx) {
+                                    setDragOverVariantImg({ vIdx, gIdx });
+                                  }
+                                }
+                              }}
+                              onDragLeave={() => {
+                                if (dragOverVariantImg?.vIdx === vIdx && dragOverVariantImg?.gIdx === gIdx) {
+                                  setDragOverVariantImg(null);
+                                }
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                const fromGIdx =
+                                  draggingVariantImg?.vIdx === vIdx ? draggingVariantImg.gIdx : null;
+                                setDraggingVariantImg(null);
+                                setDragOverVariantImg(null);
+                                if (fromGIdx === null || fromGIdx === gIdx) return;
+                                const reordered = reorderStringList(galleryList, fromGIdx, gIdx);
+                                onChange({
+                                  color_variants: colorVariants.map((v, i) =>
+                                    i === vIdx
+                                      ? {
+                                          ...v,
+                                          image_url: reordered[0] || v.image_url,
+                                          gallery_images: reordered,
+                                        }
+                                      : v
+                                  ),
+                                });
+                              }}
+                              onDragEnd={() => {
+                                setDraggingVariantImg(null);
+                                setDragOverVariantImg(null);
+                              }}
                               style={{
                                 position: "relative",
                                 width: "54px",
                                 height: "68px",
                                 borderRadius: "6px",
                                 overflow: "hidden",
-                                border: isPrimary ? "2px solid #866951" : "1px solid #CFBEAD",
+                                border: isDragOver
+                                  ? "2px dashed #261B13"
+                                  : isPrimary
+                                  ? "2px solid #866951"
+                                  : "1px solid #CFBEAD",
                                 backgroundColor: "#F2EBE3",
+                                opacity: isDragging ? 0.45 : 1,
+                                transform: isDragOver ? "scale(1.06)" : "none",
+                                cursor: "grab",
+                                transition: "transform 0.15s ease, opacity 0.15s ease, border 0.15s ease",
                               }}
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1243,12 +1310,13 @@ export default function VariantBuilderSection({
                                     ),
                                   });
                                 }}
-                                title="Click to set as primary photo for this colour"
-                                style={{ width: "100%", height: "100%", objectFit: "cover", cursor: "pointer" }}
+                                title="Drag to reorder · Click to set as primary photo for this colour"
+                                style={{ width: "100%", height: "100%", objectFit: "cover", cursor: "grab" }}
                               />
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   const nextGallery = galleryList.filter((u) => u !== imgUrl);
                                   onChange({
                                     color_variants: colorVariants.map((v, i) =>
@@ -1301,6 +1369,7 @@ export default function VariantBuilderSection({
                             </div>
                           );
                         })}
+                        </div>
                       </div>
                     )}
                   </div>

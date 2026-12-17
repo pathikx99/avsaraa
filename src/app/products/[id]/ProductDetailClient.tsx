@@ -14,8 +14,10 @@ import {
   formatSizeChartCellValue,
   getActiveProductGalleryImages,
   getCategoryRouteHref,
+  getColorVariantPrimaryImage,
   getProductCategories,
   getProductDetailRows,
+  resolveProductImage,
   resolveProductSizeChart,
   resolveVariantUnitPrice,
 } from "@/lib/productUtils";
@@ -63,7 +65,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   const colorVariantsList = initialProduct.color_variants || [];
   const matchedUrlColor =
     urlColor &&
-    colorVariantsList.find((v) => v.name.toLowerCase() === urlColor.toLowerCase())?.name;
+    colorVariantsList.find((v) => v.name.trim().toLowerCase() === urlColor.trim().toLowerCase())?.name;
   const initialColor =
     matchedUrlColor ||
     (colorVariantsList.length === 1
@@ -542,6 +544,16 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
     setSelectedColor(variantName);
     setSelectionError(null);
     setSelectedImageIndex(0);
+
+    if (typeof window !== "undefined") {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set("color", variantName);
+        window.history.replaceState(null, "", `${nextUrl.pathname}${nextUrl.search}`);
+      } catch {
+        // non-blocking
+      }
+    }
 
     const normalizedName = variantName.trim().toLowerCase();
     const targetVariant = product.color_variants?.find(
@@ -1431,11 +1443,13 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                 </div>
 
                 <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-                  {product.color_variants.map((variant) => {
+                  {product.color_variants.map((variant, vIdx) => {
                     const isSelected = selectedColor === variant.name;
+                    const thumbRaw = getColorVariantPrimaryImage(variant);
+                    const thumbSrc = thumbRaw ? resolveProductImage(thumbRaw) : null;
                     return (
                       <button
-                        key={variant.name}
+                        key={`${variant.name}-${vIdx}`}
                         type="button"
                         onClick={() => handleColorChange(variant.name)}
                         aria-label={`Select colour ${variant.name}`}
@@ -1443,25 +1457,60 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                           display: "flex",
                           alignItems: "center",
                           gap: "8px",
-                          padding: "6px 12px 6px 8px",
-                          borderRadius: "24px",
+                          padding: thumbSrc ? "4px 12px 4px 4px" : "6px 12px 6px 8px",
+                          borderRadius: thumbSrc ? "12px" : "24px",
                           border: isSelected ? "2px solid #261B13" : "1px solid #D8CABE",
                           backgroundColor: isSelected ? "#F3ECE1" : "#FFFFFF",
                           cursor: "pointer",
                           transition: "all 0.2s ease",
                         }}
                       >
-                        <span
-                          style={{
-                            width: "20px",
-                            height: "20px",
-                            borderRadius: "50%",
-                            backgroundColor: variant.hex,
-                            border: "1px solid rgba(0,0,0,0.15)",
-                            display: "inline-block",
-                            boxShadow: isSelected ? "0 0 0 2px #FAF7F2, 0 0 0 3px #261B13" : "none",
-                          }}
-                        />
+                        {thumbSrc ? (
+                          <span
+                            style={{
+                              position: "relative",
+                              width: "30px",
+                              height: "38px",
+                              borderRadius: "8px",
+                              overflow: "hidden",
+                              backgroundColor: "#F2EBE3",
+                              border: "1px solid rgba(0,0,0,0.08)",
+                              flexShrink: 0,
+                              display: "inline-block",
+                            }}
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={thumbSrc}
+                              alt={variant.name}
+                              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                            />
+                            <span
+                              style={{
+                                position: "absolute",
+                                bottom: "2px",
+                                right: "2px",
+                                width: "9px",
+                                height: "9px",
+                                borderRadius: "50%",
+                                backgroundColor: variant.hex,
+                                border: "1.5px solid #FFFFFF",
+                              }}
+                            />
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              width: "20px",
+                              height: "20px",
+                              borderRadius: "50%",
+                              backgroundColor: variant.hex,
+                              border: "1px solid rgba(0,0,0,0.15)",
+                              display: "inline-block",
+                              boxShadow: isSelected ? "0 0 0 2px #FAF7F2, 0 0 0 3px #261B13" : "none",
+                            }}
+                          />
+                        )}
                         <span style={{ fontSize: "12px", fontWeight: isSelected ? 600 : 500, color: "#261B13" }}>
                           {variant.name}
                         </span>

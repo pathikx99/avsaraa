@@ -369,7 +369,7 @@ CREATE TABLE IF NOT EXISTS public.products (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     sku TEXT UNIQUE,
     name TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN ('Sarees', 'Dresses', 'Co-ords', 'Short Kurti', 'Indo Western', 'Lehnga', 'Men''s Wear', 'Perfumes', 'Jewelry', 'New Arrivals', 'Occasion Wear')),
+    category TEXT NOT NULL CHECK (category IN ('Sarees', 'Dresses', 'Co-ord Set', 'Anarkali', 'Gown', 'Lehenga', 'Chaniya Choli', 'Short Kurti', 'Indo Western', '2-Piece', '3-Piece', 'Top Wear', 'Bottom Wear', 'Men''s Wear', 'Perfumes', 'Jewelry', 'New Arrivals', 'Occasion Wear')),
     price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
     mrp NUMERIC(10, 2),
     discount_percent INTEGER DEFAULT 0,
@@ -1009,10 +1009,19 @@ BEGIN
     v_cat := CASE p_category
         WHEN 'Sarees' THEN 'SAR'
         WHEN 'Dresses' THEN 'DRS'
+        WHEN 'Co-ord Set' THEN 'CRD'
         WHEN 'Co-ords' THEN 'CRD'
+        WHEN 'Anarkali' THEN 'ANR'
+        WHEN 'Gown' THEN 'GWN'
+        WHEN 'Lehenga' THEN 'LHG'
+        WHEN 'Lehnga' THEN 'LHG'
+        WHEN 'Chaniya Choli' THEN 'CHC'
         WHEN 'Short Kurti' THEN 'KRT'
         WHEN 'Indo Western' THEN 'IND'
-        WHEN 'Lehnga' THEN 'LHG'
+        WHEN '2-Piece' THEN '2PC'
+        WHEN '3-Piece' THEN '3PC'
+        WHEN 'Top Wear' THEN 'TOP'
+        WHEN 'Bottom Wear' THEN 'BTM'
         WHEN 'Men''s Wear' THEN 'MEN'
         WHEN 'Perfumes' THEN 'PRF'
         WHEN 'Jewelry' THEN 'JWL'

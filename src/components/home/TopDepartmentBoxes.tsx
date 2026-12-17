@@ -15,10 +15,10 @@ const TOP_DEPARTMENTS: DepartmentBox[] = [
   {
     id: "women",
     title: "Women's",
-    subtitle: "Sarees, Kurtis & Lehnga",
+    subtitle: "Sarees, Anarkali & Lehenga",
     href: "/products",
     image: "/images/saree_model_hero.jpg",
-    alt: "Women's Section — Sarees, Dresses, Short Kurti, Indo Western & Lehnga",
+    alt: "Women's Section — Sarees, Dresses, Anarkali, Gown, Lehenga, Co-ord Set & Ethnic Wear",
   },
   {
     id: "mens",

@@ -4,6 +4,7 @@ import {
   PRODUCT_CATEGORIES,
   SECONDARY_SECTION_CATEGORIES,
   SECONDARY_SECTION_ROUTES,
+  SUBCATEGORIES_BY_SECTION,
 } from "../types/product.ts";
 
 interface ExtractedMeta {
@@ -90,6 +91,60 @@ export function cleanDescription(description?: string): string {
 
 const VALID_CATEGORY_SET = new Set<string>(PRODUCT_CATEGORIES);
 
+const CATEGORY_ALIASES: Record<string, ProductCategory> = {
+  saree: "Sarees",
+  sarees: "Sarees",
+  dress: "Dresses",
+  dresses: "Dresses",
+  "co-ords": "Co-ord Set",
+  "co-ord": "Co-ord Set",
+  "co ord": "Co-ord Set",
+  "coord set": "Co-ord Set",
+  "co-ord set": "Co-ord Set",
+  "co ord set": "Co-ord Set",
+  anarkali: "Anarkali",
+  anarkalis: "Anarkali",
+  gown: "Gown",
+  gowns: "Gown",
+  lehnga: "Lehenga",
+  lehenga: "Lehenga",
+  lehengas: "Lehenga",
+  "chaniya choli": "Chaniya Choli",
+  "short kurti": "Short Kurti",
+  "indo western": "Indo Western",
+  "indo-western": "Indo Western",
+  "2-piece": "2-Piece",
+  "2 piece": "2-Piece",
+  "2 - piece": "2-Piece",
+  "3-piece": "3-Piece",
+  "3 piece": "3-Piece",
+  "3 - piece": "3-Piece",
+  "top wear": "Top Wear",
+  topwear: "Top Wear",
+  "bottom wear": "Bottom Wear",
+  bottomwear: "Bottom Wear",
+  "men's wear": "Men's Wear",
+  "mens wear": "Men's Wear",
+  mens: "Men's Wear",
+  perfume: "Perfumes",
+  perfumes: "Perfumes",
+  jewelry: "Jewelry",
+  jewellery: "Jewelry",
+  "new arrivals": "New Arrivals",
+  "occasion wear": "Occasion Wear",
+};
+
+/**
+ * Canonicalizes a raw or legacy category string (e.g. "Co-ords" -> "Co-ord Set", "Lehnga" -> "Lehenga").
+ */
+export function canonicalizeCategoryName(raw?: string | null): ProductCategory | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (VALID_CATEGORY_SET.has(trimmed)) return trimmed as ProductCategory;
+  return CATEGORY_ALIASES[trimmed.toLowerCase()] || null;
+}
+
 /**
  * Resolves all assigned categories for a product (primary category first, deduplicated).
  */
@@ -106,11 +161,116 @@ export function getProductCategories(
   ];
   const unique: ProductCategory[] = [];
   for (const item of rawList) {
-    if (typeof item === "string" && VALID_CATEGORY_SET.has(item.trim()) && !unique.includes(item.trim() as ProductCategory)) {
-      unique.push(item.trim() as ProductCategory);
+    if (typeof item === "string") {
+      const canonical = canonicalizeCategoryName(item);
+      if (canonical && !unique.includes(canonical)) {
+        unique.push(canonical);
+      }
     }
   }
-  return unique.length > 0 ? unique : product.category ? [product.category] : [];
+  if (unique.length > 0) return unique;
+  const fallback = canonicalizeCategoryName(product.category);
+  return fallback ? [fallback] : product.category ? [product.category] : [];
+}
+
+const SUBCATEGORY_ALIASES: Record<string, string> = {
+  earings: "Earrings",
+  earrings: "Earrings",
+  jhumkhas: "Jhumkas",
+  jhumkas: "Jhumkas",
+  rings: "Ring",
+  ring: "Ring",
+  bracelets: "Bracelet",
+  bracelet: "Bracelet",
+  necklaces: "Necklace",
+  necklace: "Necklace",
+  set: "Set",
+  "jewelry set": "Set",
+  kurta: "Kurta",
+  jodhpuri: "Jodhpuri",
+  "kurta set": "Kurta Set",
+  "indo - western": "Indo-Western",
+  "indo-western": "Indo-Western",
+  "indo western": "Indo-Western",
+  pathani: "Pathani",
+  "short kurta": "Short Kurta",
+  "top wear": "Top Wear",
+  "bottom wear": "Bottom Wear",
+};
+
+/**
+ * Canonicalizes a sub-category label for Men's Wear or Jewelry.
+ */
+export function canonicalizeSubcategoryName(
+  raw?: string | null,
+  sectionCategory?: ProductCategory | string
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  const allowed = sectionCategory ? SUBCATEGORIES_BY_SECTION[sectionCategory as ProductCategory] : undefined;
+  if (allowed) {
+    const direct = allowed.find((item) => item.toLowerCase() === lower);
+    if (direct) return direct;
+    const mapped = SUBCATEGORY_ALIASES[lower];
+    if (mapped && allowed.includes(mapped)) return mapped;
+    return null;
+  }
+  return SUBCATEGORY_ALIASES[lower] || trimmed;
+}
+
+/**
+ * Resolves all assigned sub-categories for a product (scoped to Men's Wear or Jewelry).
+ */
+export function getProductSubcategories(
+  product: Pick<Product, "category" | "categories" | "subcategories" | "specifications">
+): string[] {
+  const primaryCategory =
+    getProductCategories(product)[0] ||
+    canonicalizeCategoryName(product.category) ||
+    product.category;
+  if (primaryCategory !== "Men's Wear" && primaryCategory !== "Jewelry") {
+    return [];
+  }
+  const specs = product.specifications as Record<string, unknown> | undefined;
+  const specSubs = Array.isArray(specs?.subcategories) ? (specs.subcategories as unknown[]) : [];
+  const specSingle = typeof specs?.subcategory === "string" ? [specs.subcategory] : [];
+  const rawList = [
+    ...(Array.isArray(product.subcategories) ? product.subcategories : []),
+    ...specSingle,
+    ...specSubs,
+  ];
+  const unique: string[] = [];
+  for (const item of rawList) {
+    if (typeof item === "string") {
+      const canonical = canonicalizeSubcategoryName(item, primaryCategory);
+      if (canonical && !unique.includes(canonical)) {
+        unique.push(canonical);
+      }
+    }
+  }
+  return unique;
+}
+
+/**
+ * Checks whether a product matches a target sub-category label.
+ */
+export function productMatchesSubcategory(
+  product: Pick<Product, "category" | "categories" | "subcategories" | "specifications">,
+  targetSubcategory?: string | null
+): boolean {
+  if (!targetSubcategory) return true;
+  const trimmed = targetSubcategory.trim();
+  if (!trimmed || trimmed.toLowerCase() === "all") return true;
+  const primaryCategory =
+    getProductCategories(product)[0] ||
+    canonicalizeCategoryName(product.category) ||
+    product.category;
+  const target = (
+    canonicalizeSubcategoryName(trimmed, primaryCategory) || trimmed
+  ).toLowerCase();
+  return getProductSubcategories(product).some((sub) => sub.toLowerCase() === target);
 }
 
 const SECONDARY_SECTION_SET = new Set<string>(SECONDARY_SECTION_CATEGORIES);
@@ -147,8 +307,9 @@ export function productMatchesCategory(
   targetCategory?: string | null
 ): boolean {
   if (!targetCategory) return true;
-  const target = targetCategory.trim().toLowerCase();
-  if (!target || target === "all") return true;
+  const trimmed = targetCategory.trim();
+  if (!trimmed || trimmed.toLowerCase() === "all") return true;
+  const target = (canonicalizeCategoryName(trimmed) || trimmed).toLowerCase();
   return getProductCategories(product).some((cat) => cat.toLowerCase() === target);
 }
 
@@ -160,6 +321,7 @@ export function productMatchesCategory(
 export function normalizeProduct(raw: Product): Product {
   const meta = extractMetaFromDescription(raw.description);
   const categories = getProductCategories(raw);
+  const subcategories = getProductSubcategories(raw);
 
   const occasion_tags =
     Array.isArray(raw.occasion_tags) && raw.occasion_tags.length > 0
@@ -202,6 +364,7 @@ export function normalizeProduct(raw: Product): Product {
     ...raw,
     category: categories[0] || raw.category,
     categories,
+    ...(subcategories.length > 0 ? { subcategories } : {}),
     image_url: resolveProductImage(raw.image_url),
     occasion_tags,
     color_variants,
@@ -654,7 +817,7 @@ export function getDefaultSizeChartForCategory(
   category?: string | null,
   availableSizes?: string[]
 ): ProductSizeChart {
-  const cat = (category || "").trim();
+  const cat = canonicalizeCategoryName(category) || (category || "").trim();
 
   if (cat === "Sarees") {
     return {
@@ -739,8 +902,8 @@ export function getDefaultSizeChartForCategory(
     };
   }
 
-  if (cat === "Lehnga") {
-    const columns = ["Size", "Bust", "Waist", "Blouse Length", "Lehnga Length"];
+  if (cat === "Lehenga" || cat === "Chaniya Choli") {
+    const columns = ["Size", "Bust", "Waist", "Blouse Length", "Lehenga Length"];
     const baseRows = [
       ["XS", "32", "26", "14", "41"],
       ["S", "34", "28", "14.5", "41"],
@@ -749,6 +912,60 @@ export function getDefaultSizeChartForCategory(
       ["XL", "40", "34", "16", "43"],
       ["XXL", "42", "36", "16", "43"],
       ["XXXL", "44", "38", "16.5", "43"],
+    ];
+    return {
+      unit: "in",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Anarkali" || cat === "Gown") {
+    const columns = ["Size", "Bust", "Waist", "Hip", "Length"];
+    const baseRows = [
+      ["XS", "32", "26", "36", "52"],
+      ["S", "34", "28", "38", "53"],
+      ["M", "36", "30", "40", "54"],
+      ["L", "38", "32", "42", "54"],
+      ["XL", "40", "34", "44", "55"],
+      ["XXL", "42", "36", "46", "55"],
+      ["XXXL", "44", "38", "48", "56"],
+    ];
+    return {
+      unit: "in",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Top Wear") {
+    const columns = ["Size", "Bust", "Waist", "Hip", "Top Length"];
+    const baseRows = [
+      ["XS", "32", "26", "36", "24"],
+      ["S", "34", "28", "38", "25"],
+      ["M", "36", "30", "40", "25"],
+      ["L", "38", "32", "42", "26"],
+      ["XL", "40", "34", "44", "26"],
+      ["XXL", "42", "36", "46", "27"],
+      ["XXXL", "44", "38", "48", "27"],
+    ];
+    return {
+      unit: "in",
+      columns,
+      rows: filterChartRowsToAvailableSizes(columns, baseRows, availableSizes),
+    };
+  }
+
+  if (cat === "Bottom Wear") {
+    const columns = ["Size", "Waist", "Hip", "Inseam", "Outseam Length"];
+    const baseRows = [
+      ["XS", "26", "36", "27", "38"],
+      ["S", "28", "38", "27.5", "38.5"],
+      ["M", "30", "40", "28", "39"],
+      ["L", "32", "42", "28", "39.5"],
+      ["XL", "34", "44", "28.5", "40"],
+      ["XXL", "36", "46", "28.5", "40.5"],
+      ["XXXL", "38", "48", "29", "41"],
     ];
     return {
       unit: "in",
@@ -775,7 +992,7 @@ export function getDefaultSizeChartForCategory(
     };
   }
 
-  // Dresses, Co-ords, New Arrivals, Occasion Wear
+  // Dresses, Co-ord Set, 2-Piece, 3-Piece, New Arrivals, Occasion Wear
   const columns = ["Size", "Bust", "Waist", "Hip", "Length"];
   const baseRows = [
     ["XS", "32", "26", "36", "46"],
@@ -955,4 +1172,143 @@ export function resolveVariantStock(
   }
 
   return typeof product.stock_count === "number" ? Math.max(0, product.stock_count) : null;
+}
+
+/**
+ * Purely moves an item in a string array from `fromIndex` to `toIndex`.
+ */
+export function reorderStringList(list: string[], fromIndex: number, toIndex: number): string[] {
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= list.length ||
+    toIndex >= list.length ||
+    fromIndex === toIndex
+  ) {
+    return list;
+  }
+  const next = [...list];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export interface ColorExpandedProduct {
+  product: Product;
+  colorVariantName: string | null;
+  key: string;
+}
+
+/**
+ * Expands products with multiple `color_variants` into separate display entries
+ * so every colour variant appears as its own card in catalog listings:
+ * - First pass emits each product's primary/first colour card in catalog order.
+ * - Second pass interleaves (round-robin) all additional colour variants after the primary cards.
+ */
+export function expandProductsByColor(products: Product[]): ColorExpandedProduct[] {
+  const expanded: ColorExpandedProduct[] = [];
+  const remainingPerProduct: Array<{ product: Product; variants: Array<{ name: string; idx: number }> }> = [];
+
+  for (const product of products) {
+    const variants = Array.isArray(product.color_variants)
+      ? product.color_variants.filter((v) => v && typeof v.name === "string" && v.name.trim().length > 0)
+      : [];
+    if (variants.length === 0) {
+      expanded.push({
+        product,
+        colorVariantName: null,
+        key: product.id,
+      });
+      continue;
+    }
+
+    expanded.push({
+      product,
+      colorVariantName: variants[0].name,
+      key: `${product.id}::${variants[0].name}::0`,
+    });
+
+    if (variants.length > 1) {
+      remainingPerProduct.push({
+        product,
+        variants: variants.slice(1).map((v, offset) => ({ name: v.name, idx: offset + 1 })),
+      });
+    }
+  }
+
+  const maxExtra = remainingPerProduct.reduce((max, entry) => Math.max(max, entry.variants.length), 0);
+  for (let round = 0; round < maxExtra; round++) {
+    for (const entry of remainingPerProduct) {
+      const item = entry.variants[round];
+      if (item) {
+        expanded.push({
+          product: entry.product,
+          colorVariantName: item.name,
+          key: `${entry.product.id}::${item.name}::${item.idx}`,
+        });
+      }
+    }
+  }
+
+  return expanded;
+}
+
+/**
+ * Returns true if the given product (or specific colour variant) has available stock.
+ */
+export function isColorVariantInStock(
+  product: Pick<Product, "color_variants" | "stock_count">,
+  colorVariantName?: string | null
+): boolean {
+  if (colorVariantName && Array.isArray(product.color_variants) && product.color_variants.length > 0) {
+    const normalized = colorVariantName.trim().toLowerCase();
+    const matched = product.color_variants.find(
+      (v) => (v.name || "").trim().toLowerCase() === normalized
+    );
+    if (matched) {
+      if (Array.isArray(matched.sizes) && matched.sizes.length > 0) {
+        return matched.sizes.some((s) => (Number(s.stock) || 0) > 0);
+      }
+      if (typeof matched.stock === "number") {
+        return matched.stock > 0;
+      }
+    }
+  }
+  return product.stock_count === undefined || product.stock_count > 0;
+}
+
+export type CatalogSortOption = "featured" | "bestsellers" | "newest" | "price-asc" | "price-desc";
+
+/**
+ * Sorts expanded colour cards for explicit sort modes while preserving
+ * two-pass showcase grouping under `"featured"`.
+ */
+export function sortColorExpandedProducts(
+  cards: ColorExpandedProduct[],
+  sortBy: CatalogSortOption
+): ColorExpandedProduct[] {
+  if (sortBy === "featured") return cards;
+  const sorted = [...cards];
+  if (sortBy === "price-asc") {
+    sorted.sort(
+      (a, b) =>
+        resolveVariantUnitPrice(a.product, a.colorVariantName) -
+        resolveVariantUnitPrice(b.product, b.colorVariantName)
+    );
+  } else if (sortBy === "price-desc") {
+    sorted.sort(
+      (a, b) =>
+        resolveVariantUnitPrice(b.product, b.colorVariantName) -
+        resolveVariantUnitPrice(a.product, a.colorVariantName)
+    );
+  } else if (sortBy === "bestsellers") {
+    sorted.sort((a, b) => (b.product.sales_count || 0) - (a.product.sales_count || 0));
+  } else if (sortBy === "newest") {
+    sorted.sort(
+      (a, b) =>
+        new Date(b.product.created_at || 0).getTime() -
+        new Date(a.product.created_at || 0).getTime()
+    );
+  }
+  return sorted;
 }

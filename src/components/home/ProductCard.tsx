@@ -4,15 +4,23 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { OFFER_BADGE_OPTIONS, Product } from "@/types/product";
-import { formatBoughtCount, formatINR, getColorVariantPrimaryImage, resolveProductImage } from "@/lib/productUtils";
+import {
+  formatBoughtCount,
+  formatINR,
+  getColorVariantPrimaryImage,
+  isColorVariantInStock,
+  resolveProductImage,
+  resolveVariantUnitPrice,
+} from "@/lib/productUtils";
 import { HeartIcon, EyeIcon } from "@/components/Icons";
 import { useWishlist } from "@/context/WishlistContext";
 
 interface ProductCardProps {
   product: Product;
+  initialColor?: string | null;
   badge?: string;
   onSelect?: (product: Product) => void;
-  onQuickView?: (product: Product) => void;
+  onQuickView?: (product: Product, preferredColor?: string | null) => void;
   aspectRatio?: "portrait" | "standard";
 }
 
@@ -20,13 +28,14 @@ const DEFAULT_IMAGE = "/images/saree_model_hero.jpg";
 
 export default function ProductCard({
   product,
+  initialColor = null,
   badge,
   onSelect,
   onQuickView,
   aspectRatio = "portrait",
 }: ProductCardProps) {
   const { isInWishlist, toggleWishlist } = useWishlist();
-  const [selectedColor, setSelectedColor] = useState<string | null>(null);
+  const [selectedColor, setSelectedColor] = useState<string | null>(initialColor || null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
@@ -46,12 +55,15 @@ export default function ProductCard({
   const colorParam = selectedColor ? `?color=${encodeURIComponent(selectedColor)}` : "";
   const productHref = `/products/${product.id}${colorParam}`;
 
+  const effectivePrice = activeColorVariant
+    ? resolveVariantUnitPrice(product, activeColorVariant.name)
+    : product.price;
   const discountPercent =
-    product.mrp && product.mrp > product.price
-      ? Math.round(((product.mrp - product.price) / product.mrp) * 100)
+    product.mrp && product.mrp > effectivePrice
+      ? Math.round(((product.mrp - effectivePrice) / product.mrp) * 100)
       : product.discount_percent || 0;
 
-  const isOutOfStock = product.stock_count === 0;
+  const isOutOfStock = !isColorVariantInStock(product, selectedColor);
   const offerBadge = (product.occasion_tags || []).find((tag) =>
     (OFFER_BADGE_OPTIONS as readonly string[]).includes(tag)
   );
@@ -258,7 +270,7 @@ export default function ProductCard({
             onClick={(e) => {
               e.stopPropagation();
               e.preventDefault();
-              onQuickView(product);
+              onQuickView(product, selectedColor);
             }}
             aria-label={`Quick view ${product.name}`}
             style={{
@@ -312,18 +324,22 @@ export default function ProductCard({
               flexWrap: "wrap",
             }}
           >
-            {product.color_variants.slice(0, 4).map((v) => {
+            {product.color_variants.map((v, vIdx) => {
               const isSelected = selectedColor === v.name;
               return (
                 <button
-                  key={v.name}
+                  key={`${v.name}-${vIdx}`}
                   type="button"
                   title={v.name}
                   aria-label={`Preview ${product.name} in ${v.name}`}
                   aria-pressed={isSelected}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSelectedColor(isSelected ? null : v.name);
+                    if (initialColor) {
+                      setSelectedColor(v.name);
+                    } else {
+                      setSelectedColor(isSelected ? null : v.name);
+                    }
                   }}
                   className="product-swatch-btn"
                   style={{
@@ -354,7 +370,7 @@ export default function ProductCard({
                 </button>
               );
             })}
-            <span style={{ fontSize: "10.5px", color: "#6A584B", marginLeft: "2px" }}>
+            <span style={{ fontSize: "10.5px", color: "#6A584B", marginLeft: "2px", fontWeight: selectedColor ? 600 : 400 }}>
               {selectedColor || `${product.color_variants.length} ${product.color_variants.length === 1 ? "shade" : "shades"}`}
             </span>
           </div>
@@ -451,9 +467,9 @@ export default function ProductCard({
                 lineHeight: 1.2,
               }}
             >
-              {formatINR(product.price)}
+              {formatINR(effectivePrice)}
             </span>
-            {discountPercent > 0 && product.mrp && product.mrp > product.price && (
+            {discountPercent > 0 && product.mrp && product.mrp > effectivePrice && (
               <>
                 <span
                   style={{
@@ -475,7 +491,7 @@ export default function ProductCard({
                 </span>
               </>
             )}
-            {product.price <= 1299 && discountPercent === 0 && (
+            {effectivePrice <= 1299 && discountPercent === 0 && (
               <span
                 style={{
                   fontSize: "9.5px",

@@ -41,17 +41,33 @@ export default function NavigationDrawer({
     { label: "WOMEN'S APPAREL", subtitle: "Full Handcrafted Women's Catalog", href: "/products" },
     { label: "UP TO ₹1,299 EDIT", subtitle: "Daily Wear Kurtas & Stoles", href: "/products?maxPrice=1299" },
     { label: "SAREES", subtitle: "Banarasi & Organza Weaves", href: "/products?category=Sarees" },
-    { label: "DRESSES", subtitle: "Anarkalis & Chanderi Sets", href: "/products?category=Dresses" },
+    { label: "DRESSES", subtitle: "Chanderi & Artisanal Silhouettes", href: "/products?category=Dresses" },
+    { label: "CO-ORD SET", subtitle: "Tailored Matching Two-Piece Sets", href: "/products?category=Co-ord%20Set" },
+    { label: "ANARKALI", subtitle: "Kalidar & Floor-Grazing Ensembles", href: "/products?category=Anarkali" },
+    { label: "GOWN", subtitle: "Evening Couture & Festive Drapes", href: "/products?category=Gown" },
+    { label: "LEHENGA", subtitle: "Bridal & Festive Flared Ensembles", href: "/products?category=Lehenga" },
+    { label: "CHANIYA CHOLI", subtitle: "Navratri & Heritage Mirror-Work", href: "/products?category=Chaniya%20Choli" },
     { label: "SHORT KURTI", subtitle: "Artisanal Everyday & Festive Kurtis", href: "/products?category=Short%20Kurti" },
     { label: "INDO WESTERN", subtitle: "Contemporary Fusion Silhouettes", href: "/products?category=Indo%20Western" },
-    { label: "LEHNGA", subtitle: "Bridal & Festive Flared Ensembles", href: "/products?category=Lehnga" },
+    { label: "2-PIECE", subtitle: "Curated Kurta & Bottom Sets", href: "/products?category=2-Piece" },
+    { label: "3-PIECE", subtitle: "Complete Kurta, Bottom & Dupatta", href: "/products?category=3-Piece" },
+    { label: "TOP WEAR", subtitle: "Handcrafted Tops & Tunics", href: "/products?category=Top%20Wear" },
+    { label: "BOTTOM WEAR", subtitle: "Palazzos, Pants & Shararas", href: "/products?category=Bottom%20Wear" },
     { label: "OCCASION WEAR", subtitle: "Bridal Zari & Heavy Drapes", href: "/products?category=Occasion%20Wear" },
   ];
 
   const secondarySections = [
-    { label: "MEN'S SECTION", subtitle: "Raw Silk Kurtas & Ceremonial Sets", href: "/mens" },
+    {
+      label: "MEN'S SECTION",
+      subtitle: "Kurta · Jodhpuri · Kurta Set · Pathani · Indo-Western",
+      href: "/mens",
+    },
     { label: "PERFUMES", subtitle: "Artisanal Attars & Fine Fragrances", href: "/perfumes" },
-    { label: "JEWELRY", subtitle: "Heritage Kundan, Polki & Silver", href: "/jewelry" },
+    {
+      label: "JEWELRY",
+      subtitle: "Necklace · Earrings · Bracelet · Set · Jhumkas · Ring",
+      href: "/jewelry",
+    },
   ];
 
   return (

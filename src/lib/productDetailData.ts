@@ -60,10 +60,18 @@ export const SEED_CATALOG_PRODUCTS: DetailedProduct[] = [];
 export function enrichProductToDetailed(rawProduct: Product): DetailedProduct {
   const product = normalizeProduct(rawProduct);
   const isSaree = product.category === "Sarees" || product.name.toLowerCase().includes("saree");
-  const isLehnga =
-    product.category === "Lehnga" ||
+  const isLehenga =
+    product.category === "Lehenga" ||
+    product.category === "Chaniya Choli" ||
+    product.name.toLowerCase().includes("lehenga") ||
     product.name.toLowerCase().includes("lehnga") ||
-    product.name.toLowerCase().includes("lehenga");
+    product.name.toLowerCase().includes("chaniya choli");
+  const isAnarkali =
+    product.category === "Anarkali" ||
+    product.name.toLowerCase().includes("anarkali");
+  const isGown =
+    product.category === "Gown" ||
+    product.name.toLowerCase().includes("gown");
   const isShortKurti =
     product.category === "Short Kurti" ||
     product.name.toLowerCase().includes("short kurti") ||
@@ -72,10 +80,18 @@ export function enrichProductToDetailed(rawProduct: Product): DetailedProduct {
     product.category === "Indo Western" ||
     product.name.toLowerCase().includes("indo western") ||
     product.name.toLowerCase().includes("indo-western");
+  const isTwoPiece = product.category === "2-Piece";
+  const isThreePiece = product.category === "3-Piece";
+  const isTopWear = product.category === "Top Wear";
+  const isBottomWear = product.category === "Bottom Wear";
   const isMen = product.category === "Men's Wear" || product.name.toLowerCase().includes("kurta pyjama");
   const isPerfume = product.category === "Perfumes";
   const isJewelry = product.category === "Jewelry";
-  const isCoord = product.category === "Co-ords" || product.name.toLowerCase().includes("co-ord") || product.name.toLowerCase().includes("suit set");
+  const isCoord =
+    product.category === "Co-ord Set" ||
+    product.name.toLowerCase().includes("co-ord") ||
+    product.name.toLowerCase().includes("coord") ||
+    product.name.toLowerCase().includes("suit set");
   const isUnder1299 = product.price <= 1299;
 
   // Calculate MRP & Discount (honors explicit database values, falls back to standard markup)
@@ -116,11 +132,47 @@ export function enrichProductToDetailed(rawProduct: Product): DetailedProduct {
         { icon: "needle", title: "Artisanal Zari Work", description: "Intricate Antique Gold Weft" },
         { icon: "dress", title: "Regal 6-Yard Drape", description: "Sculpted Royal Silhouette" },
       ]
-    : isLehnga
+    : isLehenga
     ? [
         { icon: "loom", title: "Ceremonial Weave", description: "Rich Artisanal Silk & Net" },
         { icon: "needle", title: "Handcrafted Embellishments", description: "Zari, Sequins & Resham" },
-        { icon: "dress", title: "Flared Bridal Ghera", description: "Sculpted Lehnga Silhouette" },
+        { icon: "dress", title: "Flared Bridal Ghera", description: "Sculpted Lehenga Silhouette" },
+      ]
+    : isAnarkali
+    ? [
+        { icon: "loom", title: "Flowing Kalidar Craft", description: "Breathable Chanderi & Silk" },
+        { icon: "needle", title: "Artisanal Yoke Work", description: "Handcrafted Zari & Gotta" },
+        { icon: "dress", title: "Graceful Twirl Ghera", description: "Floor-Grazing Flare" },
+      ]
+    : isGown
+    ? [
+        { icon: "loom", title: "Lustrous Couture Drape", description: "Fluid Silk & Georgette" },
+        { icon: "needle", title: "Fine Handwork", description: "Sequins, Zardozi & Threadwork" },
+        { icon: "dress", title: "Evening Silhouette", description: "Tailored Bodice & Flow" },
+      ]
+    : isTwoPiece
+    ? [
+        { icon: "loom", title: "Artisanal Natural Fabric", description: "Breathable Handloom Weave" },
+        { icon: "needle", title: "Coordinated Detailing", description: "Top & Bottom Ensemble" },
+        { icon: "dress", title: "Effortless 2-Piece Fit", description: "Ready-to-Wear Styling" },
+      ]
+    : isThreePiece
+    ? [
+        { icon: "loom", title: "Curated Handloom Set", description: "Kurta, Bottom & Dupatta" },
+        { icon: "needle", title: "Artisanal Trims", description: "Handcrafted Borders & Lace" },
+        { icon: "dress", title: "Complete 3-Piece Edit", description: "Balanced Festive Drape" },
+      ]
+    : isTopWear
+    ? [
+        { icon: "loom", title: "Breathable Weave", description: "Soft Everyday Luxury" },
+        { icon: "needle", title: "Tailored Detailing", description: "Hand-Finished Neckline" },
+        { icon: "dress", title: "Versatile Silhouette", description: "Pairs Effortlessly with Bottoms" },
+      ]
+    : isBottomWear
+    ? [
+        { icon: "loom", title: "Structured Natural Fabric", description: "Comfortable All-Day Fall" },
+        { icon: "needle", title: "Precision Tailoring", description: "Clean Hem & Pocket Detail" },
+        { icon: "dress", title: "Comfort Waistband", description: "Elastic Back with Drawstring" },
       ]
     : isIndoWestern
     ? [

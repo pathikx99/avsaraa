@@ -1,10 +1,17 @@
 export type ProductCategory =
   | "Sarees"
   | "Dresses"
-  | "Co-ords"
+  | "Co-ord Set"
+  | "Anarkali"
+  | "Gown"
+  | "Lehenga"
+  | "Chaniya Choli"
   | "Short Kurti"
   | "Indo Western"
-  | "Lehnga"
+  | "2-Piece"
+  | "3-Piece"
+  | "Top Wear"
+  | "Bottom Wear"
   | "Men's Wear"
   | "Perfumes"
   | "Jewelry"
@@ -14,10 +21,17 @@ export type ProductCategory =
 export const PRODUCT_CATEGORIES: ProductCategory[] = [
   "Sarees",
   "Dresses",
-  "Co-ords",
+  "Co-ord Set",
+  "Anarkali",
+  "Gown",
+  "Lehenga",
+  "Chaniya Choli",
   "Short Kurti",
   "Indo Western",
-  "Lehnga",
+  "2-Piece",
+  "3-Piece",
+  "Top Wear",
+  "Bottom Wear",
   "Men's Wear",
   "Perfumes",
   "Jewelry",
@@ -25,16 +39,56 @@ export const PRODUCT_CATEGORIES: ProductCategory[] = [
   "Occasion Wear",
 ];
 
-export const WOMEN_APPAREL_CATEGORIES: ProductCategory[] = [
+export const WOMEN_CORE_CATEGORIES: ProductCategory[] = [
   "Sarees",
   "Dresses",
-  "Co-ords",
+  "Co-ord Set",
+  "Anarkali",
+  "Gown",
+  "Lehenga",
+  "Chaniya Choli",
   "Short Kurti",
   "Indo Western",
-  "Lehnga",
+  "2-Piece",
+  "3-Piece",
+  "Top Wear",
+  "Bottom Wear",
+];
+
+export const WOMEN_APPAREL_CATEGORIES: ProductCategory[] = [
+  ...WOMEN_CORE_CATEGORIES,
   "New Arrivals",
   "Occasion Wear",
 ];
+
+export const JEWELRY_SUBCATEGORIES = [
+  "Necklace",
+  "Earrings",
+  "Bracelet",
+  "Set",
+  "Jhumkas",
+  "Ring",
+] as const;
+export type JewelrySubcategory = (typeof JEWELRY_SUBCATEGORIES)[number];
+
+export const MENS_SUBCATEGORIES = [
+  "Kurta",
+  "Jodhpuri",
+  "Kurta Set",
+  "Indo-Western",
+  "Pathani",
+  "Short Kurta",
+  "Top Wear",
+  "Bottom Wear",
+] as const;
+export type MensSubcategory = (typeof MENS_SUBCATEGORIES)[number];
+
+export type ProductSubcategory = JewelrySubcategory | MensSubcategory;
+
+export const SUBCATEGORIES_BY_SECTION: Partial<Record<ProductCategory, readonly string[]>> = {
+  Jewelry: JEWELRY_SUBCATEGORIES,
+  "Men's Wear": MENS_SUBCATEGORIES,
+};
 
 export const SECONDARY_SECTION_CATEGORIES: ProductCategory[] = [
   "Men's Wear",
@@ -65,7 +119,7 @@ export const HSN_CODE_PRESETS: Array<{ code: string; label: string; defaultGst: 
   { code: "5007", label: "5007 · Woven Silk Fabrics & Sarees", defaultGst: 5 },
   { code: "5208", label: "5208 · Woven Cotton Fabrics", defaultGst: 5 },
   { code: "5407", label: "5407 · Woven Synthetic / Organza Fabrics", defaultGst: 5 },
-  { code: "6204", label: "6204 · Women's Dresses, Suits & Co-ords", defaultGst: 5 },
+  { code: "6204", label: "6204 · Women's Dresses, Suits & Co-ord Sets", defaultGst: 5 },
   { code: "6205", label: "6205 · Men's Kurtas & Shirts", defaultGst: 5 },
   { code: "6211", label: "6211 · Ethnic & Occasion Garments", defaultGst: 5 },
   { code: "3303", label: "3303 · Perfumes, Attars & Eau de Parfum", defaultGst: 18 },
@@ -120,6 +174,7 @@ export interface Product {
   name: string;
   category: ProductCategory;
   categories?: ProductCategory[];
+  subcategories?: string[];
   price: number;
   image_url: string;
   description?: string;

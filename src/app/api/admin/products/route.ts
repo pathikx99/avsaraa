@@ -11,7 +11,7 @@ import {
   populateVariantSkus,
   resolveNextStyleSequence,
 } from "@/lib/idGenerator";
-import { normalizeProducts } from "@/lib/productUtils";
+import { canonicalizeCategoryName, canonicalizeSubcategoryName, normalizeProducts } from "@/lib/productUtils";
 import { dispatchBackInStockAlerts } from "@/lib/backInStockNotifier";
 import { recordAdminAuditLog } from "@/lib/auditLogger";
 import { GST_RATE_OPTIONS, PRODUCT_CATEGORIES } from "@/types/product";
@@ -43,13 +43,53 @@ function resolveCategoriesPayload(
 
   const validAll: string[] = [];
   for (const c of candidates) {
-    if (!VALID_CATEGORIES.includes(c)) {
+    const canonical = canonicalizeCategoryName(c);
+    if (!canonical || !VALID_CATEGORIES.includes(canonical)) {
       return null;
     }
-    if (!validAll.includes(c)) validAll.push(c);
+    if (!validAll.includes(canonical)) validAll.push(canonical);
   }
   if (validAll.length === 0) return null;
   return { primary: validAll[0], all: validAll };
+}
+
+function sanitizeSubcategoriesIntoSpecs(
+  specs: Record<string, unknown>,
+  primaryCategory: string,
+  topLevelSubcategories?: unknown,
+  topLevelSubcategory?: unknown
+): void {
+  if (primaryCategory !== "Men's Wear" && primaryCategory !== "Jewelry") {
+    delete specs.subcategories;
+    delete specs.subcategory;
+    return;
+  }
+  const hasTopLevel = topLevelSubcategories !== undefined || topLevelSubcategory !== undefined;
+  const rawList: unknown[] = hasTopLevel
+    ? [
+        ...(Array.isArray(topLevelSubcategories) ? topLevelSubcategories : []),
+        ...(typeof topLevelSubcategory === "string" ? [topLevelSubcategory] : []),
+      ]
+    : [
+        ...(Array.isArray(specs.subcategories) ? specs.subcategories : []),
+        ...(typeof specs.subcategory === "string" ? [specs.subcategory] : []),
+      ];
+  const validSubs: string[] = [];
+  for (const item of rawList) {
+    if (typeof item === "string") {
+      const canonical = canonicalizeSubcategoryName(item, primaryCategory);
+      if (canonical && !validSubs.includes(canonical)) {
+        validSubs.push(canonical);
+      }
+    }
+  }
+  if (validSubs.length > 0) {
+    specs.subcategories = validSubs;
+    specs.subcategory = validSubs[0];
+  } else {
+    delete specs.subcategories;
+    delete specs.subcategory;
+  }
 }
 
 function parseOptionalGstRate(raw: unknown): number | null {
@@ -265,6 +305,7 @@ export async function POST(request: Request) {
         delete specs.size_chart;
       }
       specs.categories = resolvedCats.all;
+      sanitizeSubcategoriesIntoSpecs(specs, resolvedCats.primary, item.subcategories, item.subcategory);
       if (item.size_inventory && typeof item.size_inventory === "object") {
         specs.size_inventory = item.size_inventory;
       }
@@ -432,6 +473,10 @@ export async function PUT(request: Request) {
       (body.size_inventory && typeof body.size_inventory === "object") ||
       Boolean(resolvedUpdateCategories) ||
       parsedPutGstRate !== null ||
+      body.fabric !== undefined ||
+      body.weave !== undefined ||
+      body.subcategories !== undefined ||
+      body.subcategory !== undefined ||
       Boolean(body.sku) ||
       Boolean(body.hsn_code) ||
       Boolean(body.cluster_origin);
@@ -504,6 +549,19 @@ export async function PUT(request: Request) {
       }
       if (resolvedUpdateCategories) {
         putSpecs.categories = resolvedUpdateCategories.all;
+        sanitizeSubcategoriesIntoSpecs(
+          putSpecs,
+          resolvedUpdateCategories.primary,
+          body.subcategories,
+          body.subcategory
+        );
+      } else {
+        sanitizeSubcategoriesIntoSpecs(
+          putSpecs,
+          activeCategoryForSku,
+          body.subcategories,
+          body.subcategory
+        );
       }
       if (body.size_inventory && typeof body.size_inventory === "object") {
         putSpecs.size_inventory = body.size_inventory;

@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { sortProductsByShowcase } from "../../src/lib/showcaseOrderManager.ts";
 import { OCCASIONS_LIST, OFFER_BADGE_OPTIONS, type Product } from "../../src/types/product.ts";
 import {
+  canonicalizeCategoryName,
+  canonicalizeSubcategoryName,
   computeProductRatingSummary,
+  expandProductsByColor,
   formatBoughtCount,
   formatSizeChartCellValue,
   getActiveProductGalleryImages,
@@ -13,17 +16,27 @@ import {
   getOccasionTitleBySlug,
   getProductCategories,
   getProductDetailRows,
+  getProductSubcategories,
+  isColorVariantInStock,
   isWomenApparelProduct,
   normalizeOccasionSlug,
   normalizeProduct,
   parseDescriptionToDetailRows,
   productMatchesCategory,
   productMatchesOccasion,
+  productMatchesSubcategory,
+  reorderStringList,
   resolveProductImage,
   resolveProductSizeChart,
   serializeDetailRowsToSummary,
+  sortColorExpandedProducts,
 } from "../../src/lib/productUtils.ts";
-import { CATEGORY_SKU_CODES, formatVariantSku } from "../../src/lib/idGenerator.ts";
+import {
+  CATEGORY_SKU_CODES,
+  PRODUCT_SKU_REGEX,
+  formatVariantSku,
+  generateSequentialProductSkus,
+} from "../../src/lib/idGenerator.ts";
 import { ensureColorwayImagesForProduct } from "../../src/lib/colorwayGenerator.ts";
 import { computeInclusiveGst } from "../../src/lib/financials.ts";
 import {
@@ -381,15 +394,31 @@ describe("UX Features Unit Tests", () => {
   });
 
   describe("8. New Women's Categories & Product Detail Table Visibility", () => {
-    it("supports Short Kurti, Indo Western, and Lehnga categories with SKU codes and Women's scoping", () => {
-      for (const cat of ["Short Kurti", "Indo Western", "Lehnga"] as const) {
+    it("supports all 13 Women's categories and Jewelry/Men's sub-categories with SKU codes and scoping", () => {
+      for (const cat of [
+        "Sarees",
+        "Dresses",
+        "Co-ord Set",
+        "Anarkali",
+        "Gown",
+        "Lehenga",
+        "Chaniya Choli",
+        "Short Kurti",
+        "Indo Western",
+        "2-Piece",
+        "3-Piece",
+        "Top Wear",
+        "Bottom Wear",
+      ] as const) {
         assert.equal(isWomenApparelProduct({ category: cat }), true);
         assert.equal(getCategoryRouteHref(cat), `/products?category=${encodeURIComponent(cat)}`);
         assert.ok(CATEGORY_SKU_CODES[cat], `Missing SKU code for ${cat}`);
       }
       assert.equal(formatVariantSku("Short Kurti", "Ivory", "M", 12), "AVS-KRT-IVR-M-0012");
       assert.equal(formatVariantSku("Indo Western", "Black", "L", 7), "AVS-IND-BLK-L-0007");
-      assert.equal(formatVariantSku("Lehnga", "Crimson Red", "S", 3), "AVS-LHG-CRM-S-0003");
+      assert.equal(formatVariantSku("Lehenga", "Crimson Red", "S", 3), "AVS-LHG-CRM-S-0003");
+      assert.equal(formatVariantSku("2-Piece", "Sage", "M", 4), "AVS-2PC-SGE-M-0004");
+      assert.equal(formatVariantSku("Anarkali", "Maroon", "L", 5), "AVS-ANR-MRN-L-0005");
     });
 
     it("returns empty detail rows when no table boxes are filled and only renders filled boxes", () => {
@@ -484,12 +513,15 @@ describe("UX Features Unit Tests", () => {
         ["S", "M", "L"]
       );
 
-      const lehngaDefault = getDefaultSizeChartForCategory("Lehnga", ["M", "XL"]);
-      assert.deepEqual(lehngaDefault.columns, ["Size", "Bust", "Waist", "Blouse Length", "Lehnga Length"]);
+      const lehngaDefault = getDefaultSizeChartForCategory("Lehenga", ["M", "XL"]);
+      assert.deepEqual(lehngaDefault.columns, ["Size", "Bust", "Waist", "Blouse Length", "Lehenga Length"]);
       assert.deepEqual(
         lehngaDefault.rows.map((r) => r[0]),
         ["M", "XL"]
       );
+
+      const bottomDefault = getDefaultSizeChartForCategory("Bottom Wear", ["S", "M"]);
+      assert.deepEqual(bottomDefault.columns, ["Size", "Waist", "Hip", "Inseam", "Outseam Length"]);
 
       const mensDefault = getDefaultSizeChartForCategory("Men's Wear", ["38 (S)", "40 (M)"]);
       assert.deepEqual(mensDefault.columns, ["Size", "Chest", "Shoulder", "Kurta Length"]);
@@ -497,8 +529,8 @@ describe("UX Features Unit Tests", () => {
 
       const customProduct: Product = {
         id: "custom-chart-1",
-        name: "Bespoke Bridal Lehnga",
-        category: "Lehnga",
+        name: "Bespoke Bridal Lehenga",
+        category: "Lehenga",
         price: 24999,
         image_url: "/images/occasion_wedding.jpg",
         available_sizes: ["S", "M"],
@@ -618,6 +650,138 @@ describe("UX Features Unit Tests", () => {
 
       const drawerSrc = fs.readFileSync(path.resolve("src/components/CartDrawer.tsx"), "utf-8");
       assert.ok(drawerSrc.includes("variantName"));
+    });
+
+    it("canonicalizes legacy spellings and supports Jewelry & Men's multi-subcategories", () => {
+      assert.equal(canonicalizeCategoryName("Lehnga"), "Lehenga");
+      assert.equal(canonicalizeCategoryName("Co-ords"), "Co-ord Set");
+      assert.equal(canonicalizeCategoryName("2 - Piece"), "2-Piece");
+      assert.equal(canonicalizeSubcategoryName("Earings", "Jewelry"), "Earrings");
+      assert.equal(canonicalizeSubcategoryName("Jhumkhas", "Jewelry"), "Jhumkas");
+      assert.equal(canonicalizeSubcategoryName("Indo - western", "Men's Wear"), "Indo-Western");
+      assert.equal(canonicalizeSubcategoryName("Kurta", "Jewelry"), null);
+
+      const twoPieceSku = formatVariantSku("2-Piece", "Sage", "M", 1);
+      assert.equal(PRODUCT_SKU_REGEX.test(twoPieceSku), true);
+
+      const jewelryProd: Product = {
+        id: "jwl-multi-1",
+        name: "Kundan Necklace & Jhumkas Set",
+        category: "Jewelry",
+        price: 3999,
+        image_url: "/images/section_jewelry.jpg",
+        specifications: {
+          subcategory: "Necklace",
+          subcategories: ["Necklace", "Jhumkas", "Set"],
+        },
+      };
+      assert.deepEqual(getProductSubcategories(jewelryProd), ["Necklace", "Jhumkas", "Set"]);
+      assert.equal(productMatchesSubcategory(jewelryProd, "Jhumkas"), true);
+      assert.equal(productMatchesSubcategory(jewelryProd, "Ring"), false);
+      assert.equal(isWomenApparelProduct(jewelryProd), false);
+
+      assert.deepEqual(reorderStringList(["a", "b", "c", "d"], 3, 1), ["a", "d", "b", "c"]);
+      assert.deepEqual(reorderStringList(["a", "b", "c"], 0, 2), ["b", "c", "a"]);
+      assert.deepEqual(reorderStringList(["a", "b"], 1, 1), ["a", "b"]);
+      assert.deepEqual(reorderStringList(["a", "b"], -1, 1), ["a", "b"]);
+    });
+
+    it("expands products with multiple colour variants into separate catalog cards and evaluates per-colour stock", () => {
+      const multiColorSaree: Product = {
+        id: "saree-multi-1",
+        name: "Banarasi Silk Saree",
+        category: "Sarees",
+        price: 8999,
+        image_url: "/images/saree_model_hero.jpg",
+        stock_count: 5,
+        color_variants: [
+          { name: "Crimson Red", hex: "#8B0000", stock: 3 },
+          { name: "Royal Blue", hex: "#1B3B6F", stock: 0 },
+          { name: "Crimson Red", hex: "#9E1B32", sizes: [{ size: "Free Size", stock: 2 }] },
+        ],
+      };
+      const plainKurti: Product = {
+        id: "kurti-plain-1",
+        name: "Cotton Short Kurti",
+        category: "Short Kurti",
+        price: 999,
+        image_url: "/images/occasion_everyday.jpg",
+        stock_count: 4,
+      };
+
+      const expanded = expandProductsByColor([multiColorSaree, plainKurti]);
+      assert.equal(expanded.length, 4);
+      // Primary cards first (one per product), followed by additional colour variants
+      assert.equal(expanded[0].product.id, "saree-multi-1");
+      assert.equal(expanded[0].colorVariantName, "Crimson Red");
+      assert.equal(expanded[1].product.id, "kurti-plain-1");
+      assert.equal(expanded[1].colorVariantName, null);
+      assert.equal(expanded[2].product.id, "saree-multi-1");
+      assert.equal(expanded[2].colorVariantName, "Royal Blue");
+      assert.equal(expanded[3].product.id, "saree-multi-1");
+      assert.equal(expanded[3].colorVariantName, "Crimson Red");
+      assert.equal(new Set(expanded.map((e) => e.key)).size, 4);
+
+      assert.equal(isColorVariantInStock(multiColorSaree, "Crimson Red"), true);
+      assert.equal(isColorVariantInStock(multiColorSaree, "Royal Blue"), false);
+      assert.equal(isColorVariantInStock(plainKurti, null), true);
+
+      const sortedAsc = sortColorExpandedProducts(expanded, "price-asc");
+      assert.deepEqual(
+        sortedAsc.map((c) => c.product.price),
+        [999, 8999, 8999, 8999]
+      );
+      const sortedDesc = sortColorExpandedProducts(expanded, "price-desc");
+      assert.deepEqual(
+        sortedDesc.map((c) => c.product.price),
+        [8999, 8999, 8999, 999]
+      );
+    });
+
+    it("accepts alphanumeric 2PC/3PC SKUs from next_product_sku RPC and scopes subcategories to Men's/Jewelry", async () => {
+      const mockRpcClient = {
+        rpc: async (_fn: string, args?: Record<string, unknown>) => {
+          const cat = args?.p_category;
+          if (cat === "2-Piece") return { data: "AVS-2PC-2612-0042", error: null };
+          if (cat === "3-Piece") return { data: "AVS-3PC-2612-0043", error: null };
+          return { data: "AVS-PRD-2612-0044", error: null };
+        },
+        from: () => {
+          throw new Error("Should not fall back to table scan when RPC returns valid 2PC/3PC SKU");
+        },
+      };
+
+      const skus = await generateSequentialProductSkus(mockRpcClient, [
+        { category: "2-Piece" },
+        { category: "3-Piece" },
+      ]);
+      assert.deepEqual(skus, ["AVS-2PC-2612-0042", "AVS-3PC-2612-0043"]);
+
+      const sareeWithStaleSub: Product = {
+        id: "saree-stale-sub",
+        name: "Banarasi Silk Saree",
+        category: "Sarees",
+        price: 5999,
+        image_url: "/images/saree_model_hero.jpg",
+        specifications: {
+          subcategory: "Necklace",
+          subcategories: ["Necklace", "Kurta"],
+        },
+      };
+      assert.deepEqual(getProductSubcategories(sareeWithStaleSub), []);
+      assert.equal(productMatchesSubcategory(sareeWithStaleSub, "Necklace"), false);
+
+      const mensWithInvalidSub: Product = {
+        id: "mens-mixed-sub",
+        name: "Silk Kurta",
+        category: "Men's Wear",
+        price: 2999,
+        image_url: "/images/section_mens.jpg",
+        specifications: {
+          subcategories: ["Kurta", "Necklace"],
+        },
+      };
+      assert.deepEqual(getProductSubcategories(mensWithInvalidSub), ["Kurta"]);
     });
   });
 });

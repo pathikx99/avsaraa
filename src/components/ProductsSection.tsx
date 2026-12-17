@@ -5,10 +5,23 @@ import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Product, ProductCategory, OCCASIONS_LIST } from "@/types/product";
 import {
+  Product,
+  ProductCategory,
+  OCCASIONS_LIST,
+  WOMEN_CORE_CATEGORIES,
+  MENS_SUBCATEGORIES,
+  JEWELRY_SUBCATEGORIES,
+} from "@/types/product";
+import {
+  canonicalizeCategoryName,
+  canonicalizeSubcategoryName,
+  expandProductsByColor,
   productMatchesCategory,
+  productMatchesSubcategory,
   getProductCategories,
+  getProductSubcategories,
+  isColorVariantInStock,
   isWomenApparelProduct,
   productMatchesOccasion,
   getOccasionTitleBySlug,
@@ -17,6 +30,7 @@ import {
   getColorVariantPrimaryImage,
   getProductDetailRows,
   resolveVariantUnitPrice,
+  sortColorExpandedProducts,
   formatINR,
 } from "@/lib/productUtils";
 import { SlidersIcon, CloseIcon, SearchIcon, ShoppingBagIcon, CheckIcon } from "./Icons";
@@ -52,6 +66,7 @@ export default function ProductsSection({
 
   const urlDefaults = useMemo(() => {
     const categoryQuery = searchParams?.get("category");
+    const subQuery = searchParams?.get("sub");
     const searchParam = searchParams?.get("search") || "";
     const occasionParam = normalizeOccasionSlug(searchParams?.get("occasion"));
     const maxPriceParam = searchParams?.get("maxPrice");
@@ -61,43 +76,51 @@ export default function ProductsSection({
       maxPriceParam && !isNaN(Number(maxPriceParam)) ? Number(maxPriceParam) : initialMaxPrice;
 
     let derivedCategory: ProductDisplayCategory = initialCategory;
+    const derivedCategories: ProductDisplayCategory[] = [];
     let effectiveMax = parsedMax;
 
     if (parsedMax !== null && parsedMax <= 1299) {
       derivedCategory = "Under ₹1,299";
+      derivedCategories.push("Under ₹1,299");
     } else if (categoryQuery) {
-      const normalized = categoryQuery.toLowerCase();
-      if (normalized.includes("1299") || normalized.includes("under")) {
-        derivedCategory = "Under ₹1,299";
+      const tokens = categoryQuery
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      for (const token of tokens) {
+        const normalized = token.toLowerCase();
+        if (normalized.includes("1299") || normalized.includes("under")) {
+          if (!derivedCategories.includes("Under ₹1,299")) derivedCategories.push("Under ₹1,299");
+        } else if (normalized === "all") {
+          derivedCategory = "ALL";
+        } else {
+          const canonical = canonicalizeCategoryName(token);
+          if (canonical && !derivedCategories.includes(canonical)) {
+            derivedCategories.push(canonical);
+          }
+        }
+      }
+      if (derivedCategories.length > 0) {
+        derivedCategory = derivedCategories[0];
+      }
+      if (derivedCategories.length === 1 && derivedCategories[0] === "Under ₹1,299") {
         effectiveMax = 1299;
-      } else if (normalized.includes("saree")) {
-        derivedCategory = "Sarees";
-      } else if (normalized.includes("dress")) {
-        derivedCategory = "Dresses";
-      } else if (normalized.includes("co-ord") || normalized.includes("coord")) {
-        derivedCategory = "Co-ords";
-      } else if (normalized.includes("short kurti") || normalized.includes("kurti")) {
-        derivedCategory = "Short Kurti";
-      } else if (normalized.includes("indo western") || normalized.includes("indo-western")) {
-        derivedCategory = "Indo Western";
-      } else if (normalized.includes("lehnga") || normalized.includes("lehenga")) {
-        derivedCategory = "Lehnga";
-      } else if (normalized.includes("men")) {
-        derivedCategory = "Men's Wear";
-      } else if (normalized.includes("perfume")) {
-        derivedCategory = "Perfumes";
-      } else if (normalized.includes("jewel")) {
-        derivedCategory = "Jewelry";
-      } else if (normalized.includes("new")) {
-        derivedCategory = "New Arrivals";
-      } else if (normalized.includes("occasion")) {
-        derivedCategory = "Occasion Wear";
-      } else if (normalized === "all") {
-        derivedCategory = "ALL";
       }
     } else if (initialCategory === "Under ₹1,299") {
       derivedCategory = "Under ₹1,299";
+      derivedCategories.push("Under ₹1,299");
       effectiveMax = 1299;
+    }
+
+    const derivedSubcategories: string[] = [];
+    if (subQuery && (sectionScope === "mens" || sectionScope === "jewelry")) {
+      const sectionCat = sectionScope === "mens" ? "Men's Wear" : "Jewelry";
+      for (const token of subQuery.split(",").map((t) => t.trim()).filter(Boolean)) {
+        const canonicalSub = canonicalizeSubcategoryName(token, sectionCat);
+        if (canonicalSub && !derivedSubcategories.includes(canonicalSub)) {
+          derivedSubcategories.push(canonicalSub);
+        }
+      }
     }
 
     const derivedSort: "featured" | "bestsellers" | "newest" | "price-asc" | "price-desc" =
@@ -110,17 +133,21 @@ export default function ProductsSection({
 
     return {
       category: derivedCategory,
+      categories: derivedCategories,
+      subcategories: derivedSubcategories,
       search: searchParam,
       occasion: occasionParam,
       maxPrice: effectiveMax,
       priceBracket: derivedBracket,
       sort: derivedSort,
     };
-  }, [searchParams, initialCategory, initialMaxPrice]);
+  }, [searchParams, initialCategory, initialMaxPrice, sectionScope]);
 
   interface LocalOverrides {
     paramsKey: string;
     category?: ProductDisplayCategory;
+    categories?: ProductDisplayCategory[];
+    subcategories?: string[];
     search?: string;
     occasion?: string | null;
     maxPrice?: number | null;
@@ -129,9 +156,22 @@ export default function ProductsSection({
   }
 
   const [overrides, setOverrides] = useState<LocalOverrides>({ paramsKey: currentParamsKey });
+  const [multiSelectPreference, setMultiSelectPreference] = useState<boolean | null>(null);
   const hasMatchingOverrides = overrides.paramsKey === currentParamsKey;
 
   const activeCategory = (hasMatchingOverrides ? overrides.category : undefined) ?? urlDefaults.category;
+  const activeCategories = useMemo<ProductDisplayCategory[]>(
+    () => (hasMatchingOverrides && overrides.categories !== undefined ? overrides.categories : urlDefaults.categories),
+    [hasMatchingOverrides, overrides.categories, urlDefaults.categories]
+  );
+  const activeSubcategories = useMemo<string[]>(
+    () => (hasMatchingOverrides && overrides.subcategories !== undefined ? overrides.subcategories : urlDefaults.subcategories),
+    [hasMatchingOverrides, overrides.subcategories, urlDefaults.subcategories]
+  );
+  const isMultiSelectMode =
+    multiSelectPreference !== null
+      ? multiSelectPreference
+      : urlDefaults.categories.length > 1 || urlDefaults.subcategories.length > 1;
   const searchQuery = (hasMatchingOverrides ? overrides.search : undefined) ?? urlDefaults.search;
   const activeOccasion =
     hasMatchingOverrides && overrides.occasion !== undefined ? overrides.occasion : urlDefaults.occasion;
@@ -141,7 +181,23 @@ export default function ProductsSection({
   const sortBy = (hasMatchingOverrides ? overrides.sort : undefined) ?? urlDefaults.sort;
 
   const setActiveCategory = (category: ProductDisplayCategory) =>
-    setOverrides((prev) => ({ ...(prev.paramsKey === currentParamsKey ? prev : { paramsKey: currentParamsKey }), category }));
+    setOverrides((prev) => ({
+      ...(prev.paramsKey === currentParamsKey ? prev : { paramsKey: currentParamsKey }),
+      category,
+      categories: category === "ALL" ? [] : [category],
+    }));
+  const setActiveCategories = (categories: ProductDisplayCategory[]) =>
+    setOverrides((prev) => ({
+      ...(prev.paramsKey === currentParamsKey ? prev : { paramsKey: currentParamsKey }),
+      category: categories[0] || "ALL",
+      categories,
+    }));
+  const setActiveSubcategories = (subcategories: string[]) =>
+    setOverrides((prev) => ({
+      ...(prev.paramsKey === currentParamsKey ? prev : { paramsKey: currentParamsKey }),
+      subcategories,
+    }));
+  const setMultiSelectMode = (multiSelect: boolean) => setMultiSelectPreference(multiSelect);
   const setSearchQuery = (search: string) =>
     setOverrides((prev) => ({ ...(prev.paramsKey === currentParamsKey ? prev : { paramsKey: currentParamsKey }), search }));
   const setActiveOccasion = (occasion: string | null) =>
@@ -209,16 +265,18 @@ export default function ProductsSection({
 
   const categoriesList: ProductDisplayCategory[] = [
     "ALL",
-    "Sarees",
-    "Dresses",
-    "Co-ords",
-    "Short Kurti",
-    "Indo Western",
-    "Lehnga",
+    ...WOMEN_CORE_CATEGORIES,
     "Under ₹1,299",
     "New Arrivals",
     "Occasion Wear",
   ];
+
+  const sectionSubcategories: readonly string[] =
+    sectionScope === "mens"
+      ? MENS_SUBCATEGORIES
+      : sectionScope === "jewelry"
+      ? JEWELRY_SUBCATEGORIES
+      : [];
 
   // Dynamically derive unique fabric / material options from scoped catalog
   const fabricOptions = useMemo(() => {
@@ -235,44 +293,50 @@ export default function ProductsSection({
   const processedProducts = useMemo(() => {
     let result = [...scopedProducts];
 
-    if (activeCategory === "Under ₹1,299") {
-      result = result.filter((p) => p.price <= 1299);
-    } else if (activeCategory === "New Arrivals") {
-      result = [...result]
-        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
-        .slice(0, 20);
-    } else if (activeCategory === "Occasion Wear") {
-      result = result.filter(
-        (p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)
-      );
-    } else if (activeCategory !== "ALL") {
-      result = result.filter((p) => productMatchesCategory(p, activeCategory));
+    if (sectionScope === "women") {
+      const selectedCats = activeCategories.filter((c) => c !== "ALL");
+      if (selectedCats.length > 0) {
+        const newestSet = selectedCats.includes("New Arrivals")
+          ? new Set(
+              [...scopedProducts]
+                .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+                .slice(0, 20)
+                .map((p) => p.id)
+            )
+          : null;
+        result = result.filter((p) =>
+          selectedCats.some((cat) => {
+            if (cat === "Under ₹1,299") return p.price <= 1299;
+            if (cat === "New Arrivals") return Boolean(newestSet?.has(p.id));
+            if (cat === "Occasion Wear") {
+              return productMatchesCategory(p, "Occasion Wear") || Boolean(p.occasion_tags && p.occasion_tags.length > 0);
+            }
+            return productMatchesCategory(p, cat);
+          })
+        );
+      } else if (activeCategory === "Under ₹1,299") {
+        result = result.filter((p) => p.price <= 1299);
+      } else if (activeCategory === "New Arrivals") {
+        result = [...result]
+          .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+          .slice(0, 20);
+      } else if (activeCategory === "Occasion Wear") {
+        result = result.filter(
+          (p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)
+        );
+      } else if (activeCategory !== "ALL") {
+        result = result.filter((p) => productMatchesCategory(p, activeCategory));
+      }
+    } else if ((sectionScope === "mens" || sectionScope === "jewelry") && activeSubcategories.length > 0) {
+      result = result.filter((p) => activeSubcategories.some((sub) => productMatchesSubcategory(p, sub)));
     }
 
     if (activeOccasion) {
       result = result.filter((p) => productMatchesOccasion(p, activeOccasion));
     }
 
-    if (activeMaxPrice !== null) {
-      result = result.filter((p) => p.price <= activeMaxPrice);
-    }
-
-    if (priceBracket === "under-1299") {
-      result = result.filter((p) => p.price <= 1299);
-    } else if (priceBracket === "1300-4999") {
-      result = result.filter((p) => p.price >= 1300 && p.price <= 4999);
-    } else if (priceBracket === "5000-14999") {
-      result = result.filter((p) => p.price >= 5000 && p.price <= 14999);
-    } else if (priceBracket === "15000-plus") {
-      result = result.filter((p) => p.price >= 15000);
-    }
-
     if (selectedFabric !== "all") {
       result = result.filter((p) => p.fabric?.toLowerCase() === selectedFabric.toLowerCase());
-    }
-
-    if (inStockOnly) {
-      result = result.filter((p) => p.stock_count === undefined || p.stock_count > 0);
     }
 
     if (searchQuery.trim()) {
@@ -281,24 +345,63 @@ export default function ProductsSection({
         (p) =>
           p.name.toLowerCase().includes(q) ||
           getProductCategories(p).some((c) => c.toLowerCase().includes(q)) ||
+          getProductSubcategories(p).some((s) => s.toLowerCase().includes(q)) ||
+          (p.color_variants && p.color_variants.some((cv) => (cv.name || "").toLowerCase().includes(q))) ||
           p.fabric?.toLowerCase().includes(q) ||
           p.description?.toLowerCase().includes(q) ||
           (p.occasion_tags && p.occasion_tags.some((tag) => tag.toLowerCase().includes(q)))
       );
     }
 
-    if (sortBy === "price-asc") {
-      result.sort((a, b) => a.price - b.price);
-    } else if (sortBy === "price-desc") {
-      result.sort((a, b) => b.price - a.price);
-    } else if (sortBy === "bestsellers") {
-      result.sort((a, b) => (b.sales_count || 0) - (a.sales_count || 0));
-    } else if (sortBy === "newest") {
-      result.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+    return result;
+  }, [
+    scopedProducts,
+    sectionScope,
+    activeCategory,
+    activeCategories,
+    activeSubcategories,
+    activeOccasion,
+    selectedFabric,
+    searchQuery,
+  ]);
+
+  const scopedColorCards = useMemo(() => expandProductsByColor(scopedProducts), [scopedProducts]);
+
+  const processedColorCards = useMemo(() => {
+    let expanded = expandProductsByColor(processedProducts);
+
+    if (activeMaxPrice !== null) {
+      expanded = expanded.filter(
+        (item) => resolveVariantUnitPrice(item.product, item.colorVariantName) <= activeMaxPrice
+      );
     }
 
-    return result;
-  }, [scopedProducts, activeCategory, activeOccasion, activeMaxPrice, priceBracket, selectedFabric, inStockOnly, searchQuery, sortBy]);
+    if (priceBracket === "under-1299") {
+      expanded = expanded.filter(
+        (item) => resolveVariantUnitPrice(item.product, item.colorVariantName) <= 1299
+      );
+    } else if (priceBracket === "1300-4999") {
+      expanded = expanded.filter((item) => {
+        const p = resolveVariantUnitPrice(item.product, item.colorVariantName);
+        return p >= 1300 && p <= 4999;
+      });
+    } else if (priceBracket === "5000-14999") {
+      expanded = expanded.filter((item) => {
+        const p = resolveVariantUnitPrice(item.product, item.colorVariantName);
+        return p >= 5000 && p <= 14999;
+      });
+    } else if (priceBracket === "15000-plus") {
+      expanded = expanded.filter(
+        (item) => resolveVariantUnitPrice(item.product, item.colorVariantName) >= 15000
+      );
+    }
+
+    if (inStockOnly) {
+      expanded = expanded.filter((item) => isColorVariantInStock(item.product, item.colorVariantName));
+    }
+
+    return sortColorExpandedProducts(expanded, sortBy);
+  }, [processedProducts, activeMaxPrice, priceBracket, inStockOnly, sortBy]);
 
   const activeFacetCount =
     (activeOccasion ? 1 : 0) +
@@ -311,6 +414,9 @@ export default function ProductsSection({
     setActiveOccasion(null);
     setActiveMaxPrice(null);
     setActiveCategory(sectionScope === "women" ? "ALL" : initialCategory);
+    setActiveCategories([]);
+    setActiveSubcategories([]);
+    setMultiSelectPreference(null);
     setPriceBracket("all");
     setSelectedFabric("all");
     setInStockOnly(false);
@@ -362,9 +468,12 @@ export default function ProductsSection({
     return ["XS", "S", "M", "L", "XL"];
   };
 
-  const openQuickView = (product: Product) => {
+  const openQuickView = (product: Product, preferredColor?: string | null) => {
     const colors = product.color_variants || [];
-    const initialColor = colors.length === 1 ? colors[0].name : "";
+    const matchedPreferred = preferredColor
+      ? colors.find((c) => (c.name || "").trim().toLowerCase() === preferredColor.trim().toLowerCase())?.name
+      : undefined;
+    const initialColor = matchedPreferred || (colors.length === 1 ? colors[0].name : "");
     const sizes = getDefaultSizesForProduct(product, initialColor);
     setSelectedProduct(product);
     setQuickViewColor(initialColor);
@@ -480,12 +589,64 @@ export default function ProductsSection({
           </div>
         )}
 
-        {/* 1. Category Tabs Bar (Women's Apparel sections only) */}
+        {/* 1. Category Tabs Bar (Women's Apparel — all 13 core + curated, with multi-select support) */}
         {sectionScope === "women" && (
           <div className="category-strip-wrap" style={{ marginBottom: "18px", position: "relative" }}>
-            <div className="category-scroll-strip" role="tablist" aria-label="Product Categories">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
+              <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: "#866951" }}>
+                Categories ({categoriesList.length - 1})
+                {activeCategories.length > 1 && ` · ${activeCategories.length} selected`}
+              </span>
+              <button
+                type="button"
+                aria-pressed={isMultiSelectMode}
+                onClick={() => {
+                  const next = !isMultiSelectMode;
+                  if (!next && urlDefaults.categories.length <= 1 && urlDefaults.subcategories.length <= 1) {
+                    setMultiSelectPreference(null);
+                  } else {
+                    setMultiSelectMode(next);
+                  }
+                  if (!next && activeCategories.length > 1) {
+                    const first = activeCategories[0];
+                    setActiveCategory(first);
+                    if (first === "Under ₹1,299") {
+                      setActiveMaxPrice(1299);
+                      setPriceBracket("under-1299");
+                      router.replace("/products?maxPrice=1299", { scroll: false });
+                    } else {
+                      setActiveMaxPrice(null);
+                      if (priceBracket === "under-1299") setPriceBracket("all");
+                      router.replace(`/products?category=${encodeURIComponent(first)}`, { scroll: false });
+                    }
+                  }
+                }}
+                style={{
+                  padding: "5px 12px",
+                  borderRadius: "999px",
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  letterSpacing: "0.04em",
+                  backgroundColor: isMultiSelectMode ? "#261B13" : "#FFFFFF",
+                  color: isMultiSelectMode ? "#ECC880" : "#5A4535",
+                  border: isMultiSelectMode ? "1px solid #261B13" : "1px solid #CFBEAD",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                }}
+              >
+                <span>{isMultiSelectMode ? "✓ Multi-Select On" : "+ Select Multiple"}</span>
+              </button>
+            </div>
+            <div className="category-scroll-strip" role="tablist" aria-label="Product Categories" style={{ flexWrap: "wrap", overflowX: "visible", rowGap: "8px" }}>
               {categoriesList.map((cat) => {
-                const isActive = activeCategory === cat;
+                const isActive =
+                  cat === "ALL"
+                    ? activeCategories.length === 0 && activeCategory === "ALL"
+                    : activeCategories.length > 0
+                    ? activeCategories.includes(cat)
+                    : activeCategory === cat;
                 const count =
                   cat === "ALL"
                     ? scopedProducts.length
@@ -496,53 +657,195 @@ export default function ProductsSection({
                     : cat === "Occasion Wear"
                     ? scopedProducts.filter((p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)).length
                     : scopedProducts.filter((p) => productMatchesCategory(p, cat)).length;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => {
-                    setActiveCategory(cat);
-                    if (cat === "ALL") {
-                      setActiveMaxPrice(null);
-                      setPriceBracket("all");
-                      router.replace("/products", { scroll: false });
-                    } else if (cat === "Under ₹1,299") {
-                      setActiveMaxPrice(1299);
-                      setPriceBracket("under-1299");
-                      router.replace("/products?maxPrice=1299", { scroll: false });
-                    } else {
-                      setActiveMaxPrice(null);
-                      if (priceBracket === "under-1299") setPriceBracket("all");
-                      router.replace(`/products?category=${encodeURIComponent(cat)}`, { scroll: false });
-                    }
-                  }}
-                  className="luxury-pill-tab"
-                  style={{
-                    padding: "9px 18px",
-                    borderRadius: "24px",
-                    fontSize: "12px",
-                    fontWeight: isActive ? 600 : 500,
-                    letterSpacing: "0.08em",
-                    textTransform: "uppercase",
-                    backgroundColor: isActive ? "#261B13" : "#FFFFFF",
-                    color: isActive ? "#FAF7F2" : "#5A4535",
-                    border: isActive ? "1px solid #261B13" : "1px solid #CFBEAD",
-                    cursor: "pointer",
-                    boxShadow: isActive ? "0 4px 14px rgba(38,27,19,0.15)" : "none",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "6px",
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
-                >
-                  <span>{cat}</span>
-                  <span style={{ fontSize: "11px", opacity: isActive ? 0.9 : 0.65 }}>({count})</span>
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      if (cat === "ALL") {
+                        setActiveCategories([]);
+                        setActiveMaxPrice(null);
+                        setPriceBracket("all");
+                        router.replace("/products", { scroll: false });
+                        return;
+                      }
+                      if (isMultiSelectMode) {
+                        const current = activeCategories.filter((c) => c !== "ALL");
+                        const next = current.includes(cat)
+                          ? current.filter((c) => c !== cat)
+                          : [...current, cat];
+                        setActiveCategories(next);
+                        if (next.length === 0) {
+                          setActiveMaxPrice(null);
+                          setPriceBracket("all");
+                          router.replace("/products", { scroll: false });
+                        } else if (next.length === 1 && next[0] === "Under ₹1,299") {
+                          setActiveMaxPrice(1299);
+                          setPriceBracket("under-1299");
+                          router.replace("/products?maxPrice=1299", { scroll: false });
+                        } else {
+                          setActiveMaxPrice(null);
+                          if (priceBracket === "under-1299") setPriceBracket("all");
+                          router.replace(
+                            `/products?category=${next.map((c) => encodeURIComponent(c)).join(",")}`,
+                            { scroll: false }
+                          );
+                        }
+                      } else {
+                        setActiveCategory(cat);
+                        if (cat === "Under ₹1,299") {
+                          setActiveMaxPrice(1299);
+                          setPriceBracket("under-1299");
+                          router.replace("/products?maxPrice=1299", { scroll: false });
+                        } else {
+                          setActiveMaxPrice(null);
+                          if (priceBracket === "under-1299") setPriceBracket("all");
+                          router.replace(`/products?category=${encodeURIComponent(cat)}`, { scroll: false });
+                        }
+                      }
+                    }}
+                    className="luxury-pill-tab"
+                    style={{
+                      padding: "8px 16px",
+                      borderRadius: "24px",
+                      fontSize: "12px",
+                      fontWeight: isActive ? 600 : 500,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      backgroundColor: isActive ? "#261B13" : "#FFFFFF",
+                      color: isActive ? "#FAF7F2" : "#5A4535",
+                      border: isActive ? "1px solid #261B13" : "1px solid #CFBEAD",
+                      cursor: "pointer",
+                      boxShadow: isActive ? "0 4px 14px rgba(38,27,19,0.15)" : "none",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {isMultiSelectMode && cat !== "ALL" && isActive && (
+                      <span style={{ fontSize: "11px", color: "#ECC880" }}>✓</span>
+                    )}
+                    <span>{cat}</span>
+                    <span style={{ fontSize: "11px", opacity: isActive ? 0.9 : 0.65 }}>({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 1B. Sub-category Tabs Bar for Men's Wear & Jewelry */}
+        {sectionSubcategories.length > 0 && (
+          <div className="category-strip-wrap" style={{ marginBottom: "18px", position: "relative" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
+              <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: "#866951" }}>
+                {sectionScope === "mens" ? "Men's Categories" : "Jewelry Categories"} ({sectionSubcategories.length})
+                {activeSubcategories.length > 1 && ` · ${activeSubcategories.length} selected`}
+              </span>
+              <button
+                type="button"
+                aria-pressed={isMultiSelectMode}
+                onClick={() => {
+                  const next = !isMultiSelectMode;
+                  if (!next && urlDefaults.categories.length <= 1 && urlDefaults.subcategories.length <= 1) {
+                    setMultiSelectPreference(null);
+                  } else {
+                    setMultiSelectMode(next);
+                  }
+                  const basePath = sectionScope === "mens" ? "/mens" : "/jewelry";
+                  if (!next && activeSubcategories.length > 1) {
+                    const first = activeSubcategories[0];
+                    setActiveSubcategories([first]);
+                    router.replace(`${basePath}?sub=${encodeURIComponent(first)}`, { scroll: false });
+                  }
+                }}
+                style={{
+                  padding: "5px 12px",
+                  borderRadius: "999px",
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  letterSpacing: "0.04em",
+                  backgroundColor: isMultiSelectMode ? "#261B13" : "#FFFFFF",
+                  color: isMultiSelectMode ? "#ECC880" : "#5A4535",
+                  border: isMultiSelectMode ? "1px solid #261B13" : "1px solid #CFBEAD",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                }}
+              >
+                <span>{isMultiSelectMode ? "✓ Multi-Select On" : "+ Select Multiple"}</span>
+              </button>
+            </div>
+            <div className="category-scroll-strip" role="tablist" aria-label="Section Subcategories" style={{ flexWrap: "wrap", overflowX: "visible", rowGap: "8px" }}>
+              {(["ALL", ...sectionSubcategories] as const).map((sub) => {
+                const isActive =
+                  sub === "ALL" ? activeSubcategories.length === 0 : activeSubcategories.includes(sub);
+                const count =
+                  sub === "ALL"
+                    ? scopedProducts.length
+                    : scopedProducts.filter((p) => productMatchesSubcategory(p, sub)).length;
+                const basePath = sectionScope === "mens" ? "/mens" : "/jewelry";
+                return (
+                  <button
+                    key={sub}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      if (sub === "ALL") {
+                        setActiveSubcategories([]);
+                        router.replace(basePath, { scroll: false });
+                        return;
+                      }
+                      if (isMultiSelectMode) {
+                        const next = activeSubcategories.includes(sub)
+                          ? activeSubcategories.filter((s) => s !== sub)
+                          : [...activeSubcategories, sub];
+                        setActiveSubcategories(next);
+                        router.replace(
+                          next.length > 0
+                            ? `${basePath}?sub=${next.map((s) => encodeURIComponent(s)).join(",")}`
+                            : basePath,
+                          { scroll: false }
+                        );
+                      } else {
+                        setActiveSubcategories([sub]);
+                        router.replace(`${basePath}?sub=${encodeURIComponent(sub)}`, { scroll: false });
+                      }
+                    }}
+                    className="luxury-pill-tab"
+                    style={{
+                      padding: "8px 16px",
+                      borderRadius: "24px",
+                      fontSize: "12px",
+                      fontWeight: isActive ? 600 : 500,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      backgroundColor: isActive ? "#261B13" : "#FFFFFF",
+                      color: isActive ? "#FAF7F2" : "#5A4535",
+                      border: isActive ? "1px solid #261B13" : "1px solid #CFBEAD",
+                      cursor: "pointer",
+                      boxShadow: isActive ? "0 4px 14px rgba(38,27,19,0.15)" : "none",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {isMultiSelectMode && sub !== "ALL" && isActive && (
+                      <span style={{ fontSize: "11px", color: "#ECC880" }}>✓</span>
+                    )}
+                    <span>{sub}</span>
+                    <span style={{ fontSize: "11px", opacity: isActive ? 0.9 : 0.65 }}>({count})</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -614,7 +917,7 @@ export default function ProductsSection({
           {/* Right Controls: Filters Toggle + Result Count + Sort */}
           <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "12px", color: "#6A584B", fontWeight: 500 }}>
-              Showing <strong style={{ color: "#261B13" }}>{processedProducts.length}</strong> of {scopedProducts.length}
+              Showing <strong style={{ color: "#261B13" }}>{processedColorCards.length}</strong> of {scopedColorCards.length}
             </span>
 
             <button
@@ -1021,7 +1324,7 @@ export default function ProductsSection({
               </div>
             ))}
           </div>
-        ) : processedProducts.length === 0 ? (
+        ) : processedColorCards.length === 0 ? (
           <div
             style={{
               backgroundColor: "#FFFFFF",
@@ -1093,10 +1396,11 @@ export default function ProductsSection({
           </div>
         ) : (
           <div className="responsive-product-grid">
-            {processedProducts.map((product) => (
+            {processedColorCards.map((item) => (
               <ProductCard
-                key={product.id}
-                product={product}
+                key={item.key}
+                product={item.product}
+                initialColor={item.colorVariantName}
                 onQuickView={openQuickView}
               />
             ))}
@@ -1295,11 +1599,11 @@ export default function ProductsSection({
                         <span style={{ fontWeight: 400, color: "#6A584B" }}>{quickViewColor}</span>
                       </div>
                       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                        {selectedProduct.color_variants.map((v) => {
+                        {selectedProduct.color_variants.map((v, vIdx) => {
                           const active = quickViewColor === v.name;
                           return (
                             <button
-                              key={v.name}
+                              key={`${v.name}-${vIdx}`}
                               type="button"
                               onClick={() => {
                                 setQuickViewColor(v.name);

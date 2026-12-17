@@ -32,8 +32,10 @@ import {
   Product,
   ProductCategory,
   ProductSizeChart,
+  PRODUCT_CATEGORIES,
   WOMEN_APPAREL_CATEGORIES,
   SECONDARY_SECTION_CATEGORIES,
+  SUBCATEGORIES_BY_SECTION,
   OCCASIONS_LIST,
   OFFER_BADGE_OPTIONS,
   GST_RATE_OPTIONS,
@@ -51,9 +53,11 @@ import { prepareImageForUpload, readUploadResponse } from "@/lib/clientImageUplo
 import {
   getProductCategories,
   getProductDetailRows,
+  getProductSubcategories,
   normalizeProduct,
   parseDescriptionToDetailRows,
   productMatchesCategory,
+  reorderStringList,
   serializeDetailRowsToSummary,
 } from "@/lib/productUtils";
 
@@ -196,6 +200,8 @@ export default function AdminDashboardPage() {
   const [productPhotoUploadNotice, setProductPhotoUploadNotice] = useState<string | null>(null);
   const [isUploadingGallery, setIsUploadingGallery] = useState(false);
   const [galleryUploadNotice, setGalleryUploadNotice] = useState<string | null>(null);
+  const [draggingGallerySource, setDraggingGallerySource] = useState<number | "main" | null>(null);
+  const [dragOverGalleryTarget, setDragOverGalleryTarget] = useState<number | "main" | null>(null);
 
   // Bulk Product Selection & Inline Quick-Edit State
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
@@ -229,6 +235,7 @@ export default function AdminDashboardPage() {
     name: string;
     category: ProductCategory;
     categories: ProductCategory[];
+    subcategories: string[];
     price: string;
     mrp: string;
     discount_percent: string;
@@ -275,6 +282,7 @@ export default function AdminDashboardPage() {
     name: "",
     category: "Sarees",
     categories: ["Sarees"],
+    subcategories: [],
     price: "",
     mrp: "",
     discount_percent: "0",
@@ -895,6 +903,7 @@ export default function AdminDashboardPage() {
       name: "",
       category: "Sarees",
       categories: ["Sarees"],
+      subcategories: [],
       price: "",
       mrp: "",
       discount_percent: "0",
@@ -952,6 +961,7 @@ export default function AdminDashboardPage() {
     const promoTag = (product.occasion_tags || []).find((t) => PROMO_TAG_LIST.includes(t)) || "";
     const nonPromoOccasions = (product.occasion_tags || []).filter((t) => !PROMO_TAG_LIST.includes(t));
     const resolvedCategories = getProductCategories(product);
+    const resolvedSubcategories = getProductSubcategories(product);
 
     const sizes = Array.isArray(product.available_sizes) && product.available_sizes.length > 0
       ? product.available_sizes
@@ -1014,6 +1024,7 @@ export default function AdminDashboardPage() {
       name: product.name,
       category: resolvedCategories[0] || product.category,
       categories: resolvedCategories.length > 0 ? resolvedCategories : [product.category],
+      subcategories: resolvedSubcategories,
       price: String(product.price),
       mrp: product.mrp ? String(product.mrp) : "",
       discount_percent: product.discount_percent !== undefined ? String(product.discount_percent) : "0",
@@ -1240,6 +1251,15 @@ export default function AdminDashboardPage() {
             pierced_hygiene: productForm.extra_specs.pierced_hygiene,
           }
         : {}),
+      ...(primaryCat === "Men's Wear" || primaryCat === "Jewelry"
+        ? {
+            subcategory: productForm.subcategories[0] || "",
+            subcategories: productForm.subcategories,
+          }
+        : {
+            subcategory: "",
+            subcategories: [],
+          }),
     };
     const configuredRows = getProductDetailRows({
       category: primaryCat,
@@ -1548,6 +1568,68 @@ export default function AdminDashboardPage() {
       ...prev,
       gallery_images: (prev.gallery_images || []).filter((_, i) => i !== indexToRemove),
     }));
+  };
+
+  const handleDropProductImage = (target: number | "main") => {
+    const source = draggingGallerySource;
+    setDraggingGallerySource(null);
+    setDragOverGalleryTarget(null);
+    if (source === null || source === target) return;
+
+    setProductForm((prev) => {
+      const currentGallery = [...(prev.gallery_images || [])];
+      if (typeof source === "number" && typeof target === "number") {
+        return {
+          ...prev,
+          gallery_images: reorderStringList(currentGallery, source, target),
+        };
+      }
+      if (typeof source === "number" && target === "main") {
+        const promoted = currentGallery[source];
+        if (!promoted) return prev;
+        const remaining = currentGallery.filter((u, i) => i !== source && u !== promoted);
+        const prevMain = prev.image_url?.trim();
+        const nextGallery = prevMain && prevMain !== promoted
+          ? Array.from(new Set([prevMain, ...remaining]))
+          : remaining;
+        return {
+          ...prev,
+          image_url: promoted,
+          gallery_images: nextGallery,
+        };
+      }
+      if (source === "main" && typeof target === "number") {
+        const currentMain = prev.image_url?.trim();
+        const targetUrl = currentGallery[target];
+        if (!currentMain || !targetUrl) return prev;
+        const nextGallery = [...currentGallery];
+        nextGallery[target] = currentMain;
+        return {
+          ...prev,
+          image_url: targetUrl,
+          gallery_images: Array.from(new Set(nextGallery.filter((u) => u !== targetUrl))),
+        };
+      }
+      return prev;
+    });
+  };
+
+  const handlePromoteGalleryToMain = (idx: number) => {
+    setProductForm((prev) => {
+      const currentGallery = [...(prev.gallery_images || [])];
+      const promoted = currentGallery[idx];
+      if (!promoted) return prev;
+      const remaining = currentGallery.filter((u, i) => i !== idx && u !== promoted);
+      const prevMain = prev.image_url?.trim();
+      const nextGallery = prevMain && prevMain !== promoted
+        ? Array.from(new Set([prevMain, ...remaining]))
+        : remaining;
+      return {
+        ...prev,
+        image_url: promoted,
+        gallery_images: nextGallery,
+      };
+    });
   };
 
   // CSV Parsing and Bulk Ingestion
@@ -3818,17 +3900,11 @@ export default function AdminDashboardPage() {
                     <option value="LOW_STOCK">⚠️ Low Stock (≤ 3)</option>
                     <option value="OUT_OF_STOCK">● Sold Out (0)</option>
                     <option value="UNDER_1299">💎 Under ₹1,299</option>
-                    <option value="Sarees">Sarees</option>
-                    <option value="Dresses">Dresses</option>
-                    <option value="Co-ords">Co-ords</option>
-                    <option value="Short Kurti">Short Kurti</option>
-                    <option value="Indo Western">Indo Western</option>
-                    <option value="Lehnga">Lehnga</option>
-                    <option value="Men's Wear">{"Men's Wear"}</option>
-                    <option value="Perfumes">Perfumes</option>
-                    <option value="Jewelry">Jewelry</option>
-                    <option value="New Arrivals">New Arrivals</option>
-                    <option value="Occasion Wear">Occasion Wear</option>
+                    {PRODUCT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
                   </select>
                 )}
 
@@ -5330,7 +5406,12 @@ export default function AdminDashboardPage() {
                                       const autoWomenPatch: Partial<typeof prev> =
                                         !editingProduct && SECONDARY_SECTION_CATEGORIES.includes(prev.category)
                                           ? {
-                                              hsn_code: nextPrimary === "Sarees" ? "5007" : "6204",
+                                              hsn_code:
+                                                nextPrimary === "Sarees"
+                                                  ? "5007"
+                                                  : nextPrimary === "Lehenga" || nextPrimary === "Chaniya Choli"
+                                                  ? "6211"
+                                                  : "6204",
                                               gst_rate: "5",
                                               available_sizes: nextPrimary === "Sarees" ? ["Free Size"] : ["S", "M", "L", "XL"],
                                               size_inventory:
@@ -5347,6 +5428,7 @@ export default function AdminDashboardPage() {
                                         ...autoWomenPatch,
                                         categories: nextCats.length > 0 ? nextCats : [cat],
                                         category: nextPrimary,
+                                        subcategories: [],
                                       };
                                     });
                                   }}
@@ -5423,6 +5505,7 @@ export default function AdminDashboardPage() {
                                         ...autoTaxPatch,
                                         categories: nextCats,
                                         category: nextPrimary,
+                                        subcategories: prev.category === nextPrimary ? prev.subcategories : [],
                                       };
                                     });
                                   }}
@@ -5447,6 +5530,59 @@ export default function AdminDashboardPage() {
                             })}
                           </div>
                         </div>
+
+                        {(() => {
+                          const activePrimary = productForm.categories[0] || productForm.category;
+                          const subOptions = SUBCATEGORIES_BY_SECTION[activePrimary];
+                          if (!subOptions || subOptions.length === 0) return null;
+                          return (
+                            <div style={{ borderTop: "1px dashed #DFD2C4", paddingTop: "8px" }}>
+                              <span style={{ display: "block", fontSize: "10px", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#866951", marginBottom: "5px" }}>
+                                {activePrimary === "Jewelry" ? "Jewelry Sub-categories" : "Men's Sub-categories"} (Select 1 or more)
+                              </span>
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                                {subOptions.map((sub) => {
+                                  const selected = productForm.subcategories.includes(sub);
+                                  const isPrimary = productForm.subcategories[0] === sub;
+                                  return (
+                                    <button
+                                      key={sub}
+                                      type="button"
+                                      onClick={() => {
+                                        setProductForm((prev) => {
+                                          const already = prev.subcategories.includes(sub);
+                                          const nextSubs = already
+                                            ? prev.subcategories.filter((s) => s !== sub)
+                                            : [...prev.subcategories, sub];
+                                          return {
+                                            ...prev,
+                                            subcategories: nextSubs,
+                                          };
+                                        });
+                                      }}
+                                      style={{
+                                        padding: "5px 11px",
+                                        borderRadius: "999px",
+                                        border: selected ? "1px solid #261B13" : "1px solid #CFBEAD",
+                                        backgroundColor: selected ? "#261B13" : "#FFFFFF",
+                                        color: selected ? "#FAF7F2" : "#5A4535",
+                                        fontSize: "12px",
+                                        fontWeight: 600,
+                                        cursor: "pointer",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "4px",
+                                      }}
+                                    >
+                                      <span>{sub}</span>
+                                      {isPrimary && <span style={{ fontSize: "9px", color: "#ECC880" }}>★</span>}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -5526,7 +5662,45 @@ export default function AdminDashboardPage() {
                         )}
 
                         {productForm.image_url ? (
-                          <div style={{ marginTop: "6px", display: "flex", alignItems: "center", gap: "12px", padding: "8px", backgroundColor: "#FFFFFF", borderRadius: "8px", border: "1px solid #E8DED3" }}>
+                          <div
+                            draggable
+                            onDragStart={(e) => {
+                              setDraggingGallerySource("main");
+                              e.dataTransfer.effectAllowed = "move";
+                              e.dataTransfer.setData("text/plain", "main");
+                            }}
+                            onDragOver={(e) => {
+                              if (typeof draggingGallerySource === "number") {
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = "move";
+                                if (dragOverGalleryTarget !== "main") setDragOverGalleryTarget("main");
+                              }
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverGalleryTarget === "main") setDragOverGalleryTarget(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              handleDropProductImage("main");
+                            }}
+                            onDragEnd={() => {
+                              setDraggingGallerySource(null);
+                              setDragOverGalleryTarget(null);
+                            }}
+                            style={{
+                              marginTop: "6px",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "12px",
+                              padding: "8px",
+                              backgroundColor: dragOverGalleryTarget === "main" ? "#F7EFE4" : "#FFFFFF",
+                              borderRadius: "8px",
+                              border: dragOverGalleryTarget === "main" ? "2px dashed #866951" : "1px solid #E8DED3",
+                              opacity: draggingGallerySource === "main" ? 0.5 : 1,
+                              cursor: "grab",
+                              transition: "border 0.15s ease, background-color 0.15s ease",
+                            }}
+                          >
                             <div
                               style={{
                                 width: "52px",
@@ -5543,16 +5717,44 @@ export default function AdminDashboardPage() {
                               <img
                                 src={productForm.image_url}
                                 alt="Preview"
-                                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                style={{ width: "100%", height: "100%", objectFit: "cover", pointerEvents: "none" }}
                               />
                             </div>
                             <div style={{ minWidth: 0 }}>
                               <div style={{ fontSize: "12px", fontWeight: 600, color: "#0F7A50" }}>✓ Main cover photo ready</div>
-                              <div style={{ fontSize: "11px", color: "#866951", marginTop: "2px" }}>Automatically optimized for fast storefront loading.</div>
+                              <div style={{ fontSize: "11px", color: "#866951", marginTop: "2px" }}>
+                                {dragOverGalleryTarget === "main"
+                                  ? "Drop here to set as Main Cover photo"
+                                  : "Drag an extra photo here to swap as Main Cover."}
+                              </div>
                             </div>
                           </div>
                         ) : (
-                          <div style={{ padding: "14px", borderRadius: "8px", border: "1px dashed #CFBEAD", backgroundColor: "#FFFFFF", textAlign: "center", fontSize: "12px", color: "#866951" }}>
+                          <div
+                            onDragOver={(e) => {
+                              if (typeof draggingGallerySource === "number") {
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = "move";
+                                if (dragOverGalleryTarget !== "main") setDragOverGalleryTarget("main");
+                              }
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverGalleryTarget === "main") setDragOverGalleryTarget(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              handleDropProductImage("main");
+                            }}
+                            style={{
+                              padding: "14px",
+                              borderRadius: "8px",
+                              border: dragOverGalleryTarget === "main" ? "2px dashed #866951" : "1px dashed #CFBEAD",
+                              backgroundColor: dragOverGalleryTarget === "main" ? "#F7EFE4" : "#FFFFFF",
+                              textAlign: "center",
+                              fontSize: "12px",
+                              color: "#866951",
+                            }}
+                          >
                             Upload a main cover photo (JPG, PNG, or WebP)
                           </div>
                         )}
@@ -5566,7 +5768,7 @@ export default function AdminDashboardPage() {
                               Extra Product Photos ({productForm.gallery_images?.length || 0})
                             </label>
                             <span style={{ fontSize: "10.5px", color: "#866951" }}>
-                              Optional side, back, or close-up photos
+                              Drag photos to reorder · Drop on Main Cover or click ★ to swap
                             </span>
                           </div>
                           <label
@@ -5605,71 +5807,134 @@ export default function AdminDashboardPage() {
 
                         {productForm.gallery_images && productForm.gallery_images.length > 0 ? (
                           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(70px, 1fr))", gap: "8px", marginTop: "8px" }}>
-                            {productForm.gallery_images.map((imgUrl, idx) => (
-                              <div
-                                key={idx}
-                                style={{
-                                  position: "relative",
-                                  width: "100%",
-                                  paddingTop: "125%",
-                                  borderRadius: "6px",
-                                  overflow: "hidden",
-                                  border: "1px solid #CFBEAD",
-                                  backgroundColor: "#EDE4D8",
-                                }}
-                              >
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={imgUrl}
-                                  alt={`Gallery ${idx + 1}`}
+                            {productForm.gallery_images.map((imgUrl, idx) => {
+                              const isDragging = draggingGallerySource === idx;
+                              const isDragOver = dragOverGalleryTarget === idx && draggingGallerySource !== idx;
+                              return (
+                                <div
+                                  key={`${imgUrl}-${idx}`}
+                                  draggable
+                                  onDragStart={(e) => {
+                                    setDraggingGallerySource(idx);
+                                    e.dataTransfer.effectAllowed = "move";
+                                    e.dataTransfer.setData("text/plain", String(idx));
+                                  }}
+                                  onDragOver={(e) => {
+                                    if (draggingGallerySource !== null && draggingGallerySource !== idx) {
+                                      e.preventDefault();
+                                      e.dataTransfer.dropEffect = "move";
+                                      if (dragOverGalleryTarget !== idx) setDragOverGalleryTarget(idx);
+                                    }
+                                  }}
+                                  onDragLeave={() => {
+                                    if (dragOverGalleryTarget === idx) setDragOverGalleryTarget(null);
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    handleDropProductImage(idx);
+                                  }}
+                                  onDragEnd={() => {
+                                    setDraggingGallerySource(null);
+                                    setDragOverGalleryTarget(null);
+                                  }}
+                                  title="Drag to reorder or drop on Main Cover"
                                   style={{
-                                    position: "absolute",
-                                    top: 0,
-                                    left: 0,
+                                    position: "relative",
                                     width: "100%",
-                                    height: "100%",
-                                    objectFit: "cover",
-                                  }}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveGalleryImage(idx)}
-                                  title="Remove image"
-                                  style={{
-                                    position: "absolute",
-                                    top: "3px",
-                                    right: "3px",
-                                    backgroundColor: "rgba(38, 27, 19, 0.75)",
-                                    color: "#FFFFFF",
-                                    border: "none",
-                                    borderRadius: "50%",
-                                    width: "18px",
-                                    height: "18px",
-                                    fontSize: "10px",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    cursor: "pointer",
+                                    paddingTop: "125%",
+                                    borderRadius: "6px",
+                                    overflow: "hidden",
+                                    border: isDragOver ? "2px dashed #866951" : "1px solid #CFBEAD",
+                                    backgroundColor: "#EDE4D8",
+                                    opacity: isDragging ? 0.45 : 1,
+                                    transform: isDragOver ? "scale(1.04)" : "none",
+                                    cursor: "grab",
+                                    transition: "transform 0.15s ease, opacity 0.15s ease, border 0.15s ease",
                                   }}
                                 >
-                                  ✕
-                                </button>
-                                <span
-                                  style={{
-                                    position: "absolute",
-                                    bottom: "2px",
-                                    left: "3px",
-                                    fontSize: "9px",
-                                    color: "#FFFFFF",
-                                    backgroundColor: "rgba(0,0,0,0.5)",
-                                    padding: "1px 4px",
-                                    borderRadius: "3px",
-                                  }}
-                                >
-                                  #{idx + 1}
-                                </span>
-                              </div>
-                            ))}
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={imgUrl}
+                                    alt={`Gallery ${idx + 1}`}
+                                    style={{
+                                      position: "absolute",
+                                      top: 0,
+                                      left: 0,
+                                      width: "100%",
+                                      height: "100%",
+                                      objectFit: "cover",
+                                      pointerEvents: "none",
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handlePromoteGalleryToMain(idx);
+                                    }}
+                                    title="Set as Main Cover photo"
+                                    style={{
+                                      position: "absolute",
+                                      top: "3px",
+                                      left: "3px",
+                                      backgroundColor: "rgba(38, 27, 19, 0.75)",
+                                      color: "#ECC880",
+                                      border: "none",
+                                      borderRadius: "50%",
+                                      width: "18px",
+                                      height: "18px",
+                                      fontSize: "10px",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    ★
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRemoveGalleryImage(idx);
+                                    }}
+                                    title="Remove image"
+                                    style={{
+                                      position: "absolute",
+                                      top: "3px",
+                                      right: "3px",
+                                      backgroundColor: "rgba(38, 27, 19, 0.75)",
+                                      color: "#FFFFFF",
+                                      border: "none",
+                                      borderRadius: "50%",
+                                      width: "18px",
+                                      height: "18px",
+                                      fontSize: "10px",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    ✕
+                                  </button>
+                                  <span
+                                    style={{
+                                      position: "absolute",
+                                      bottom: "2px",
+                                      left: "3px",
+                                      fontSize: "9px",
+                                      color: "#FFFFFF",
+                                      backgroundColor: "rgba(0,0,0,0.5)",
+                                      padding: "1px 4px",
+                                      borderRadius: "3px",
+                                    }}
+                                  >
+                                    #{idx + 1}
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
                         ) : (
                           <div style={{ fontSize: "11px", color: "#866951", fontStyle: "italic", textAlign: "center", padding: "8px 0" }}>

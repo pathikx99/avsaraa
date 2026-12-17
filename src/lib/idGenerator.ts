@@ -6,15 +6,24 @@
  */
 
 /** Matches both legacy style SKUs (AVS-SAR-2611-0001) and variant SKUs (AVS-SAR-DFL-FS-0001). */
-export const PRODUCT_SKU_REGEX = /^AVS-[A-Z]{3}-(?:\d{4}|[A-Z0-9]{3}-[A-Z0-9]{1,8})-\d{4,}$/i;
+export const PRODUCT_SKU_REGEX = /^AVS-[A-Z0-9]{3}-(?:\d{4}|[A-Z0-9]{3}-[A-Z0-9]{1,8})-\d{4,}$/i;
 
 export const CATEGORY_SKU_CODES: Record<string, string> = {
   Sarees: "SAR",
   Dresses: "DRS",
+  "Co-ord Set": "CRD",
   "Co-ords": "CRD",
+  Anarkali: "ANR",
+  Gown: "GWN",
+  Lehenga: "LHG",
+  Lehnga: "LHG",
+  "Chaniya Choli": "CHC",
   "Short Kurti": "KRT",
   "Indo Western": "IND",
-  Lehnga: "LHG",
+  "2-Piece": "2PC",
+  "3-Piece": "3PC",
+  "Top Wear": "TOP",
+  "Bottom Wear": "BTM",
   "Men's Wear": "MEN",
   Perfumes: "PRF",
   Jewelry: "JWL",
@@ -353,7 +362,7 @@ export async function generateSequentialProductSkus(
     try {
       if (client && typeof client.rpc === "function") {
         const { data, error } = await client.rpc("next_product_sku", { p_category: item.category });
-        if (!error && typeof data === "string" && /^AVS-[A-Z]{3}-\d{4}-\d{4,}$/.test(data)) {
+        if (!error && typeof data === "string" && /^AVS-[A-Z0-9]{3}-\d{4}-\d{4,}$/.test(data)) {
           generated = data;
         }
       }

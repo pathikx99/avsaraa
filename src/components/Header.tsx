@@ -19,8 +19,8 @@ import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { useScrolled } from "./RevealSection";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
-import { formatINR, getProductCategories, resolveProductImage } from "@/lib/productUtils";
-import type { Product } from "@/types/product";
+import { formatINR, getProductCategories, getProductSubcategories, resolveProductImage } from "@/lib/productUtils";
+import { WOMEN_CORE_CATEGORIES, type Product } from "@/types/product";
 import type { User } from "@supabase/supabase-js";
 
 const ANNOUNCEMENTS = [
@@ -31,12 +31,19 @@ const ANNOUNCEMENTS = [
 ];
 
 const QUICK_SEARCH_TERMS = [
-  "Banarasi Silk",
   "Sarees",
   "Dresses",
+  "Co-ord Set",
+  "Anarkali",
+  "Gown",
+  "Lehenga",
+  "Chaniya Choli",
   "Short Kurti",
   "Indo Western",
-  "Lehnga",
+  "2-Piece",
+  "3-Piece",
+  "Top Wear",
+  "Bottom Wear",
   "Men's Kurtas",
   "Perfumes",
   "Jewelry",
@@ -63,6 +70,10 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
   const { totalWishlist } = useWishlist();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [productsMenuOpenPath, setProductsMenuOpenPath] = useState<string | null>(null);
+  const isProductsMenuOpen = productsMenuOpenPath === pathname;
+  const setIsProductsMenuOpen = (open: boolean) => setProductsMenuOpenPath(open ? pathname : null);
+  const productsMenuRef = useRef<HTMLDivElement>(null);
   const [moreMenuOpenPath, setMoreMenuOpenPath] = useState<string | null>(null);
   const isMoreOpen = moreMenuOpenPath === pathname;
   const setIsMoreOpen = (open: boolean) => setMoreMenuOpenPath(open ? pathname : null);
@@ -103,14 +114,20 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
     pathname.startsWith("/jewelry");
 
   useEffect(() => {
-    if (!isMoreOpen) return;
+    if (!isMoreOpen && !isProductsMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
         setMoreMenuOpenPath(null);
       }
+      if (productsMenuRef.current && !productsMenuRef.current.contains(e.target as Node)) {
+        setProductsMenuOpenPath(null);
+      }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreMenuOpenPath(null);
+      if (e.key === "Escape") {
+        setMoreMenuOpenPath(null);
+        setProductsMenuOpenPath(null);
+      }
     };
     document.addEventListener("mousedown", handleOutside);
     window.addEventListener("keydown", handleEsc);
@@ -118,7 +135,7 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
       document.removeEventListener("mousedown", handleOutside);
       window.removeEventListener("keydown", handleEsc);
     };
-  }, [isMoreOpen]);
+  }, [isMoreOpen, isProductsMenuOpen]);
 
   useEffect(() => {
     const syncUser = () => {
@@ -174,6 +191,7 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
         (p) =>
           p.name.toLowerCase().includes(q) ||
           getProductCategories(p).some((c) => c.toLowerCase().includes(q)) ||
+          getProductSubcategories(p).some((s) => s.toLowerCase().includes(q)) ||
           p.fabric?.toLowerCase().includes(q) ||
           p.description?.toLowerCase().includes(q)
       )
@@ -207,7 +225,7 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
       router.push("/perfumes");
     } else if (term === "Jewelry") {
       router.push("/jewelry");
-    } else if (term === "Short Kurti" || term === "Indo Western" || term === "Lehnga") {
+    } else if ((WOMEN_CORE_CATEGORIES as readonly string[]).includes(term)) {
       router.push(`/products?category=${encodeURIComponent(term)}`);
     } else {
       router.push(`/products?search=${encodeURIComponent(term)}`);
@@ -297,9 +315,108 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
               <Link href="/" className={`luxury-nav-link ${isHomeActive ? "active" : ""}`}>
                 Home
               </Link>
-              <Link href="/products" className={`luxury-nav-link ${isProductsActive ? "active" : ""}`}>
-                Products
-              </Link>
+              <div
+                ref={productsMenuRef}
+                style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: "2px" }}
+                onMouseEnter={() => setIsProductsMenuOpen(true)}
+                onMouseLeave={() => setIsProductsMenuOpen(false)}
+              >
+                <Link
+                  href="/products"
+                  onClick={() => setProductsMenuOpenPath(null)}
+                  className={`luxury-nav-link ${isProductsActive ? "active" : ""}`}
+                >
+                  Products
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setIsProductsMenuOpen(!isProductsMenuOpen)}
+                  aria-haspopup="menu"
+                  aria-expanded={isProductsMenuOpen}
+                  aria-label="Toggle Women's Apparel categories menu"
+                  className={`luxury-nav-link ${isProductsActive ? "active" : ""}`}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    padding: "4px 2px",
+                    fontFamily: "inherit",
+                  }}
+                >
+                  <span style={{ fontSize: "9px", transition: "transform 0.2s ease", transform: isProductsMenuOpen ? "rotate(180deg)" : "none" }}>
+                    ▾
+                  </span>
+                </button>
+                {isProductsMenuOpen && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: "100%",
+                      left: 0,
+                      paddingTop: "8px",
+                      zIndex: 140,
+                    }}
+                  >
+                    <div
+                      role="menu"
+                      aria-label="Women's Apparel Categories"
+                      style={{
+                        width: "340px",
+                        backgroundColor: "#FAF7F2",
+                        border: "1px solid rgba(197, 160, 89, 0.45)",
+                        borderRadius: "14px",
+                        boxShadow: "0 14px 36px rgba(26, 18, 12, 0.16)",
+                        padding: "10px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          padding: "4px 8px 8px 8px",
+                          borderBottom: "1px solid #EAE0D5",
+                          marginBottom: "6px",
+                        }}
+                      >
+                        <span style={{ fontSize: "9.5px", fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", color: "#866951" }}>
+                          ✦ Women&apos;s Categories (13)
+                        </span>
+                        <Link
+                          href="/products"
+                          onClick={() => setProductsMenuOpenPath(null)}
+                          style={{ fontSize: "10.5px", fontWeight: 600, color: "#261B13", textDecoration: "underline" }}
+                        >
+                          View All →
+                        </Link>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "2px" }}>
+                        {WOMEN_CORE_CATEGORIES.map((cat) => (
+                          <Link
+                            key={cat}
+                            href={`/products?category=${encodeURIComponent(cat)}`}
+                            role="menuitem"
+                            onClick={() => setProductsMenuOpenPath(null)}
+                            style={{
+                              padding: "7px 9px",
+                              borderRadius: "8px",
+                              textDecoration: "none",
+                              fontSize: "12px",
+                              fontWeight: 600,
+                              color: "#261B13",
+                              backgroundColor: currentCategory === cat ? "rgba(197, 160, 89, 0.16)" : "transparent",
+                            }}
+                          >
+                            {cat}
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
               <Link href="/products?category=Sarees" className={`luxury-nav-link ${isSareesActive ? "active" : ""}`}>
                 Sarees
               </Link>
