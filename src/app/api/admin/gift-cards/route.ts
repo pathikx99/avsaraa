@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { recordAdminAuditLog } from "@/lib/auditLogger";
 
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     }
 
     await recordAdminAuditLog(supabase, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "gift_card.create",
       entityType: "gift_card",
       entityId: data?.id || null,
@@ -122,7 +122,13 @@ export async function PATCH(request: Request) {
     if (typeof body?.is_active === "boolean") updatePayload.is_active = body.is_active;
     if (body?.balance !== undefined) {
       const bal = Number(body.balance);
-      if (Number.isFinite(bal) && bal >= 0) updatePayload.balance = bal;
+      if (!Number.isFinite(bal) || bal < 0 || bal > 500000) {
+        return NextResponse.json(
+          { success: false, error: "Gift card balance must be a number between ₹0 and ₹5,00,000." },
+          { status: 400 }
+        );
+      }
+      updatePayload.balance = bal;
     }
 
     const supabase = getAdminSupabaseClient();
@@ -138,7 +144,7 @@ export async function PATCH(request: Request) {
     }
 
     await recordAdminAuditLog(supabase, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "gift_card.update",
       entityType: "gift_card",
       entityId: id,
@@ -181,7 +187,7 @@ export async function DELETE(request: Request) {
     }
 
     await recordAdminAuditLog(supabase, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "gift_card.delete",
       entityType: "gift_card",
       entityId: id,

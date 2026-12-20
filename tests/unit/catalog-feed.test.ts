@@ -1,3 +1,4 @@
+import { testServerUrl } from "../testServer.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -165,15 +166,7 @@ describe("Catalog Feed & Marketplace Exports", () => {
 });
 
 describe("Live Catalog Feed Endpoint (/api/catalog/feed)", async () => {
-  let baseUrl = process.env.TEST_BASE_URL || "";
-  if (!baseUrl) {
-    try {
-      const probe = await fetch("http://localhost:3008/api/health", { signal: AbortSignal.timeout(1000) });
-      if (probe.ok || probe.status === 503) baseUrl = "http://localhost:3008";
-    } catch {
-      baseUrl = "";
-    }
-  }
+  const baseUrl = testServerUrl();
 
   it("serves RSS XML, Meta/Google CSV, and Amazon/Myntra/Ajio CSV exports over HTTP", async (t) => {
     if (!baseUrl) {

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { sendInquiryAcknowledgementEmail } from "@/lib/emailService";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 
 export async function GET() {
   try {
@@ -102,6 +103,14 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, error: "Failed to update inquiry status." }, { status: 500 });
     }
 
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "inquiry.status_update",
+      entityType: "system",
+      entityId: String(id),
+      summary: `Updated inquiry ${id} status to ${data?.status || status}`,
+    });
+
     return NextResponse.json({ success: true, data, message: "Inquiry status updated." });
   } catch (err: unknown) {
     console.error("Inquiry PATCH exception:", err);
@@ -140,6 +149,14 @@ export async function DELETE(request: Request) {
       console.error("Inquiry delete database error:", error);
       return NextResponse.json({ success: false, error: "Failed to delete inquiry record." }, { status: 500 });
     }
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: target === "subscriber" ? "subscriber.delete" : "inquiry.delete",
+      entityType: "system",
+      entityId: id,
+      summary: `Deleted ${target} record ${id}`,
+    });
 
     return NextResponse.json({ success: true, message: `${target === "subscriber" ? "Subscriber" : "Inquiry"} deleted successfully.` });
   } catch (err: unknown) {
@@ -193,6 +210,14 @@ export async function POST(request: Request) {
         subject: inquiry.subject,
         message: inquiry.message,
         inquiryId: inquiry.id,
+      });
+
+      await recordAdminAuditLog(supabaseAdmin, {
+        actorEmail: getAdminActorEmail(auth),
+        action: "inquiry.acknowledge",
+        entityType: "system",
+        entityId: String(inquiry.id),
+        summary: `Dispatched inquiry acknowledgement for ${inquiry.id}`,
       });
 
       return NextResponse.json({
@@ -257,6 +282,14 @@ export async function POST(request: Request) {
       subject,
       message,
       inquiryId: data?.id,
+    });
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "inquiry.create",
+      entityType: "system",
+      entityId: data?.id || null,
+      summary: `Registered B2B/admin inquiry (${subject})`,
     });
 
     return NextResponse.json({

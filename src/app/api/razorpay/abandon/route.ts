@@ -41,8 +41,8 @@ export async function POST(request: Request) {
         ? body.reason.trim().slice(0, 200)
         : "Customer cancelled or dismissed payment window";
 
-    if (!orderId) {
-      return NextResponse.json({ success: false, error: "Order ID is required." }, { status: 400 });
+    if (!orderId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)) {
+      return NextResponse.json({ success: false, error: "A valid Order ID is required." }, { status: 400 });
     }
 
     const serverClient = await createSupabaseServerClient();

@@ -139,3 +139,20 @@ export async function claimWebhookEventDb(
     return { alreadyProcessed: false, claimed: false };
   }
 }
+
+/**
+ * Releases a claimed non-capture webhook event when downstream processing fails so the
+ * provider's retry delivery is not silently ignored.
+ */
+export async function releaseWebhookClaimDb(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any,
+  webhookId: string
+): Promise<void> {
+  processedWebhooksMemory.delete(webhookId);
+  try {
+    await adminClient.from("processed_webhooks").delete().eq("webhook_id", webhookId);
+  } catch {
+    // Best-effort release
+  }
+}

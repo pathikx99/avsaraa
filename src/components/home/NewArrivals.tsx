@@ -11,10 +11,11 @@ export default function NewArrivals({ initialProducts }: { initialProducts?: Pro
       kicker="✦ NEW ARRIVALS ✦"
       title="New Arrivals"
       subtitle="Freshly finished on Indian and Varanasi handlooms for the 2026 festive season."
-      viewAllHref="/products?sort=newest"
+      viewAllHref="/products?category=New%20Arrivals&sort=newest"
       viewAllLabel="View All Arrivals →"
       badgeText="NEW ARRIVAL"
       sortMode="newest"
+      categoryFilter="New Arrivals"
       initialProducts={initialProducts}
     />
   );

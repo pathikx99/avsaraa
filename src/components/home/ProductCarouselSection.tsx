@@ -16,6 +16,7 @@ interface ProductCarouselSectionProps {
   viewAllLabel: string;
   badgeText: string;
   sortMode: "newest" | "bestselling";
+  categoryFilter?: string;
   initialProducts?: Product[];
 }
 
@@ -28,16 +29,26 @@ export default function ProductCarouselSection({
   viewAllLabel,
   badgeText,
   sortMode,
+  categoryFilter,
   initialProducts,
 }: ProductCarouselSectionProps) {
   const hasInitial = Boolean(initialProducts && initialProducts.length > 0);
-  const { products: fetchedProducts, loading } = useProductsCatalog({
+  const { products: fetchedProducts, loading, error } = useProductsCatalog({
+    category: categoryFilter,
     sort: sortMode,
     limit: 8,
     womenOnly: true,
+    skipCache: hasInitial && Boolean(categoryFilter),
   });
 
-  const products = hasInitial && loading ? initialProducts! : fetchedProducts.length > 0 ? fetchedProducts : (initialProducts || []);
+  const products =
+    hasInitial && (loading || Boolean(error))
+      ? initialProducts!
+      : fetchedProducts.length > 0
+      ? fetchedProducts
+      : categoryFilter
+      ? []
+      : initialProducts || [];
   const showSkeleton = !hasInitial && loading;
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);

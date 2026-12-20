@@ -4,7 +4,10 @@
  */
 
 export function getSupabaseUrl(): string {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const url =
+    typeof window === "undefined"
+      ? process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
+      : process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!url) {
     if (typeof window !== "undefined") {
       console.error("Missing NEXT_PUBLIC_SUPABASE_URL configuration.");
@@ -16,9 +19,12 @@ export function getSupabaseUrl(): string {
 
 export function getSupabasePublishableKey(): string {
   const key =
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    typeof window === "undefined"
+      ? process.env.SUPABASE_PUBLISHABLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+      : process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!key) {
     if (typeof window !== "undefined") {
       console.error("Missing NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY configuration.");

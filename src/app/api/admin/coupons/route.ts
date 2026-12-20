@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { Coupon } from "@/types/order";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 import {
   enrichCoupon,
   saveCouponMetadata,
@@ -226,6 +227,15 @@ export async function POST(request: Request) {
     // Persist per_user_limit and is_free_shipping in metadata
     saveCouponMetadata(rawCode, perUserLimit, isFreeShipping);
     const enriched = enrichCoupon(newCoupon as Coupon);
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "coupon.create",
+      entityType: "coupon",
+      entityId: enriched.id || null,
+      summary: `Created coupon ${rawCode} (${discountType}${isFreeShipping ? "" : ` ${discountValue}`})`,
+      metadata: { code: rawCode, discountType, discountValue, usageLimit, perUserLimit },
+    });
 
     return NextResponse.json({
       success: true,
@@ -467,6 +477,18 @@ export async function PATCH(request: Request) {
 
     const enriched = updatedCoupon ? enrichCoupon(updatedCoupon) : null;
 
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "coupon.update",
+      entityType: "coupon",
+      entityId: id,
+      summary: `Updated coupon ${nextCode}`,
+      metadata: {
+        before: { code: existingEnriched.code, is_active: existingEnriched.is_active, discount_value: existingEnriched.discount_value },
+        after: { code: nextCode, is_active: updatedCoupon?.is_active, discount_value: updatedCoupon?.discount_value },
+      },
+    });
+
     return NextResponse.json({
       success: true,
       coupon: enriched,
@@ -534,6 +556,14 @@ export async function DELETE(request: Request) {
     if (coup?.code) {
       removeCouponMetadata(coup.code);
     }
+
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "coupon.delete",
+      entityType: "coupon",
+      entityId: id,
+      summary: `Deleted coupon ${coup?.code || id}`,
+    });
 
     return NextResponse.json({
       success: true,

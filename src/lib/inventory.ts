@@ -1,6 +1,4 @@
-import "server-only";
-import { OrderItem } from "@/types/order";
-import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
+import type { OrderItem } from "../types/order.ts";
 
 export interface InventoryDeductionTarget {
   product_id?: string;
@@ -15,12 +13,13 @@ export interface InventoryDeductionResult {
 }
 
 /**
- * Atomically decrements product stock_count using PostgreSQL FOR UPDATE row locking
- * via the deduct_stock_atomic RPC in deterministic product_id order (deadlock-free).
- * Size-level inventory is adjusted after successful stock deduction.
+ * Atomically decrements product stock_count & variant stock using PostgreSQL FOR UPDATE row locking
+ * via deduct_variant_stock_atomic (for every color/size entry in deterministic order), rolling back
+ * any partial deductions on failure.
  */
 export async function deductInventory(
-  adminClient: ReturnType<typeof getAdminSupabaseClient>,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any,
   items: Array<OrderItem | InventoryDeductionTarget>
 ): Promise<InventoryDeductionResult> {
   if (!items || items.length === 0) {
@@ -53,38 +52,62 @@ export async function deductInventory(
   }
 
   const failedProducts: Array<{ productId: string; requested: number; reason: string }> = [];
-  // Sort product IDs deterministically to eliminate multi-row lock deadlocks
   const sortedEntries = Array.from(productQtyMap.entries()).sort(([a], [b]) => a.localeCompare(b));
 
   for (const [productId, { totalQty, sizeQty, colorSizeQty }] of sortedEntries) {
-    // 1. Prefer full row-locked variant+stock RPC when a single variant entry is deducted
-    if (colorSizeQty.length === 1) {
-      const target = colorSizeQty[0];
+    const sortedTargets = [...colorSizeQty].sort((a, b) =>
+      `${a.color || ""}::${a.size}`.localeCompare(`${b.color || ""}::${b.size}`)
+    );
+    let rpcAvailable = true;
+    let productFailed = false;
+    const productCommitted: InventoryDeductionTarget[] = [];
+
+    for (const target of sortedTargets) {
       try {
         const { data: vDeducted, error: vErr } = await adminClient
           .rpc("deduct_variant_stock_atomic", {
             p_product_id: productId,
-            p_quantity: totalQty,
+            p_quantity: target.qty,
             p_size: target.size || null,
             p_color: target.color || null,
           })
           .single();
-        if (!vErr) {
-          if (!vDeducted) {
-            failedProducts.push({
-              productId,
-              requested: totalQty,
-              reason: `Insufficient stock for ${target.color || "item"} · ${target.size || "Standard"}`,
-            });
-          }
-          continue;
+        if (vErr) {
+          rpcAvailable = false;
+          break;
         }
+        if (!vDeducted) {
+          productFailed = true;
+          failedProducts.push({
+            productId,
+            requested: target.qty,
+            reason: `Insufficient stock for ${target.color || "item"} · ${target.size || "Standard"}`,
+          });
+          break;
+        }
+        productCommitted.push({
+          product_id: productId,
+          quantity: target.qty,
+          size: target.size,
+          color: target.color,
+        });
       } catch {
-        // Fall through cleanly if deduct_variant_stock_atomic RPC is not yet installed
+        rpcAvailable = false;
+        break;
       }
     }
 
-    // 2. Fallback: Atomic aggregate stock deduction with row-level locking via PostgreSQL RPC + CAS variant update
+    if (rpcAvailable) {
+      if (productFailed && productCommitted.length > 0) {
+        await restoreInventory(adminClient, productCommitted).catch(() => {});
+      }
+      continue;
+    }
+
+    if (productCommitted.length > 0) {
+      await restoreInventory(adminClient, productCommitted).catch(() => {});
+    }
+
     const { data: deducted, error: deductErr } = await adminClient
       .rpc("deduct_stock_atomic", { p_product_id: productId, p_quantity: totalQty })
       .single();
@@ -98,7 +121,6 @@ export async function deductInventory(
       continue;
     }
 
-    // Size-level & colour-variant atomic optimistic adjustment
     let variantInsufficientReason: string | null = null;
     for (let attempt = 0; attempt < 4; attempt++) {
       const { data: product } = await adminClient
@@ -140,7 +162,7 @@ export async function deductInventory(
       }
 
       if (Array.isArray(product.color_variants) && product.color_variants.length > 0) {
-        const updatedVariants = product.color_variants.map((rawVariant) => {
+        const updatedVariants = product.color_variants.map((rawVariant: unknown) => {
           const variant = { ...(rawVariant as Record<string, unknown>) };
           const vName = String(variant.name || "").trim().toLowerCase();
           const matchingOrders = colorSizeQty.filter(
@@ -204,7 +226,6 @@ export async function deductInventory(
     }
 
     if (variantInsufficientReason) {
-      // Roll back the aggregate stock deduction since the requested variant/size was out of stock
       await adminClient.rpc("increment_stock", { p_id: productId, p_qty: totalQty });
       failedProducts.push({
         productId,
@@ -221,11 +242,11 @@ export async function deductInventory(
 }
 
 /**
- * Restores both aggregate product stock_count AND size/colour variant stock
- * when an order is cancelled or payment fails.
+ * Restores both aggregate product stock_count AND size/colour variant stock.
  */
 export async function restoreInventory(
-  adminClient: ReturnType<typeof getAdminSupabaseClient>,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any,
   items: Array<OrderItem | InventoryDeductionTarget>
 ): Promise<void> {
   if (!items || items.length === 0) return;
@@ -252,6 +273,35 @@ export async function restoreInventory(
   const sortedEntries = Array.from(productQtyMap.entries()).sort(([a], [b]) => a.localeCompare(b));
   for (const [productId, { totalQty, sizeQty, colorSizeQty }] of sortedEntries) {
     try {
+      const sortedTargets = [...colorSizeQty].sort((a, b) =>
+        `${a.color || ""}::${a.size}`.localeCompare(`${b.color || ""}::${b.size}`)
+      );
+      let rpcAvailable = true;
+      let restoredViaRpc = 0;
+      for (const target of sortedTargets) {
+        try {
+          const { error: rErr } = await adminClient
+            .rpc("restore_variant_stock_atomic", {
+              p_product_id: productId,
+              p_quantity: target.qty,
+              p_size: target.size || null,
+              p_color: target.color || null,
+            })
+            .single();
+          if (rErr) {
+            rpcAvailable = false;
+            break;
+          }
+          restoredViaRpc += 1;
+        } catch {
+          rpcAvailable = false;
+          break;
+        }
+      }
+      if (rpcAvailable && restoredViaRpc === sortedTargets.length) {
+        continue;
+      }
+
       await adminClient.rpc("increment_stock", { p_id: productId, p_qty: totalQty });
 
       for (let attempt = 0; attempt < 4; attempt++) {
@@ -286,7 +336,7 @@ export async function restoreInventory(
         }
 
         if (Array.isArray(product.color_variants) && product.color_variants.length > 0) {
-          updateFields.color_variants = product.color_variants.map((rawVariant) => {
+          updateFields.color_variants = product.color_variants.map((rawVariant: unknown) => {
             const variant = { ...(rawVariant as Record<string, unknown>) };
             const vName = String(variant.name || "").trim().toLowerCase();
             const matching = colorSizeQty.filter((c) => c.color && c.color.toLowerCase() === vName);
@@ -329,4 +379,4 @@ export async function restoreInventory(
   }
 }
 
-export { shouldRestoreInventoryOnCancel, type OrderInventoryState } from "@/lib/orderLifecycle";
+export { shouldRestoreInventoryOnCancel, type OrderInventoryState } from "./orderLifecycle.ts";

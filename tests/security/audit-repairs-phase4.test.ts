@@ -1,3 +1,4 @@
+import { testServerUrl } from "../testServer.ts";
 import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
@@ -18,28 +19,8 @@ function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.join(process.cwd(), relPath), "utf8");
 }
 
-async function resolveLiveServer(): Promise<{ baseUrl: string; isOnline: boolean }> {
-  const candidates = process.env.TEST_BASE_URL
-    ? [process.env.TEST_BASE_URL]
-    : ["http://127.0.0.1:3018", "http://localhost:3008", "http://localhost:3000"];
-
-  for (const candidate of candidates) {
-    try {
-      const res = await fetch(`${candidate}/api/health`, { signal: AbortSignal.timeout(3000) });
-      if (res.status === 200 || res.status === 503) {
-        const data = await res.json();
-        if (data && typeof data.service === "string" && data.service.includes("Avsaraa")) {
-          return { baseUrl: candidate, isOnline: true };
-        }
-      }
-    } catch {
-      // Server offline
-    }
-  }
-  return { baseUrl: candidates[0], isOnline: false };
-}
-
-const { baseUrl: BASE_URL, isOnline: isServerOnline } = await resolveLiveServer();
+const BASE_URL = testServerUrl();
+const isServerOnline = Boolean(BASE_URL);
 
 describe("Universal Audit Phase 4 Security, Concurrency & Integrity Regressions", () => {
   describe("1. [CRIT-01] Contact Proof-Token Single Store & Replay Prevention", () => {
@@ -204,7 +185,8 @@ describe("Universal Audit Phase 4 Security, Concurrency & Integrity Regressions"
       assert.ok(editSrc.includes("existingSnap"));
 
       const webhookSrc = readProjectFile("src/app/api/razorpay/webhook/route.ts");
-      assert.ok(webhookSrc.includes('paidCurrency !== "INR"'));
+      assert.ok(webhookSrc.includes("matchesCapture(paymentEntity"));
+      assert.ok(readProjectFile("src/lib/razorpayCapture.ts").includes('p.currency === "INR"'));
 
       const nextCfg = readProjectFile("next.config.ts");
       assert.ok(nextCfg.includes("poweredByHeader: false"));
@@ -218,7 +200,7 @@ describe("Universal Audit Phase 4 Security, Concurrency & Integrity Regressions"
   describe(
     "5. Live HTTP Verification of Hardened Endpoints & Security Headers",
     {
-      skip: !isServerOnline ? `Live server offline at ${BASE_URL}` : false,
+      skip: !isServerOnline ? "Set TEST_BASE_URL to an isolated test server" : false,
     },
     () => {
       it("Security headers suppress X-Powered-By and enforce frame-ancestors CSP", async () => {

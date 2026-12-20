@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { ProductReview } from "@/types/review";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { invalidateProductsCache } from "@/app/api/products/route";
@@ -123,7 +123,7 @@ export async function DELETE(request: Request) {
 
     invalidateProductsCache();
     await recordAdminAuditLog(supabaseAdmin, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "review.delete",
       entityType: "product",
       entityId: reviewId,
@@ -188,8 +188,15 @@ export async function POST(request: Request) {
     if (!Number.isFinite(numRating) || numRating < 1 || numRating > 5) {
       return NextResponse.json({ success: false, error: "Rating must be between 1 and 5." }, { status: 400 });
     }
-    if (!comment || typeof comment !== "string" || comment.trim().length < 2 || comment.length > 3000) {
-      return NextResponse.json({ success: false, error: "Review comment must be between 2 and 3,000 characters." }, { status: 400 });
+    if (comment !== undefined && comment !== null && typeof comment !== "string") {
+      return NextResponse.json({ success: false, error: "Review comment must be text." }, { status: 400 });
+    }
+    if (typeof comment === "string" && comment.length > 3500) {
+      return NextResponse.json({ success: false, error: "Review comment must be 3,000 characters or fewer." }, { status: 400 });
+    }
+    const normalizedComment = typeof comment === "string" ? comment.trim() : "";
+    if (normalizedComment.length > 3000) {
+      return NextResponse.json({ success: false, error: "Review comment must be 3,000 characters or fewer." }, { status: 400 });
     }
     const normalizedStatus = typeof status === "string" ? status : "published";
     if (!VALID_REVIEW_STATUSES.includes(normalizedStatus as (typeof VALID_REVIEW_STATUSES)[number])) {
@@ -221,7 +228,7 @@ export async function POST(request: Request) {
       customer_email: typeof customer_email === "string" && customer_email.trim() ? customer_email.trim().slice(0, 200) : null,
       rating: Math.round(numRating),
       title: typeof title === "string" && title.trim() ? title.trim().slice(0, 150) : null,
-      comment: comment.trim().slice(0, 3000),
+      comment: normalizedComment.slice(0, 3000),
       photos: sanitizeReviewPhotos(photos),
       verified_purchase: Boolean(verified_purchase),
       helpful_count: 0,
@@ -243,7 +250,7 @@ export async function POST(request: Request) {
 
     invalidateProductsCache();
     await recordAdminAuditLog(supabaseAdmin, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "review.create",
       entityType: "product",
       entityId: data?.id,
@@ -358,10 +365,17 @@ export async function PATCH(request: Request) {
       updates.title = typeof title === "string" && title.trim() ? title.trim().slice(0, 150) : null;
     }
     if (comment !== undefined) {
-      if (typeof comment !== "string" || comment.trim().length < 2 || comment.length > 3000) {
-        return NextResponse.json({ success: false, error: "Review comment must be between 2 and 3,000 characters." }, { status: 400 });
+      if (comment !== null && typeof comment !== "string") {
+        return NextResponse.json({ success: false, error: "Review comment must be text." }, { status: 400 });
       }
-      updates.comment = comment.trim().slice(0, 3000);
+      if (typeof comment === "string" && comment.length > 3500) {
+        return NextResponse.json({ success: false, error: "Review comment must be 3,000 characters or fewer." }, { status: 400 });
+      }
+      const normalizedComment = typeof comment === "string" ? comment.trim() : "";
+      if (normalizedComment.length > 3000) {
+        return NextResponse.json({ success: false, error: "Review comment must be 3,000 characters or fewer." }, { status: 400 });
+      }
+      updates.comment = normalizedComment.slice(0, 3000);
     }
     if (photos !== undefined) {
       updates.photos = sanitizeReviewPhotos(photos);
@@ -389,7 +403,7 @@ export async function PATCH(request: Request) {
 
     invalidateProductsCache();
     await recordAdminAuditLog(supabaseAdmin, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "review.update",
       entityType: "product",
       entityId: id,

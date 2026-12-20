@@ -147,9 +147,22 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!comment || typeof comment !== "string" || comment.trim().length < 5 || comment.length > 3000) {
+    if (comment !== undefined && comment !== null && typeof comment !== "string") {
       return NextResponse.json(
-        { success: false, error: "Review must be between 5 and 3,000 characters." },
+        { success: false, error: "Review comment must be text." },
+        { status: 400 }
+      );
+    }
+    if (typeof comment === "string" && comment.length > 3500) {
+      return NextResponse.json(
+        { success: false, error: "Review comment must be 3,000 characters or fewer." },
+        { status: 400 }
+      );
+    }
+    const normalizedComment = typeof comment === "string" ? comment.trim() : "";
+    if (normalizedComment.length > 3000) {
+      return NextResponse.json(
+        { success: false, error: "Review comment must be 3,000 characters or fewer." },
         { status: 400 }
       );
     }
@@ -184,6 +197,7 @@ export async function POST(request: Request) {
           .from("orders")
           .select("id")
           .eq("user_id", authUserId)
+          .neq("order_status", "Pending")
           .neq("order_status", "Cancelled");
 
         if (userOrders) {
@@ -198,6 +212,7 @@ export async function POST(request: Request) {
         const { data: emailMatchedOrders } = await adminClient
           .from("orders")
           .select("id")
+          .neq("order_status", "Pending")
           .neq("order_status", "Cancelled")
           .eq("shipping_address_snapshot->>email", cleanEmail)
           .limit(50);
@@ -235,7 +250,7 @@ export async function POST(request: Request) {
       customer_city: customer_city ? String(customer_city).trim().slice(0, 100) : null,
       rating: Math.round(numRating),
       title: title ? String(title).trim().slice(0, 150) : null,
-      comment: comment.trim().slice(0, 3000),
+      comment: normalizedComment.slice(0, 3000),
       photos: cleanPhotos,
       verified_purchase: verifiedPurchase,
       helpful_count: 0,

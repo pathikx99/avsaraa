@@ -1,3 +1,4 @@
+import { canFulfillOrder } from "@/lib/orderLifecycle";
 import "server-only";
 import type { Order } from "@/types/order";
 import { reportCriticalError } from "@/lib/monitoring";
@@ -494,7 +495,7 @@ export async function syncConfirmedOrderToShiprocket(
       .eq("id", orderId)
       .maybeSingle();
 
-    if (!order || order.order_status === "Cancelled") {
+    if (!order || !canFulfillOrder(order)) {
       return null;
     }
 
@@ -514,6 +515,8 @@ export async function syncConfirmedOrderToShiprocket(
         },
       })
       .eq("id", order.id)
+      .eq("order_status", order.order_status)
+      .eq("payment_status", order.payment_status)
       .is("shipping_address_snapshot->shiprocket_sync_started_at", null)
       .is("shipping_address_snapshot->shiprocket_shipment_id", null)
       .select("id")
@@ -552,7 +555,7 @@ export async function syncConfirmedOrderToShiprocket(
         ? "Dispatched"
         : order.order_status;
 
-    await adminClient
+    const { data: synced, error: syncError } = await adminClient
       .from("orders")
       .update({
         order_status: nextStatus,
@@ -561,7 +564,12 @@ export async function syncConfirmedOrderToShiprocket(
         shipping_address_snapshot: nextSnap,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", order.id);
+      .eq("id", order.id)
+      .eq("order_status", order.order_status)
+      .eq("payment_status", order.payment_status)
+      .select("id")
+      .maybeSingle();
+    if (syncError || !synced) throw new Error("Shipment requires reconciliation after order change.");
 
     return result;
   } catch (err) {

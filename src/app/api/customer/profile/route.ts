@@ -86,8 +86,8 @@ export async function GET() {
       body_profiles: bodyProfiles,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Customer profile GET error:", err);
+    return NextResponse.json({ success: false, error: "Failed to load profile." }, { status: 500 });
   }
 }
 
@@ -111,7 +111,10 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const {
       full_name,
       phone_number,
@@ -206,7 +209,13 @@ export async function PUT(request: Request) {
               .eq("phone_verified", false);
           }
 
-          await consumeContactProofTokens({ phone_token: cleanPhoneToken });
+          const consumedPhoneRes = await consumeContactProofTokens({ phone_token: cleanPhoneToken });
+          if (!consumedPhoneRes.success && consumedPhoneRes.duplicate) {
+            return NextResponse.json(
+              { success: false, error: "This WhatsApp verification code has already been used. Please request a new code." },
+              { status: 400 }
+            );
+          }
           updates.phone_verified = true;
           updates.phone_verified_at = new Date().toISOString();
 
@@ -288,13 +297,29 @@ export async function PUT(request: Request) {
             );
           }
 
-          await consumeContactProofTokens({ email_token: cleanEmailToken });
+          const consumedEmailRes = await consumeContactProofTokens({ email_token: cleanEmailToken });
+          if (!consumedEmailRes.success && consumedEmailRes.duplicate) {
+            return NextResponse.json(
+              { success: false, error: "This email verification code has already been used. Please request a new code." },
+              { status: 400 }
+            );
+          }
           updates.email = nextEmail;
           resolvedEmailForUpsert = nextEmail;
         }
       }
 
-      if (preferred_currency !== undefined) updates.preferred_currency = String(preferred_currency).trim();
+      if (preferred_currency !== undefined) {
+        const ALLOWED_CURRENCIES = new Set(["INR", "USD", "GBP", "EUR", "AED"]);
+        const cleanCurrency = String(preferred_currency).trim().toUpperCase();
+        if (!ALLOWED_CURRENCIES.has(cleanCurrency)) {
+          return NextResponse.json(
+            { success: false, error: "Unsupported preferred currency." },
+            { status: 400 }
+          );
+        }
+        updates.preferred_currency = cleanCurrency;
+      }
 
       const { data: updated, error } = await adminClient
         .from("profiles")
@@ -345,7 +370,7 @@ export async function PUT(request: Request) {
       ...(updatedBodyProfiles !== undefined ? { body_profiles: updatedBodyProfiles } : {}),
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Customer profile PUT error:", err);
+    return NextResponse.json({ success: false, error: "Failed to update profile." }, { status: 500 });
   }
 }

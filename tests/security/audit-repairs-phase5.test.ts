@@ -114,7 +114,7 @@ describe("Universal Audit Phase 5 Security, Inventory & UI Regressions", () => {
     it("blocks protocol-relative // URLs, preserves existing image_url fallback, and guards empty PUT payloads in admin/products", () => {
       const adminProducts = readProjectFile("src/app/api/admin/products/route.ts");
       assert.match(adminProducts, /SAFE_URL_REGEX\s*=\s*\/\^\(\\\/\(\?!\\\/\)\|https\?:\\\/\\\/\)\/i/);
-      assert.match(adminProducts, /select\("category, specifications, image_url"\)/);
+      assert.match(adminProducts, /select\("category, specifications, image_url, available_sizes"\)/);
       assert.match(adminProducts, /Object\.keys\(updatePayload\)\.length <= 1/);
     });
 

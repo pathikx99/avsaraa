@@ -14,6 +14,7 @@ import { validateCouponEngine, incrementCouponUsage, decrementCouponUsage } from
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
+import { enqueueAndRunPostCommitJobs } from "@/lib/jobQueue";
 import { deductInventory, restoreInventory } from "@/lib/inventory";
 import { invalidateProductsCache } from "@/app/api/products/route";
 import { validateCsrfOrigin } from "@/lib/csrf";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/contactVerification";
 import { getClientIp } from "@/lib/requestIp";
 import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
+import { buildPreOrderItemKey } from "@/lib/orderLifecycle";
 import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
 import {
   validateRewardPointsRedemption,
@@ -512,6 +514,18 @@ export async function POST(request: Request) {
         : "Home",
     };
 
+    const preOrderItemKeys = Array.from(
+      new Set(
+        sanitizedItems
+          .filter((item) => Boolean(item.is_pre_order))
+          .map((item) => buildPreOrderItemKey(item))
+      )
+    );
+    const hasOnlyPreOrderItems = sanitizedItems.length > 0 && sanitizedItems.every((item) => Boolean(item.is_pre_order));
+
+    const sanitizedNotes =
+      typeof notes === "string" && notes.trim() ? notes.trim().slice(0, 1000) : null;
+
     const baseOrderPayload = {
       user_id: currentUserId,
       shipping_address_id: sanitizedAddressId,
@@ -521,6 +535,8 @@ export async function POST(request: Request) {
         reward_discount_amount: rewardCheck.discountAmount,
         gift_card_code: validatedGiftCardCode,
         gift_card_amount: giftCardApplied,
+        ...(preOrderItemKeys.length > 0 ? { pre_order_item_keys: preOrderItemKeys } : {}),
+        ...(hasOnlyPreOrderItems ? { pre_order_only: true } : {}),
       },
       subtotal: financials.subtotal,
       discount_amount: financials.discountAmount,
@@ -530,7 +546,7 @@ export async function POST(request: Request) {
       order_status: orderStatus,
       payment_status: financials.totalAmount === 0 ? ("Paid" as PaymentStatus) : paymentStatus,
       payment_method: resolvedPaymentMethod,
-      notes: notes || null,
+      notes: sanitizedNotes,
       courier_partner: postalCode.startsWith("395")
         ? "Avsaraa Dedicated Express Courier"
         : isValidGujaratPincode(postalCode)
@@ -704,8 +720,14 @@ export async function POST(request: Request) {
       }
     }
 
+    // Mark reservation state as committed/reserved once all resource locks succeed
+    await adminClient
+      .from("orders")
+      .update({ reservation_state: isCOD || isZeroPayable ? "committed" : "reserved" })
+      .eq("id", dbOrder.id);
+
     // Insert payment record
-    await adminClient.from("payments").insert({
+    const { error: paymentInsertErr } = await adminClient.from("payments").insert({
       order_id: dbOrder.id,
       gateway: isCOD ? "Cash on Delivery" : payment_method,
       transaction_id: isCOD
@@ -723,9 +745,12 @@ export async function POST(request: Request) {
         reward_points_used: rewardCheck.pointsToRedeem,
         gift_card_code: validatedGiftCardCode,
         gift_card_amount: giftCardApplied,
-        notes,
+        notes: sanitizedNotes,
       },
     });
+    if (paymentInsertErr) {
+      console.error("Order payment ledger insert error:", paymentInsertErr.message);
+    }
 
     const finalOrderWithItems = {
       ...createdOrder,
@@ -733,20 +758,37 @@ export async function POST(request: Request) {
     };
     invalidateProductsCache();
 
-    // If order is confirmed immediately (COD or 100% paid via Gift Card/Reward Points), sync Shiprocket & dispatch confirmation email/WhatsApp
+    // If order is confirmed immediately (COD or 100% paid via Gift Card/Reward Points), enqueue durable post-commit jobs
     if (isCOD || isZeroPayable) {
-      syncConfirmedOrderToShiprocket(adminClient, dbOrderId).catch(() => {});
-      dispatchOrderSuccessEmails(finalOrderWithItems).catch((e) =>
-        console.warn("Notice: Order confirmation email dispatch error:", e)
-      );
-      if (shipping_address_snapshot.phone_number) {
-        sendWhatsAppOrderUpdate({
-          to: shipping_address_snapshot.phone_number,
+      const confirmedWaText = `Namaste ${shipping_address_snapshot.recipient_name}! Your Avsaraa order #${orderNumber} (₹${financials.totalAmount.toLocaleString("en-IN")}) is confirmed. Thank you for shopping with AVSARAA.`;
+      await enqueueAndRunPostCommitJobs(
+        adminClient,
+        {
+          orderId: dbOrderId,
           orderNumber,
-          statusLabel: "Confirmed",
-          messageText: `Namaste ${shipping_address_snapshot.recipient_name}! Your Avsaraa order #${orderNumber} (₹${financials.totalAmount.toLocaleString("en-IN")}) is confirmed. Thank you for shopping with AVSARAA.`,
-        }).catch(() => {});
-      }
+          totalAmount: financials.totalAmount,
+          recipientName: shipping_address_snapshot.recipient_name || null,
+          phoneNumber: shipping_address_snapshot.phone_number || null,
+          includeRewards: false,
+          whatsappMessageText: confirmedWaText,
+        },
+        {
+          syncShiprocket: async () => {
+            const res = await syncConfirmedOrderToShiprocket(adminClient, dbOrderId);
+            if (res && res.configured && !res.success) throw new Error(res.message);
+          },
+          sendOrderEmails: async () => {
+            await dispatchOrderSuccessEmails(finalOrderWithItems);
+          },
+          sendWhatsApp: async (waPayload) => {
+            const wa = await sendWhatsAppOrderUpdate({
+              ...waPayload,
+              messageText: `Namaste ${shipping_address_snapshot.recipient_name}! Your Avsaraa order #${orderNumber} (₹${financials.totalAmount.toLocaleString("en-IN")}) is confirmed. Thank you for shopping with AVSARAA.`,
+            });
+            if (!wa.success && !wa.simulated) throw new Error(wa.error || "WhatsApp send failed");
+          },
+        }
+      ).catch((e) => console.warn("Notice: Order post-commit job runner error:", e));
     }
 
     const responseOrder = (() => {

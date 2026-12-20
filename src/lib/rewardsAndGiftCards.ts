@@ -248,6 +248,71 @@ export async function awardOrderRewardPointsOnce(
 }
 
 /**
+ * Idempotently claws back previously earned loyalty reward points when a Paid order
+ * is cancelled or refunded, clamping to the customer's available balance if partially spent.
+ */
+export async function clawbackOrderRewardPointsOnce(
+  adminClient: ReturnType<typeof getAdminSupabaseClient>,
+  order: {
+    id: string;
+    user_id?: string | null;
+    shipping_address_snapshot?: Record<string, unknown> | null;
+  }
+): Promise<number> {
+  const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
+  if (!order?.id || !order.user_id || order.user_id === GUEST_SYSTEM_USER_ID) {
+    return 0;
+  }
+  const snap =
+    order.shipping_address_snapshot && typeof order.shipping_address_snapshot === "object"
+      ? { ...order.shipping_address_snapshot }
+      : {};
+  if (!snap.reward_points_credited || snap.reward_points_clawed_back) {
+    return 0;
+  }
+  const earned = Math.max(0, Math.floor(Number(snap.reward_points_earned || 0)));
+  if (earned <= 0) {
+    return 0;
+  }
+
+  const { data: profile } = await adminClient
+    .from("profiles")
+    .select("reward_points")
+    .eq("id", order.user_id)
+    .maybeSingle();
+  const available = Math.max(0, Math.floor(Number(profile?.reward_points || 0)));
+  const toDeduct = Math.min(earned, available);
+
+  const nextSnap = {
+    ...snap,
+    reward_points_clawed_back: true,
+    reward_points_clawed_back_amount: toDeduct,
+  };
+  const { data: claimed } = await adminClient
+    .from("orders")
+    .update({ shipping_address_snapshot: nextSnap })
+    .eq("id", order.id)
+    .is("shipping_address_snapshot->reward_points_clawed_back", null)
+    .select("id")
+    .maybeSingle();
+  if (!claimed) {
+    return 0;
+  }
+
+  if (toDeduct > 0) {
+    const deducted = await deductRewardPoints(adminClient, order.user_id, toDeduct);
+    if (!deducted) {
+      await adminClient
+        .from("orders")
+        .update({ shipping_address_snapshot: snap })
+        .eq("id", order.id);
+      return 0;
+    }
+  }
+  return toDeduct;
+}
+
+/**
  * Validates a Gift Card / Store Credit code and calculates applicable balance.
  */
 export async function validateGiftCardCode(

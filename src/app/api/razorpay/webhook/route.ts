@@ -1,14 +1,15 @@
+import { matchesCapture } from "@/lib/razorpayCapture";
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { markWebhookProcessed, claimWebhookEventDb } from "@/lib/webhooks";
+import { markWebhookProcessed, claimWebhookEventDb, releaseWebhookClaimDb } from "@/lib/webhooks";
 import { reportCriticalError } from "@/lib/monitoring";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
-import { deductInventory, restoreInventory } from "@/lib/inventory";
-import { incrementCouponUsage, decrementCouponUsage } from "@/lib/couponManager";
-import { awardOrderRewardPointsOnce, creditRewardPoints, restoreGiftCardBalance } from "@/lib/rewardsAndGiftCards";
-import { consumeContactProofTokens } from "@/lib/contactVerification";
+import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
+import { awardOrderRewardPointsOnce, clawbackOrderRewardPointsOnce } from "@/lib/rewardsAndGiftCards";
+import { reclaimOrderReservationsOnCapture, releasePendingOrder } from "@/lib/pendingOrderRelease";
 import { syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
+import { enqueueAndRunPostCommitJobs } from "@/lib/jobQueue";
 import { invalidateProductsCache } from "@/app/api/products/route";
 import type { Order, OrderItem } from "@/types/order";
 
@@ -85,6 +86,8 @@ export async function POST(request: Request) {
     );
 
     const adminClient = getAdminSupabaseClient();
+    let claimedNonCaptureEventId: string | null = null;
+    try {
     const resolveOrderUuid = async (rawOrderId: string): Promise<string> => {
       const cleanId = String(rawOrderId).trim();
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
@@ -97,308 +100,189 @@ export async function POST(request: Request) {
       return matchedOrder?.id || cleanId;
     };
 
-    // 2. Database-First Webhook Deduplication: Handle Code 23505 primary key conflict
-    const claim = await claimWebhookEventDb(adminClient, {
-      webhookId: eventId,
-      source: "razorpay",
-      payload: event,
-    });
-    if (claim.alreadyProcessed) {
-      return NextResponse.json({
-        success: true,
-        message: "Duplicate webhook event acknowledged without re-processing.",
-        eventId,
+    // Capture is deduplicated by the transaction itself. A failed RPC must remain retryable.
+    const capture = event.event === "payment.captured" || event.event === "order.paid";
+    if (!capture) {
+      const claim = await claimWebhookEventDb(adminClient, {
+        webhookId: eventId,
+        source: "razorpay",
+        payload: { event: event.event },
       });
-    }
-    if (!claim.claimed) {
-      return NextResponse.json(
-        { success: false, error: "Temporary error verifying webhook idempotency." },
-        { status: 503 }
-      );
+      if (claim.alreadyProcessed) {
+        return NextResponse.json({
+          success: true,
+          message: "Duplicate webhook event acknowledged without re-processing.",
+          eventId,
+        });
+      }
+      if (!claim.claimed) {
+        return NextResponse.json(
+          { success: false, error: "Temporary error verifying webhook idempotency." },
+          { status: 503 }
+        );
+      }
+      claimedNonCaptureEventId = eventId;
     }
 
-    // 3. Process Payment Event
-    if (event.event === "payment.captured" || event.event === "order.paid") {
+    if (capture) {
       const notes = (paymentEntity?.notes || {}) as Record<string, string | undefined>;
       const orderId = notes.order_id || notes.orderId;
 
+      const webhookRzpOrderId = String(paymentEntity?.order_id || "");
+      if (!webhookRzpOrderId) {
+        return NextResponse.json({ success: false, error: "Missing gateway order." }, { status: 400 });
+      }
+      let lookup = adminClient.from("orders")
+        .select("id, order_number, total_amount, order_status, payment_status, notes, shipping_address_snapshot")
+        .eq("shipping_address_snapshot->>razorpay_order_id", webhookRzpOrderId);
       if (orderId) {
-        const actualOrderId = await resolveOrderUuid(orderId);
-
-        // Order-payment binding & amount validation (require razorpay_order_id binding on capture events)
-        const webhookRzpOrderId = paymentEntity?.order_id ? String(paymentEntity.order_id).trim() : null;
-        if (!webhookRzpOrderId) {
-          return NextResponse.json(
-            { success: false, error: "Webhook event missing payment.entity.order_id binding." },
-            { status: 400 }
-          );
-        }
-        const { data: existingOrder } = await adminClient
-          .from("orders")
-          .select("id, order_number, total_amount, order_status, payment_status, notes, shipping_address_snapshot")
-          .eq("id", actualOrderId)
-          .maybeSingle();
-
-        {
-          const { data: orderPayments } = await adminClient
-            .from("payments")
-            .select("id, transaction_id, raw_payload")
-            .eq("order_id", actualOrderId);
-          const snapRzpId = (
-            existingOrder?.shipping_address_snapshot as { razorpay_order_id?: string } | null
-          )?.razorpay_order_id;
-          const hasPaymentBinding = Boolean(
-            orderPayments?.some((p) => {
-              const raw = (p.raw_payload || {}) as Record<string, unknown>;
-              return p.transaction_id === webhookRzpOrderId || raw.razorpay_order_id === webhookRzpOrderId;
-            })
-          );
-          const hasSnapshotBinding = Boolean(snapRzpId && snapRzpId === webhookRzpOrderId);
-          if ((orderPayments && orderPayments.length > 0 && !hasPaymentBinding) || (snapRzpId && !hasSnapshotBinding)) {
-            return NextResponse.json(
-              { success: false, error: "Webhook razorpay_order_id does not match target order." },
-              { status: 400 }
-            );
-          }
-        }
-
-        if (existingOrder) {
-          const paidCurrency = String(paymentEntity?.currency || "INR").toUpperCase();
-          if (paidCurrency !== "INR") {
-            console.error(
-              `Security Alert: Razorpay webhook currency mismatch for order ${actualOrderId}. Received: ${paidCurrency}`
-            );
-            return NextResponse.json(
-              { success: false, error: "Invalid payment currency for INR order." },
-              { status: 400 }
-            );
-          }
-
-          const paidAmountPaise = Number(paymentEntity?.amount || 0);
-          const expectedAmountPaise = Math.round(Number(existingOrder.total_amount) * 100);
-
-          if (paidAmountPaise < expectedAmountPaise) {
-            console.error(
-              `Security Alert: Razorpay webhook amount mismatch for order ${actualOrderId}. Paid: ${paidAmountPaise} paise, Expected: ${expectedAmountPaise} paise.`
-            );
-            await adminClient
-              .from("orders")
-              .update({
-                payment_status: "Failed",
-                notes: `Security warning: Underpaid transaction: received ₹${paidAmountPaise / 100}, expected ₹${expectedAmountPaise / 100}`,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", actualOrderId);
-
-            return NextResponse.json(
-              { success: false, error: "Payment amount does not match required order total." },
-              { status: 400 }
-            );
-          }
-        }
-
-        // Concurrency Guard: Only update if not already Paid and not Cancelled
-        const { data: updatedOrder } = await adminClient
-          .from("orders")
-          .update({
-            payment_status: "Paid",
-            order_status: "Confirmed",
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", actualOrderId)
-          .neq("payment_status", "Paid")
-          .neq("order_status", "Cancelled")
-          .select(`
-            *,
-            order_items (*)
-          `)
-          .maybeSingle();
-
-        if (updatedOrder) {
-          // This webhook won the race: record payment and trigger emails
-          const webhookTxnId = String(paymentEntity?.id || `TXN_${Date.now()}`);
-          const { data: pendingPayment } = webhookRzpOrderId
-            ? await adminClient
-                .from("payments")
-                .select("id")
-                .eq("order_id", actualOrderId)
-                .eq("transaction_id", webhookRzpOrderId)
-                .maybeSingle()
-            : { data: null };
-
-          if (pendingPayment?.id) {
-            await adminClient
-              .from("payments")
-              .update({
-                gateway: "Razorpay Webhook",
-                transaction_id: webhookTxnId,
-                amount: Number(paymentEntity?.amount || 0) / 100,
-                currency: String(paymentEntity?.currency || "INR"),
-                status: "Paid",
-                raw_payload: event,
-              })
-              .eq("id", pendingPayment.id);
-          } else {
-            await adminClient.from("payments").insert({
-              order_id: actualOrderId,
-              gateway: "Razorpay Webhook",
-              transaction_id: webhookTxnId,
-              amount: Number(paymentEntity?.amount || 0) / 100,
-              currency: String(paymentEntity?.currency || "INR"),
-              status: "Paid",
-              raw_payload: event,
-            });
-          }
-
-          const snapshot = updatedOrder.shipping_address_snapshot as {
-            stock_reserved?: boolean;
-            verification_tokens?: { phone_token?: string; email_token?: string };
-          } | null;
-
-          // Deduct inventory stock only if not already reserved during create-order
-          if (!snapshot?.stock_reserved) {
-            try {
-              const itemsToDeduct = (updatedOrder.order_items || []) as OrderItem[];
-              const invResult = await deductInventory(adminClient, itemsToDeduct);
-              if (!invResult.success) {
-                console.error(
-                  `[RazorpayWebhook:StockConflict] Order ${actualOrderId} paid but stock deduction failed:`,
-                  invResult.failedProducts
-                );
-                const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
-                const itemsToRestore = itemsToDeduct.filter((item) => item.product_id && !failedIds.has(item.product_id));
-                if (itemsToRestore.length > 0) {
-                  await restoreInventory(adminClient, itemsToRestore);
-                }
-                const conflictNote = `[STOCK CONFLICT] Out-of-stock at webhook capture for: ${invResult.failedProducts.map((f) => f.productId).join(", ")}`;
-                await adminClient
-                  .from("orders")
-                  .update({
-                    notes: updatedOrder.notes ? `${updatedOrder.notes}\n${conflictNote}` : conflictNote,
-                  })
-                  .eq("id", actualOrderId);
-              }
-            } catch (invErr) {
-              console.warn("Notice: Razorpay webhook inventory deduction notice:", invErr);
-            }
-
-            if (updatedOrder.coupon_code) {
-              await incrementCouponUsage(adminClient, updatedOrder.coupon_code);
-            }
-
-            if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
-              await consumeContactProofTokens(snapshot.verification_tokens);
-            }
-          }
-
-          // Idempotently award loyalty reward points if webhook captured before /verify
-          await awardOrderRewardPointsOnce(adminClient, {
+        lookup = lookup.eq("id", await resolveOrderUuid(orderId));
+      }
+      const { data: existingOrder, error: lookupError } = await lookup.maybeSingle();
+      if (lookupError) throw lookupError;
+      const paymentId = String(paymentEntity?.id || "");
+      if (!existingOrder || !matchesCapture(paymentEntity, webhookRzpOrderId, paymentId, Number(existingOrder.total_amount))) {
+        return NextResponse.json({ success: false, error: "Invalid payment capture." }, { status: 400 });
+      }
+      const actualOrderId = existingOrder.id;
+      const { data: updatedOrder, error: updateError } = await adminClient.rpc("capture_razorpay_payment", {
+        p_order: actualOrderId,
+        p_gateway_order: webhookRzpOrderId,
+        p_payment: paymentId,
+        p_total: existingOrder.total_amount,
+      });
+      if (updateError) throw updateError;
+      if (updatedOrder) {
+        const snapshot = updatedOrder.shipping_address_snapshot as {
+          stock_reserved?: boolean;
+          pre_order_only?: boolean;
+          rewards_restored_on_failure?: boolean;
+          verification_tokens?: { phone_token?: string; email_token?: string };
+        } | null;
+        // Re-claim inventory, coupon, proof tokens, reward points & gift card if released after a failed attempt
+        const latestSnapshot = await reclaimOrderReservationsOnCapture(
+          adminClient,
+          {
             id: updatedOrder.id,
             user_id: (updatedOrder as { user_id?: string | null }).user_id,
-            total_amount: (updatedOrder as { total_amount?: number | string }).total_amount,
-            payment_status: "Paid",
+            order_number: updatedOrder.order_number,
+            coupon_code: updatedOrder.coupon_code,
+            reward_points_used: (updatedOrder as { reward_points_used?: number | null }).reward_points_used,
+            gift_card_code: (updatedOrder as { gift_card_code?: string | null }).gift_card_code,
+            gift_card_amount: (updatedOrder as { gift_card_amount?: number | null }).gift_card_amount,
+            notes: updatedOrder.notes,
+            reservation_state: (updatedOrder as { reservation_state?: string | null }).reservation_state,
             shipping_address_snapshot: snapshot as Record<string, unknown> | null,
-          });
-          invalidateProductsCache();
-
-          // Asynchronous Shiprocket sync & email dispatch (Customer GST Tax Invoice + Admin Alert)
-          syncConfirmedOrderToShiprocket(adminClient, updatedOrder.id).catch(() => {});
-          dispatchOrderSuccessEmails(updatedOrder as Order).catch((e) =>
-            console.warn("Notice: webhook background email dispatch error:", e)
-          );
-        } else if (existingOrder?.order_status === "Cancelled") {
-          const webhookTxnId = String(paymentEntity?.id || `TXN_${Date.now()}`);
-          const lateNote = `[LATE CAPTURE ALERT] Razorpay payment ${webhookTxnId} (₹${Number(paymentEntity?.amount || 0) / 100}) captured after order #${existingOrder.order_number} was cancelled/released. Manual review & settlement required.`;
-          if (!String(existingOrder.notes || "").includes(webhookTxnId)) {
-            await adminClient
-              .from("orders")
-              .update({
-                notes: existingOrder.notes ? `${existingOrder.notes}\n${lateNote}` : lateNote,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", actualOrderId);
+            order_items: (updatedOrder.order_items || []) as OrderItem[],
+          },
+          "webhook"
+        );
+        invalidateProductsCache();
+        const typedSnap = (latestSnapshot ?? snapshot) as {
+          recipient_name?: string | null;
+          phone_number?: string | null;
+        } | null;
+        // Durable post-commit jobs (rewards, Shiprocket, email, WhatsApp)
+        await enqueueAndRunPostCommitJobs(
+          adminClient,
+          {
+            orderId: updatedOrder.id,
+            orderNumber: updatedOrder.order_number,
+            totalAmount: Number((updatedOrder as { total_amount?: number | string }).total_amount || 0),
+            recipientName: typedSnap?.recipient_name || null,
+            phoneNumber: typedSnap?.phone_number || null,
+            includeRewards: true,
+          },
+          {
+            awardRewards: async () => {
+              await awardOrderRewardPointsOnce(adminClient, {
+                id: updatedOrder.id,
+                user_id: (updatedOrder as { user_id?: string | null }).user_id,
+                total_amount: (updatedOrder as { total_amount?: number | string }).total_amount,
+                payment_status: "Paid",
+                shipping_address_snapshot: latestSnapshot ?? (snapshot as Record<string, unknown> | null),
+              });
+            },
+            syncShiprocket: async () => {
+              const res = await syncConfirmedOrderToShiprocket(adminClient, updatedOrder.id);
+              if (res && res.configured && !res.success) throw new Error(res.message);
+            },
+            sendOrderEmails: async () => {
+              await dispatchOrderSuccessEmails(updatedOrder as Order);
+            },
+            sendWhatsApp: async (waPayload) => {
+              const wa = await sendWhatsAppOrderUpdate(waPayload);
+              if (!wa.success && !wa.simulated) throw new Error(wa.error || "WhatsApp send failed");
+            },
           }
-          await reportCriticalError({
-            scope: "razorpay.webhook.late_capture",
-            severity: "critical",
-            message: lateNote,
-          });
+        ).catch((e) => console.warn("Notice: webhook post-commit job runner warning:", e));
+      } else if (existingOrder?.order_status === "Cancelled") {
+        const webhookTxnId = paymentId;
+        const lateNote = `[LATE CAPTURE ALERT] Razorpay payment ${webhookTxnId} (₹${Number(paymentEntity?.amount || 0) / 100}) captured after order #${existingOrder.order_number} was cancelled/released. Manual review & settlement required.`;
+        if (!String(existingOrder.notes || "").includes(webhookTxnId)) {
+          await adminClient
+            .from("orders")
+            .update({
+              notes: existingOrder.notes ? `${existingOrder.notes}\n${lateNote}` : lateNote,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", actualOrderId);
         }
+        await reportCriticalError({
+          scope: "razorpay.webhook.late_capture",
+          severity: "critical",
+          message: lateNote,
+        });
       }
     } else if (event.event === "payment.failed") {
       const notes = (paymentEntity?.notes || {}) as Record<string, string | undefined>;
       const orderId = notes.order_id || notes.orderId;
 
       if (orderId) {
-        try {
-          const actualOrderId = await resolveOrderUuid(orderId);
-          const { data: failedOrder } = await adminClient
-            .from("orders")
-            .update({
-              payment_status: "Failed",
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", actualOrderId)
-            .eq("order_status", "Pending")
-            .neq("payment_status", "Paid")
-            .select("id, user_id, coupon_code, reward_points_used, gift_card_code, gift_card_amount, shipping_address_snapshot, order_items (product_id, quantity, color, size)")
-            .maybeSingle();
+        const actualOrderId = await resolveOrderUuid(orderId);
+        if (typeof paymentEntity?.order_id !== "string" || !paymentEntity.order_id) {
+          return NextResponse.json({ success: false, error: "Missing gateway order." }, { status: 400 });
+        }
+        await releasePendingOrder(adminClient, actualOrderId, "Razorpay payment failed webhook", {
+          targetOrderStatus: "Pending",
+          expectedRazorpayOrderId: paymentEntity.order_id,
+        });
+      }
+    } else if (event.event === "refund.processed" || event.event === "refund.failed") {
+      const refundEntity = (event.payload as { refund?: { entity?: Record<string, unknown> } } | undefined)?.refund?.entity;
+      const providerRefundId = typeof refundEntity?.id === "string" ? refundEntity.id : "";
+      const refundNotes = (refundEntity?.notes || {}) as Record<string, string | undefined>;
+      const refundIntentId = typeof refundNotes.refund_intent_id === "string" ? refundNotes.refund_intent_id : "";
 
-          const snap = (failedOrder?.shipping_address_snapshot || {}) as Record<string, unknown>;
-          if (failedOrder) {
-            if (snap.stock_reserved) {
-              const items = (failedOrder.order_items || []) as Array<{
-                product_id?: string | null;
-                quantity: number;
-                color?: string;
-                size?: string;
-              }>;
-              await restoreInventory(
-                adminClient,
-                items.map((it) => ({
-                  product_id: it.product_id || undefined,
-                  quantity: it.quantity,
-                  color: it.color,
-                  size: it.size,
-                }))
-              );
-            }
-            if (failedOrder.coupon_code) {
-              await decrementCouponUsage(adminClient, failedOrder.coupon_code);
-            }
-            const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
-            const ptsUsed = Math.floor(
-              Number((failedOrder as { reward_points_used?: number }).reward_points_used ?? snap.reward_points_used ?? 0)
-            );
-            if (ptsUsed > 0 && failedOrder.user_id && failedOrder.user_id !== GUEST_SYSTEM_USER_ID) {
-              await creditRewardPoints(adminClient, failedOrder.user_id, ptsUsed);
-            }
-            const gcCode = String(
-              (failedOrder as { gift_card_code?: string }).gift_card_code ?? snap.gift_card_code ?? ""
-            ).trim();
-            const gcAmount = Number(
-              (failedOrder as { gift_card_amount?: number }).gift_card_amount ?? snap.gift_card_amount ?? 0
-            );
-            if (gcCode && gcAmount > 0) {
-              await restoreGiftCardBalance(adminClient, gcCode, gcAmount);
-            }
+      let targetIntentId = refundIntentId;
+      if (!targetIntentId && providerRefundId) {
+        const { data: matchedIntent } = await adminClient
+          .from("order_refunds")
+          .select("id")
+          .eq("provider_refund_id", providerRefundId)
+          .maybeSingle();
+        if (matchedIntent?.id) targetIntentId = matchedIntent.id;
+      }
 
-            if (snap.stock_reserved || ptsUsed > 0 || gcAmount > 0) {
-              await adminClient
-                .from("orders")
-                .update({
-                  shipping_address_snapshot: {
-                    ...snap,
-                    stock_reserved: false,
-                    rewards_restored_on_failure: true,
-                  },
-                  updated_at: new Date().toISOString(),
-                })
-                .eq("id", actualOrderId);
-            }
-          }
-        } catch {
-          // Ignore
+      if (targetIntentId) {
+        const targetStatus = event.event === "refund.processed" ? "settled" : "failed";
+        const { data: settled, error: settleErr } = await adminClient.rpc("settle_refund_intent_atomic", {
+          p_intent_id: targetIntentId,
+          p_status: targetStatus,
+          p_provider_refund_id: providerRefundId || null,
+          p_gift_card_id: null,
+          p_gift_card_code: null,
+          p_error_message: targetStatus === "failed" ? "Razorpay refund.failed webhook" : null,
+          p_raw_response: refundEntity || null,
+        });
+        if (settleErr) throw settleErr;
+        const settledOrder = (settled as { order?: { id?: string; user_id?: string | null; shipping_address_snapshot?: Record<string, unknown> | null } } | null)?.order;
+        if (targetStatus === "settled" && (settled as { fully_refunded?: boolean } | null)?.fully_refunded && settledOrder?.id) {
+          await clawbackOrderRewardPointsOnce(adminClient, {
+            id: settledOrder.id,
+            user_id: settledOrder.user_id,
+            shipping_address_snapshot: settledOrder.shipping_address_snapshot || null,
+          }).catch(() => {});
         }
       }
     }
@@ -410,6 +294,12 @@ export async function POST(request: Request) {
       message: "Webhook processed successfully",
       eventId,
     });
+    } catch (innerErr: unknown) {
+      if (claimedNonCaptureEventId) {
+        await releaseWebhookClaimDb(adminClient, claimedNonCaptureEventId);
+      }
+      throw innerErr;
+    }
   } catch (err: unknown) {
     await reportCriticalError({
       scope: "razorpay.webhook",

@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { optimizeProductImage } from "@/lib/imageOptimizer";
 import { uploadMedia, getActiveStorageProvider } from "@/lib/storageClient";
 import { buildOrganizedStoragePath } from "@/lib/imageOrganizer";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { reportCriticalError } from "@/lib/monitoring";
+import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 import sharp from "sharp";
 
 export async function POST(request: Request) {
@@ -117,6 +119,14 @@ export async function POST(request: Request) {
 
     const uploadResult = await uploadMedia(optimized.buffer, storagePath, "image/webp");
 
+    await recordAdminAuditLog(getAdminSupabaseClient(), {
+      actorEmail: getAdminActorEmail(auth),
+      action: "media.upload",
+      entityType: "product",
+      summary: `Uploaded ${fileName} to ${uploadResult.provider} (${uploadResult.sizeBytes} bytes)`,
+      metadata: { provider: uploadResult.provider, path: uploadResult.path, category: category || null, role },
+    });
+
     return NextResponse.json({
       success: true,
       url: uploadResult.url,
@@ -129,14 +139,13 @@ export async function POST(request: Request) {
       compressionRatio: `${Math.round((1 - optimized.sizeBytes / file.size) * 100)}% smaller`,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to process image upload";
     await reportCriticalError({
       scope: "admin.upload",
       severity: "error",
       message: "Media optimization or R2/Storage upload failed",
       error: err,
     });
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Failed to process image upload." }, { status: 500 });
   }
 }
 

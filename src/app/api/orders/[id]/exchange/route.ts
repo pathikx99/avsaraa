@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { deductInventory } from "@/lib/inventory";
@@ -75,7 +75,7 @@ export async function POST(
       );
     }
 
-    const rateKey = user?.id || adminAuth.user?.email || (hasGuestCookieForTarget ? `guest:${id}` : "admin");
+    const rateKey = user?.id || (isAdmin ? getAdminActorEmail(adminAuth) : hasGuestCookieForTarget ? `guest:${id}` : "admin");
     const rateCheck = await checkDbRateLimit(`order-exchange:${rateKey}`, 5, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -204,7 +204,14 @@ export async function POST(
         .eq("id", targetReplacementProductId)
         .maybeSingle();
 
-      if (prod) {
+      if (!prod) {
+        if (requested_product_id && typeof requested_product_id === "string" && requested_product_id.trim()) {
+          return NextResponse.json(
+            { success: false, message: "Requested replacement product was not found in our catalog." },
+            { status: 400 }
+          );
+        }
+      } else {
         resolvedReplacementName = prod.name || resolvedReplacementName;
         const isDamageReason = /damaged|defective|wrong/i.test(reason);
         const specs = (prod.specifications || {}) as Record<string, unknown>;
@@ -299,8 +306,8 @@ export async function POST(
       requested_color: cleanColor || targetItem?.color || "Default",
       requested_size: cleanSize || targetItem?.size || "Standard",
       requested_replacement: replacementLabel,
-      reason: reason.trim(),
-      details: details?.trim() || null,
+      reason: reason.trim().slice(0, 200),
+      details: typeof details === "string" && details.trim() ? details.trim().slice(0, 500) : null,
       requested_at: nowIso,
     };
 
@@ -453,7 +460,7 @@ export async function PATCH(
       }
 
       await recordAdminAuditLog(supabase, {
-        actorEmail: auth.user?.email,
+        actorEmail: getAdminActorEmail(auth),
         action: "exchange.reject",
         entityType: "exchange",
         entityId: order.id,
@@ -537,7 +544,7 @@ export async function PATCH(
     // 3. Update order_items row with new exchanged product / colour / size
     const replacementUnitPrice = Number(existingReq.requested_unit_price || targetItem?.unit_price || 0);
     if (targetItem?.id) {
-      await supabase
+      const { error: itemUpdErr } = await supabase
         .from("order_items")
         .update({
           ...(replacementProductId ? { product_id: replacementProductId } : {}),
@@ -549,6 +556,9 @@ export async function PATCH(
           size: nextSize,
         })
         .eq("id", targetItem.id);
+      if (itemUpdErr) {
+        console.error("Exchange order_items update error:", itemUpdErr.message);
+      }
     }
 
     // 3b. Issue automatic AVSARAA Store Credit gift card if replacement costs less than original paid price
@@ -674,7 +684,7 @@ export async function PATCH(
     }
 
     await recordAdminAuditLog(supabase, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "exchange.approve",
       entityType: "exchange",
       entityId: order.id,

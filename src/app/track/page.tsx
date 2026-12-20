@@ -283,26 +283,7 @@ function OrderTrackingContent() {
       </div>
 
       {/* Change 2: Direct Customer Orders Selector for Signed-In Customers */}
-      {loadingAccountOrders ? (
-        <div
-          style={{
-            backgroundColor: "#FFFFFF",
-            borderRadius: "16px",
-            padding: "28px",
-            border: "1px solid #EAE3D9",
-            marginBottom: "24px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "10px",
-            color: "#866951",
-            fontSize: "13.5px",
-          }}
-        >
-          <SpinnerIcon size={18} color="#866951" />
-          <span>Loading your orders...</span>
-        </div>
-      ) : isSignedIn && customerOrders.length > 0 ? (
+      {isSignedIn && customerOrders.length > 0 && (
         <section
           aria-label="Your Current Orders"
           style={{
@@ -414,33 +395,7 @@ function OrderTrackingContent() {
             })}
           </div>
         </section>
-      ) : !isSignedIn ? (
-        <div
-          style={{
-            backgroundColor: "#FFFFFF",
-            borderRadius: "14px",
-            padding: "16px 20px",
-            border: "1px solid #E6DACF",
-            marginBottom: "20px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "12px",
-          }}
-        >
-          <span style={{ fontSize: "13px", color: "#5A4535" }}>
-            Signed in customers see all their orders here without typing any tracking ID.
-          </span>
-          <Link
-            href="/login?redirectTo=/track"
-            className="avsaraa-btn-primary"
-            style={{ height: "38px", padding: "0 18px", fontSize: "12px", width: "auto", textDecoration: "none", display: "inline-flex", alignItems: "center", borderRadius: "20px" }}
-          >
-            Sign In to View Orders →
-          </Link>
-        </div>
-      ) : null}
+      )}
 
       {/* Manual Order Lookup Form (For Guests or Tracking Another Order) */}
       {(showManualLookup || !isSignedIn || customerOrders.length === 0) && (
@@ -571,6 +526,53 @@ function OrderTrackingContent() {
           </form>
         </div>
       )}
+
+      {loadingAccountOrders ? (
+        <div
+          style={{
+            backgroundColor: "#FFFFFF",
+            borderRadius: "14px",
+            padding: "16px 20px",
+            border: "1px solid #EAE3D9",
+            marginBottom: "24px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "10px",
+            color: "#866951",
+            fontSize: "13.5px",
+          }}
+        >
+          <SpinnerIcon size={18} color="#866951" />
+          <span>Checking your account orders...</span>
+        </div>
+      ) : !isSignedIn ? (
+        <div
+          style={{
+            backgroundColor: "#FFFFFF",
+            borderRadius: "14px",
+            padding: "16px 20px",
+            border: "1px solid #E6DACF",
+            marginBottom: "24px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "12px",
+          }}
+        >
+          <span style={{ fontSize: "13px", color: "#5A4535" }}>
+            Signed in customers see all their orders here without typing any tracking ID.
+          </span>
+          <Link
+            href="/login?redirectTo=/track"
+            className="avsaraa-btn-primary"
+            style={{ height: "38px", padding: "0 18px", fontSize: "12px", width: "auto", textDecoration: "none", display: "inline-flex", alignItems: "center", borderRadius: "20px" }}
+          >
+            Sign In to View Orders →
+          </Link>
+        </div>
+      ) : null}
 
       {/* Selected Order Detail & Live Tracking Display */}
       {trackedOrder && (

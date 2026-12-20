@@ -1,3 +1,4 @@
+import { testServerUrl } from "../testServer.ts";
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "crypto";
@@ -6,35 +7,6 @@ import path from "path";
 import { validateCsrfOrigin } from "../../src/lib/csrf.ts";
 import { isSuperAdminUser } from "../../src/lib/adminConstants.ts";
 import { escapeHtml } from "../../src/lib/emailTemplates.ts";
-
-// Silently populate test env vars from local .env files if unset (never logged)
-try {
-  for (const envPath of [".env.local", ".env"]) {
-    if (fs.existsSync(envPath)) {
-      const content = fs.readFileSync(envPath, "utf-8");
-      for (const line of content.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("#")) continue;
-        const eqIdx = trimmed.indexOf("=");
-        if (eqIdx === -1) continue;
-        const k = trimmed.slice(0, eqIdx).trim();
-        if (
-          [
-            "SHIPROCKET_WEBHOOK_TOKEN",
-            "SHIPROCKET_WEBHOOK_SECRET",
-            "RAZORPAY_WEBHOOK_SECRET",
-            "RAZORPAY_KEY_SECRET",
-          ].includes(k) &&
-          !process.env[k]
-        ) {
-          process.env[k] = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
-        }
-      }
-    }
-  }
-} catch {
-  // ignore
-}
 
 describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
   describe("1. CSRF Protection (Local HTTP & Production HTTPS)", () => {
@@ -149,18 +121,12 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
   });
 
   describe("4. Live Server Hardening Smoke Checks (when server running)", async () => {
-    const baseUrl = process.env.TEST_BASE_URL || "http://127.0.0.1:3008";
-    let serverOnline = false;
-    try {
-      const check = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(3000) });
-      serverOnline = check.status >= 200 && check.status < 500;
-    } catch {
-      serverOnline = false;
-    }
+    const baseUrl = testServerUrl();
+    const serverOnline = Boolean(baseUrl);
 
     test(
       "GET /api/admin/upload requires admin authentication",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const res = await fetch(`${baseUrl}/api/admin/upload`);
         assert.equal(res.status, 401);
@@ -169,7 +135,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "Cross-origin CSRF blocked on admin DELETE /auth, POST /inquiries, PATCH /products",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const targets: Array<{ path: string; method: string }> = [
           { path: "/api/admin/auth", method: "DELETE" },
@@ -192,7 +158,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "Same-origin local HTTP CSRF succeeds on POST /api/coupons/validate",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const res = await fetch(`${baseUrl}/api/coupons/validate`, {
           method: "POST",
@@ -209,7 +175,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "POST /api/auth/otp/verify rejects invalid purpose override",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const res = await fetch(`${baseUrl}/api/auth/otp/verify`, {
           method: "POST",
@@ -226,7 +192,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "POST /api/auth/otp/send rejects malformed emails and never exposes debugOtp when NODE_ENV=production",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const badEmailRes = await fetch(`${baseUrl}/api/auth/otp/send`, {
           method: "POST",
@@ -239,9 +205,9 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "POST /api/shiprocket/webhook processes distinct status transitions without AWB collision",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
-        const secret = process.env.SHIPROCKET_WEBHOOK_TOKEN || process.env.SHIPROCKET_WEBHOOK_SECRET;
+        const secret = process.env.TEST_SHIPROCKET_WEBHOOK_TOKEN || process.env.TEST_SHIPROCKET_WEBHOOK_SECRET;
         if (!secret) return;
         const awb = `AWB-TEST-${Date.now()}`;
         const res1 = await fetch(`${baseUrl}/api/shiprocket/webhook`, {
@@ -278,9 +244,9 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "POST /api/razorpay/webhook returns 400 on malformed JSON with valid HMAC signature",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
-        const secret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+        const secret = process.env.TEST_RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
         if (!secret) return;
         const malformed = "{invalid_json";
         const sig = crypto.createHmac("sha256", secret).update(malformed).digest("hex");
@@ -298,7 +264,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "GET /api/compare/products ignores malformed non-UUID IDs without 500 crash",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const res = await fetch(`${baseUrl}/api/compare/products?ids=not-a-uuid,invalid-id`);
         assert.equal(res.status, 200);
@@ -310,7 +276,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "Cross-origin CSRF blocked on coupons/validate, auth/validate-phone, and auth/register-check",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         for (const path of [
           "/api/coupons/validate",
@@ -332,7 +298,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "POST /api/reviews/upload rejects corrupted non-image binary payload cleanly",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const form = new FormData();
         form.append("file", new Blob(["not a real image payload"], { type: "image/png" }), "fake.png");
@@ -346,14 +312,14 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "Admin CSV template exports only schema-valid product categories",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const loginRes = await fetch(`${baseUrl}/api/admin/auth`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Origin: baseUrl },
           body: JSON.stringify({
-            email: process.env.ADMIN_EMAIL || "web.avsaraa@gmail.com",
-            password: process.env.ADMIN_PASSWORD || "V@12345678",
+            email: process.env.TEST_ADMIN_EMAIL,
+            password: process.env.TEST_ADMIN_PASSWORD,
           }),
         });
         assert.equal(loginRes.status, 200);
@@ -391,7 +357,7 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
 
     test(
       "GET /robots.txt and /sitemap.xml serve valid SEO metadata routes",
-      { skip: !serverOnline ? "Server offline" : false },
+      { skip: !serverOnline ? "TEST_BASE_URL not configured" : false },
       async () => {
         const robotsRes = await fetch(`${baseUrl}/robots.txt`);
         assert.equal(robotsRes.status, 200);

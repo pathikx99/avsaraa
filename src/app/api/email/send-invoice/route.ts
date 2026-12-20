@@ -36,7 +36,10 @@ export async function POST(request: Request) {
     const adminAuth = await authenticateAdminRequest();
     const isAdmin = Boolean(adminAuth.authorized);
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const { orderId, recipientEmail } = body;
 
     if (!orderId) {
@@ -106,7 +109,7 @@ export async function POST(request: Request) {
       simulated: dispatchResult.simulated,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Send invoice error:", err);
+    return NextResponse.json({ success: false, error: "Failed to dispatch invoice email." }, { status: 500 });
   }
 }

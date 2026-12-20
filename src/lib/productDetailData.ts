@@ -394,10 +394,11 @@ export async function fetchProductById(id: string): Promise<DetailedProduct | nu
         return enrichProductToDetailed(data as Product);
       }
     } else {
+      const escapedSlug = id.replace(/-/g, " ").replace(/[\\%_]/g, (ch) => `\\${ch}`);
       const { data, error } = await supabase
         .from("products")
         .select("*")
-        .ilike("name", `%${id.replace(/-/g, " ")}%`)
+        .ilike("name", `%${escapedSlug}%`)
         .or("publish_status.is.null,publish_status.eq.published")
         .limit(1)
         .maybeSingle();

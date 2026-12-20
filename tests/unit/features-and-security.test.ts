@@ -280,12 +280,13 @@ describe("Features & Security Unit Regression Suite", () => {
       assert.match(couponSrc, /escapeIlike/);
     });
 
-    test("Refund and Exchange approval lock order status atomically before external/stock side effects", () => {
-      const refundSrc = fs.readFileSync(path.resolve("src/app/api/admin/orders/refund/route.ts"), "utf-8");
+    test("Refund and Exchange approval lock order/intent atomically before external/stock side effects", () => {
+      const refundSrc = fs.readFileSync(path.resolve("src/lib/refundCore.ts"), "utf-8");
       const exchangeSrc = fs.readFileSync(path.resolve("src/app/api/orders/[id]/exchange/route.ts"), "utf-8");
-      const refundLockIdx = refundSrc.indexOf('.eq("payment_status", "Paid")');
-      const rzpCallIdx = refundSrc.indexOf("api.razorpay.com");
-      assert.ok(refundLockIdx !== -1 && rzpCallIdx !== -1 && refundLockIdx < rzpCallIdx);
+      const refundIntentIdx = refundSrc.indexOf("create_refund_intent_atomic");
+      const rzpCallIdx = refundSrc.indexOf("/refund`,");
+      assert.ok(refundIntentIdx !== -1 && rzpCallIdx !== -1 && refundIntentIdx < rzpCallIdx);
+      assert.match(refundSrc, /settle_refund_intent_atomic/);
 
       const exchLockIdx = exchangeSrc.indexOf('order_status: "Exchanged"');
       const exchDeductIdx = exchangeSrc.indexOf("await deductInventory");

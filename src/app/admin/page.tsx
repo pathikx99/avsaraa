@@ -2312,7 +2312,7 @@ export default function AdminDashboardPage() {
         !query ||
         r.customer_name.toLowerCase().includes(query) ||
         (r.title && r.title.toLowerCase().includes(query)) ||
-        r.comment.toLowerCase().includes(query) ||
+        (r.comment || "").toLowerCase().includes(query) ||
         (r.product_name && r.product_name.toLowerCase().includes(query)) ||
         (r.customer_city && r.customer_city.toLowerCase().includes(query));
 
@@ -2541,7 +2541,7 @@ export default function AdminDashboardPage() {
   // ---------------------------------------------------------------------------
   if (!isAuthorizedAdmin) {
     return (
-      <div
+      <main
         style={{
           minHeight: "100vh",
           backgroundColor: "#F7F2EE",
@@ -2583,7 +2583,7 @@ export default function AdminDashboardPage() {
             <ShieldCheckIcon size={26} color="#866951" />
           </div>
 
-          <h2
+          <h1
             style={{
               fontSize: "22px",
               fontWeight: 600,
@@ -2593,7 +2593,7 @@ export default function AdminDashboardPage() {
             }}
           >
             Admin Login
-          </h2>
+          </h1>
           <p style={{ fontSize: "13px", color: "#866951", lineHeight: "1.5", marginBottom: "22px" }}>
             Enter your admin password to open the Avsaraa dashboard.
           </p>
@@ -2759,7 +2759,7 @@ export default function AdminDashboardPage() {
             )}
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -4754,9 +4754,15 @@ export default function AdminDashboardPage() {
                     </div>
 
                     {/* Review Comment */}
-                    <p style={{ fontSize: "14px", color: "#3B2E25", lineHeight: "1.65", margin: 0 }}>
-                      &ldquo;{review.comment}&rdquo;
-                    </p>
+                    {review.comment?.trim() ? (
+                      <p style={{ fontSize: "14px", color: "#3B2E25", lineHeight: "1.65", margin: 0 }}>
+                        &ldquo;{review.comment}&rdquo;
+                      </p>
+                    ) : (
+                      <p style={{ fontSize: "12.5px", color: "#8C7B6F", fontStyle: "italic", margin: 0 }}>
+                        Rating only (no written feedback)
+                      </p>
+                    )}
 
                     {/* Real Customer Photos */}
                     {review.photos && review.photos.length > 0 && (

@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { OrderStatus } from "@/types/order";
 import { validateCsrfOrigin } from "@/lib/csrf";
-import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
+import { canFulfillOrder, filterRestorableOrderItems, shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 import { restoreInventory } from "@/lib/inventory";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { recordAdminAuditLog } from "@/lib/auditLogger";
 import { cancelShiprocketForOrder } from "@/lib/shiprocketService";
 import {
   awardOrderRewardPointsOnce,
+  clawbackOrderRewardPointsOnce,
   creditRewardPoints,
   restoreGiftCardBalance,
 } from "@/lib/rewardsAndGiftCards";
@@ -55,9 +56,18 @@ export async function GET() {
         });
       }
 
+      const sanitizedOrders = (orders || []).map((ord) => {
+        if (ord?.shipping_address_snapshot && typeof ord.shipping_address_snapshot === "object") {
+          const cleaned = { ...(ord.shipping_address_snapshot as Record<string, unknown>) };
+          delete cleaned.verification_tokens;
+          return { ...ord, shipping_address_snapshot: cleaned };
+        }
+        return ord;
+      });
+
       return NextResponse.json({
         success: true,
-        orders: orders || [],
+        orders: sanitizedOrders,
       });
     } catch (err: unknown) {
       console.warn("Admin orders fetch exception (graceful empty return):", err);
@@ -128,6 +138,9 @@ export async function PATCH(request: Request) {
           { status: 400 }
         );
       }
+      if (order_status !== "Cancelled" && order_status !== "Pending" && !canFulfillOrder(currentOrder)) {
+        return NextResponse.json({ success: false, error: "Payment required before fulfillment." }, { status: 409 });
+      }
       updatePayload.order_status = order_status;
 
       // Preserve original delivered_at timestamp once set so the 7-day exchange window cannot be reset;
@@ -167,49 +180,117 @@ export async function PATCH(request: Request) {
     }
 
     let shouldRestoreOnCancel = false;
+    let preCancelRewardsAlreadyRestored = false;
     if (order_status === "Cancelled") {
       const preCancelOrder = currentOrder;
       const preCancelSnap = (preCancelOrder.shipping_address_snapshot || {}) as Record<string, unknown>;
+      preCancelRewardsAlreadyRestored = Boolean(preCancelSnap.rewards_restored_on_failure);
       shouldRestoreOnCancel =
-        shouldRestoreInventoryOnCancel(preCancelOrder) || Boolean(preCancelSnap.stock_reserved);
+        shouldRestoreInventoryOnCancel(preCancelOrder) ||
+        (Boolean(preCancelSnap.stock_reserved) && !Boolean(preCancelSnap.pre_order_only));
+      updatePayload.shipping_address_snapshot = {
+        ...preCancelSnap,
+        stock_reserved: false,
+        rewards_restored_on_failure: true,
+      };
     }
 
-    let updateQuery = supabaseAdmin
-      .from("orders")
-      .update(updatePayload)
-      .eq("id", id);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let updatedOrder: Record<string, any> | null = null;
+    let handledCancelViaRpc = false;
 
-    // Atomic guard against concurrent double-cancellation stock restoration
     if (order_status === "Cancelled") {
-      updateQuery = updateQuery.neq("order_status", "Cancelled");
+      try {
+        const { data: cancelRpc, error: cancelRpcErr } = await supabaseAdmin.rpc("cancel_order_and_restore_atomic", {
+          p_order_id: id,
+          p_allowed_statuses: ["Pending", "Confirmed", "Processing", "Dispatched", "Out for Delivery", "Delivered", "Exchange Requested", "Exchanged"],
+          p_reason: "Admin cancelled order",
+          p_note_line: typeof notes === "string" && notes.trim() ? notes.trim() : "[Admin Cancelled]",
+          p_edit_entry: null,
+        });
+        if (!cancelRpcErr && cancelRpc && typeof cancelRpc === "object") {
+          handledCancelViaRpc = true;
+          const resObj = cancelRpc as { cancelled?: boolean };
+          if (!resObj.cancelled) {
+            return NextResponse.json(
+              { success: false, error: "Order not found or already cancelled." },
+              { status: 409 }
+            );
+          }
+          const { data: reloadedOrder } = await supabaseAdmin
+            .from("orders")
+            .select(`*, order_items (*), payments (*)`)
+            .eq("id", id)
+            .maybeSingle();
+          updatedOrder = (reloadedOrder as Record<string, unknown> | null) || null;
+        } else if (cancelRpcErr) {
+          const errCode = (cancelRpcErr as { code?: string }).code;
+          const errMsg = String((cancelRpcErr as { message?: string }).message || "");
+          const isMissingRpc =
+            errCode === "PGRST202" ||
+            errCode === "42883" ||
+            /could not find the function|does not exist|missing/i.test(errMsg);
+          if (!isMissingRpc) {
+            console.error("Admin cancel_order_and_restore_atomic error:", cancelRpcErr);
+            return NextResponse.json(
+              { success: false, error: "Failed to cancel order atomically." },
+              { status: 500 }
+            );
+          }
+        }
+      } catch {
+        // Fallback when RPC is unavailable in mocks
+      }
     }
 
-    const { data: updatedOrder, error } = await updateQuery
-      .select(`
-        *,
-        order_items (*),
-        payments (*)
-      `)
-      .maybeSingle();
+    if (!handledCancelViaRpc) {
+      let updateQuery = supabaseAdmin
+        .from("orders")
+        .update(updatePayload)
+        .eq("id", id)
+        .eq("order_status", currentOrder.order_status)
+        .eq("payment_status", currentOrder.payment_status);
 
-    if (error) {
-      return NextResponse.json(
-        { success: false, error: `Database update failed: ${error.message}` },
-        { status: 400 }
-      );
+      // Atomic guard against concurrent double-cancellation stock restoration
+      if (order_status === "Cancelled") {
+        updateQuery = updateQuery.neq("order_status", "Cancelled");
+      }
+
+      const { data: directUpdated, error } = await updateQuery
+        .select(`
+          *,
+          order_items (*),
+          payments (*)
+        `)
+        .maybeSingle();
+
+      if (error) {
+        return NextResponse.json(
+          { success: false, error: "Database update failed." },
+          { status: 400 }
+        );
+      }
+
+      if (!directUpdated) {
+        return NextResponse.json(
+          { success: false, error: order_status === "Cancelled" ? "Order not found or already cancelled." : "Order not found." },
+          { status: 409 }
+        );
+      }
+      updatedOrder = directUpdated as Record<string, unknown>;
     }
 
     if (!updatedOrder) {
       return NextResponse.json(
-        { success: false, error: order_status === "Cancelled" ? "Order not found or already cancelled." : "Order not found." },
-        { status: 409 }
+        { success: false, error: "Order not found." },
+        { status: 404 }
       );
     }
 
-    // Restore inventory stock, coupon usage, reward points, and gift card balance when transitioning to Cancelled
+    // Restore inventory stock, coupon usage, reward points, and gift card balance when transitioning to Cancelled (fallback path only)
     if (order_status === "Cancelled") {
       const snap = (updatedOrder.shipping_address_snapshot || {}) as Record<string, unknown>;
-      if (shouldRestoreOnCancel) {
+      if (!handledCancelViaRpc && shouldRestoreOnCancel) {
         try {
           const items = (updatedOrder.order_items || []) as Array<{
             product_id?: string | null;
@@ -217,10 +298,11 @@ export async function PATCH(request: Request) {
             color?: string;
             size?: string;
           }>;
-          if (items.length > 0) {
+          const restorableItems = filterRestorableOrderItems(items, snap);
+          if (restorableItems.length > 0) {
             await restoreInventory(
               supabaseAdmin,
-              items.map((it) => ({
+              restorableItems.map((it) => ({
                 product_id: it.product_id || undefined,
                 quantity: it.quantity,
                 color: it.color,
@@ -233,16 +315,16 @@ export async function PATCH(request: Request) {
         }
       }
 
-      if (!snap.rewards_restored_on_failure) {
+      if (!handledCancelViaRpc && !preCancelRewardsAlreadyRestored) {
         if (updatedOrder.coupon_code) {
-          await decrementCouponUsage(supabaseAdmin, updatedOrder.coupon_code).catch(() => {});
+          await decrementCouponUsage(supabaseAdmin, String(updatedOrder.coupon_code)).catch(() => {});
         }
         const GUEST_SYSTEM_USER_ID = "7a3b2e24-820f-4706-8cc3-4218b42b0da3";
         const ptsUsed = Math.floor(
           Number((updatedOrder as { reward_points_used?: number }).reward_points_used ?? snap.reward_points_used ?? 0)
         );
         if (ptsUsed > 0 && updatedOrder.user_id && updatedOrder.user_id !== GUEST_SYSTEM_USER_ID) {
-          await creditRewardPoints(supabaseAdmin, updatedOrder.user_id, ptsUsed).catch(() => {});
+          await creditRewardPoints(supabaseAdmin, String(updatedOrder.user_id), ptsUsed).catch(() => {});
         }
         const gcCode = String(
           (updatedOrder as { gift_card_code?: string }).gift_card_code ?? snap.gift_card_code ?? ""
@@ -255,13 +337,31 @@ export async function PATCH(request: Request) {
         }
       }
 
+      if (currentOrder.payment_status === "Paid") {
+        await clawbackOrderRewardPointsOnce(supabaseAdmin, {
+          id: String(updatedOrder.id),
+          user_id: (updatedOrder.user_id as string | null) ?? null,
+          shipping_address_snapshot: snap,
+        }).catch(() => {});
+      }
+
       await cancelShiprocketForOrder({
         shiprocketOrderId: (snap.shiprocket_order_id as string | number | undefined) || null,
-        awbCode: (snap.shiprocket_awb as string | undefined) || updatedOrder.tracking_number || null,
+        awbCode: (snap.shiprocket_awb as string | undefined) || (updatedOrder.tracking_number as string | null) || null,
       }).catch(() => {});
     }
 
-    // Credit loyalty reward points idempotently when admin marks a Paid/COD order Delivered
+    // Sync COD payment ledger & credit loyalty reward points idempotently when admin marks order Delivered
+    if (order_status === "Delivered" && updatedOrder.payment_method === "COD") {
+      const { error: codPayErr } = await supabaseAdmin
+        .from("payments")
+        .update({ status: "Paid" })
+        .eq("order_id", updatedOrder.id)
+        .neq("status", "Paid");
+      if (codPayErr) {
+        console.warn("Notice: Admin COD payment ledger sync warning:", codPayErr.message);
+      }
+    }
     if (order_status === "Delivered" && (updatedOrder.payment_method === "COD" || updatedOrder.payment_status === "Paid")) {
       await awardOrderRewardPointsOnce(supabaseAdmin, {
         id: updatedOrder.id,
@@ -290,7 +390,7 @@ export async function PATCH(request: Request) {
     }
 
     await recordAdminAuditLog(supabaseAdmin, {
-      actorEmail: auth.user?.email,
+      actorEmail: getAdminActorEmail(auth),
       action: "order.update",
       entityType: "order",
       entityId: updatedOrder.id,

@@ -1,3 +1,4 @@
+import { canFulfillOrder } from "@/lib/orderLifecycle";
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
@@ -5,9 +6,10 @@ import {
   markWebhookProcessed,
   mapShiprocketStatusToOrderStatus,
   claimWebhookEventDb,
+  releaseWebhookClaimDb,
 } from "@/lib/webhooks";
 import { reportCriticalError } from "@/lib/monitoring";
-import { shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
+import { filterRestorableOrderItems, shouldRestoreInventoryOnCancel } from "@/lib/orderLifecycle";
 import { restoreInventory } from "@/lib/inventory";
 import { awardOrderRewardPointsOnce } from "@/lib/rewardsAndGiftCards";
 
@@ -109,6 +111,7 @@ export async function POST(request: Request) {
       );
     }
 
+    try {
     // Map Shiprocket status to Avsaraa order_status using safe exact/negative-aware mapper
     const orderId = event.order_id || event.custom_order_id;
     const mappedStatus = mapShiprocketStatusToOrderStatus(event.current_status);
@@ -140,7 +143,7 @@ export async function POST(request: Request) {
         const nextRank = STATUS_RANK[mappedStatus] ?? 0;
         const isMonotonicForward = mappedStatus === "Cancelled" || nextRank >= currentRank;
 
-        if (isMonotonicForward) {
+        if (isMonotonicForward && (mappedStatus === "Cancelled" || canFulfillOrder(existingOrder))) {
           const nowIso = new Date().toISOString();
           const existingSnap =
             existingOrder.shipping_address_snapshot && typeof existingOrder.shipping_address_snapshot === "object"
@@ -168,55 +171,103 @@ export async function POST(request: Request) {
             }
           }
 
-          let updateQuery = adminClient
-            .from("orders")
-            .update(updatePayload)
-            .eq("id", existingOrder.id)
-            .eq("order_status", existingOrder.order_status);
-
           if (mappedStatus === "Cancelled") {
-            updateQuery = updateQuery.neq("order_status", "Cancelled");
-          }
-
-          const { data: updatedOrder } = await updateQuery.select("id").maybeSingle();
-
-          // Sync COD settlement row & idempotent loyalty points on Delivered webhook
-          if (updatedOrder && mappedStatus === "Delivered") {
-            if (existingOrder.payment_method === "COD") {
-              await adminClient
-                .from("payments")
-                .update({ status: "Paid" })
-                .eq("order_id", existingOrder.id)
-                .neq("status", "Paid");
-            }
-            if (existingOrder.payment_method === "COD" || existingOrder.payment_status === "Paid") {
-              await awardOrderRewardPointsOnce(adminClient, {
-                id: existingOrder.id,
-                user_id: existingOrder.user_id,
-                total_amount: existingOrder.total_amount,
-                payment_status: "Paid",
-                shipping_address_snapshot:
-                  (updatePayload.shipping_address_snapshot as Record<string, unknown> | undefined) ?? existingSnap,
-              });
-            }
-          }
-
-          // Atomically restore inventory (aggregate + variants) only if this webhook transitioned a stock-deducted order -> Cancelled
-          if (updatedOrder && mappedStatus === "Cancelled" && shouldRestoreInventoryOnCancel(existingOrder)) {
-            const { data: items } = await adminClient
-              .from("order_items")
-              .select("product_id, quantity, color, size")
-              .eq("order_id", existingOrder.id);
-            if (items && items.length > 0) {
-              await restoreInventory(
-                adminClient,
-                items.map((it) => ({
-                  product_id: it.product_id || undefined,
-                  quantity: it.quantity,
-                  color: it.color,
-                  size: it.size,
-                }))
+            let handledCancelViaRpc = false;
+            try {
+              const { data: cancelRpc, error: cancelRpcErr } = await adminClient.rpc(
+                "cancel_order_and_restore_atomic",
+                {
+                  p_order_id: existingOrder.id,
+                  p_allowed_statuses: ["Pending", "Confirmed", "Processing", "Dispatched", "Out for Delivery", "Delivered"],
+                  p_reason: "Shiprocket cancelled webhook",
+                  p_note_line: "[Shiprocket Webhook] Shipment cancelled",
+                  p_edit_entry: null,
+                }
               );
+              if (!cancelRpcErr && cancelRpc && typeof cancelRpc === "object") {
+                handledCancelViaRpc = true;
+              } else if (cancelRpcErr) {
+                const errCode = (cancelRpcErr as { code?: string }).code;
+                const errMsg = String((cancelRpcErr as { message?: string }).message || "");
+                const isMissingRpc =
+                  errCode === "PGRST202" ||
+                  errCode === "42883" ||
+                  /could not find the function|does not exist|missing/i.test(errMsg);
+                if (!isMissingRpc) {
+                  throw cancelRpcErr;
+                }
+              }
+            } catch {
+              // Fallback to optimistic update in mock DBs
+            }
+
+            if (!handledCancelViaRpc) {
+              const { data: updatedOrder, error: cancelUpdErr } = await adminClient
+                .from("orders")
+                .update(updatePayload)
+                .eq("id", existingOrder.id)
+                .eq("order_status", existingOrder.order_status)
+                .eq("payment_status", existingOrder.payment_status)
+                .neq("order_status", "Cancelled")
+                .select("id")
+                .maybeSingle();
+              if (cancelUpdErr) throw cancelUpdErr;
+
+              if (updatedOrder && shouldRestoreInventoryOnCancel(existingOrder)) {
+                const { data: items } = await adminClient
+                  .from("order_items")
+                  .select("product_id, quantity, color, size")
+                  .eq("order_id", existingOrder.id);
+                const restorableItems = filterRestorableOrderItems(
+                  items || [],
+                  existingOrder.shipping_address_snapshot as Record<string, unknown> | null
+                );
+                if (restorableItems.length > 0) {
+                  await restoreInventory(
+                    adminClient,
+                    restorableItems.map((it) => ({
+                      product_id: it.product_id || undefined,
+                      quantity: it.quantity,
+                      color: it.color,
+                      size: it.size,
+                    }))
+                  );
+                }
+              }
+            }
+          } else {
+            const { data: updatedOrder, error: updErr } = await adminClient
+              .from("orders")
+              .update(updatePayload)
+              .eq("id", existingOrder.id)
+              .eq("order_status", existingOrder.order_status)
+              .eq("payment_status", existingOrder.payment_status)
+              .select("id")
+              .maybeSingle();
+            if (updErr) throw updErr;
+
+            // Sync COD settlement row & idempotent loyalty points on Delivered webhook
+            if (updatedOrder && mappedStatus === "Delivered") {
+              if (existingOrder.payment_method === "COD") {
+                const { error: codPayErr } = await adminClient
+                  .from("payments")
+                  .update({ status: "Paid" })
+                  .eq("order_id", existingOrder.id)
+                  .neq("status", "Paid");
+                if (codPayErr) {
+                  console.warn("Notice: Shiprocket COD payment sync warning:", codPayErr.message);
+                }
+              }
+              if (existingOrder.payment_method === "COD" || existingOrder.payment_status === "Paid") {
+                await awardOrderRewardPointsOnce(adminClient, {
+                  id: existingOrder.id,
+                  user_id: existingOrder.user_id,
+                  total_amount: existingOrder.total_amount,
+                  payment_status: "Paid",
+                  shipping_address_snapshot:
+                    (updatePayload.shipping_address_snapshot as Record<string, unknown> | undefined) ?? existingSnap,
+                });
+              }
             }
           }
         }
@@ -230,6 +281,10 @@ export async function POST(request: Request) {
       message: "Shiprocket webhook processed.",
       eventId,
     });
+    } catch (innerErr: unknown) {
+      await releaseWebhookClaimDb(adminClient, eventId);
+      throw innerErr;
+    }
   } catch (err: unknown) {
     await reportCriticalError({
       scope: "shiprocket.webhook",

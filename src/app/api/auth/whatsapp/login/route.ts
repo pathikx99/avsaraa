@@ -297,7 +297,7 @@ export async function POST(request: Request) {
       user: sessionData.user,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "WhatsApp authentication failed.";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("WhatsApp login error:", err);
+    return NextResponse.json({ success: false, error: "WhatsApp authentication failed. Please try again." }, { status: 500 });
   }
 }

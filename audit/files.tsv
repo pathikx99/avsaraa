@@ -1,0 +1,267 @@
+Path	Bytes	Review scope	Signals
+.agents/skills/supabase-server/SKILL.md	26804	Inventory only, supporting material outside runtime	
+.env.example	5063	Configuration scan	
+.github/workflows/ci.yml	1147	Configuration scan	
+.gitignore	568	Inventory only, supporting material outside runtime	
+.gitleaksignore	733	Inventory only, supporting material outside runtime	
+AGENTS.md	679	Inventory only, supporting material outside runtime	
+AUDIT_REPORT.md	17580	Inventory only, supporting material outside runtime	
+README.md	1460	Inventory only, supporting material outside runtime	
+admin_capabilities_and_database_architecture.md	19193	Inventory only, supporting material outside runtime	
+eslint.config.mjs	502	Configuration scan	
+next.config.ts	2718	Configuration scan	
+package-lock.json	240507	npm ci and registry audit	
+package.json	827	Configuration scan	
+public/images/account_hero.jpg	910743	Asset inventory, no visual review	
+public/images/avsaraa_logo_email.png	11635	Asset inventory, no visual review	
+public/images/avsaraa_wordmark.png	246878	Asset inventory, no visual review	
+public/images/botanical_flowers.jpg	704307	Asset inventory, no visual review	
+public/images/desktop_hero_cinematic_1.jpg	603356	Asset inventory, no visual review	
+public/images/desktop_hero_cinematic_2.jpg	687302	Asset inventory, no visual review	
+public/images/desktop_hero_cinematic_3.jpg	701660	Asset inventory, no visual review	
+public/images/indigo_floral_suit_set.jpg	875781	Asset inventory, no visual review	
+public/images/memorial_white_anarkali.jpg	657169	Asset inventory, no visual review	
+public/images/memorial_white_linen_dress.jpg	656109	Asset inventory, no visual review	
+public/images/occasion_everyday.jpg	750668	Asset inventory, no visual review	
+public/images/occasion_festive.jpg	910974	Asset inventory, no visual review	
+public/images/occasion_haldi.jpg	1147935	Asset inventory, no visual review	
+public/images/occasion_memorial.jpg	796138	Asset inventory, no visual review	
+public/images/occasion_party.jpg	880669	Asset inventory, no visual review	
+public/images/occasion_traditional.jpg	890443	Asset inventory, no visual review	
+public/images/occasion_wedding.jpg	994364	Asset inventory, no visual review	
+public/images/saree_model_hero.jpg	784270	Asset inventory, no visual review	
+public/images/section_jewelry.jpg	746766	Asset inventory, no visual review	
+public/images/section_mens.jpg	622222	Asset inventory, no visual review	
+public/images/section_perfumes.jpg	684959	Asset inventory, no visual review	
+skills-lock.json	277	Inventory only, supporting material outside runtime	
+src/app/about/page.tsx	5359	Static scan, lint and typecheck, HTTP smoke	client
+src/app/account/page.tsx	122285	Static scan, lint and typecheck, HTTP smoke	client, forms, auth, DB, logging
+src/app/admin/page.tsx	414798	Static scan, lint and typecheck, HTTP smoke	client, forms, auth, DB, logging
+src/app/api/admin/audit-logs/route.ts	1591	Static scan, lint and typecheck, HTTP smoke	auth, DB, logging
+src/app/api/admin/auth/route.ts	8298	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/admin/coupons/route.ts	17701	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/admin/gift-cards/route.ts	7119	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/admin/inquiries/route.ts	9283	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/admin/orders/refund/route.ts	9327	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, silent catch
+src/app/api/admin/orders/route.ts	12365	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/admin/products/route.ts	33093	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/admin/products/template/route.ts	1325	Static scan, lint and typecheck, HTTP smoke	auth
+src/app/api/admin/reviews/route.ts	14117	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/admin/shiprocket/create-shipment/route.ts	5316	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/admin/upload/route.ts	5529	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB
+src/app/api/admin/users/route.ts	29505	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/admin/waitlist/route.ts	4701	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/auth/logout/route.ts	1172	Static scan, lint and typecheck, HTTP smoke	CSRF
+src/app/api/auth/otp/send/route.ts	6613	Static scan, lint and typecheck, HTTP smoke	CSRF, logging
+src/app/api/auth/otp/verify/route.ts	4820	Static scan, lint and typecheck, HTTP smoke	CSRF, logging
+src/app/api/auth/register-check/route.ts	5101	Static scan, lint and typecheck, HTTP smoke	CSRF, DB, logging
+src/app/api/auth/validate-phone/route.ts	4864	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/auth/whatsapp/login/route.ts	11009	Static scan, lint and typecheck, HTTP smoke	CSRF, DB, logging
+src/app/api/back-in-stock/subscribe/route.ts	7042	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, silent catch
+src/app/api/catalog/feed/route.ts	2163	Static scan, lint and typecheck, HTTP smoke	
+src/app/api/compare/products/route.ts	1635	Static scan, lint and typecheck, HTTP smoke	DB, logging
+src/app/api/coupons/validate/route.ts	2994	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, logging
+src/app/api/cron/abandoned-carts/route.ts	7707	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB
+src/app/api/cron/cleanup-pending-orders/route.ts	2667	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB
+src/app/api/cron/post-delivery-nudge/route.ts	7010	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/customer/addresses/route.ts	9271	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/customer/cart/route.ts	8860	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB
+src/app/api/customer/claim-order/route.ts	9965	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, silent catch
+src/app/api/customer/profile/route.ts	13068	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/customer/wallet/route.ts	3095	Static scan, lint and typecheck, HTTP smoke	auth, DB, logging
+src/app/api/email/send-invoice/route.ts	4118	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB
+src/app/api/fulfillment/webhook/route.ts	295	Static scan, lint and typecheck, HTTP smoke	
+src/app/api/gift-cards/validate/route.ts	2000	Static scan, lint and typecheck, HTTP smoke	CSRF, logging
+src/app/api/health/route.ts	1308	Static scan, lint and typecheck, HTTP smoke	DB, logging
+src/app/api/inquiries/route.ts	4550	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/order/track/route.ts	8512	Static scan, lint and typecheck, HTTP smoke	auth, DB, logging
+src/app/api/orders/[id]/cancel/route.ts	9716	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/orders/[id]/edit/route.ts	11656	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/orders/[id]/exchange/route.ts	29495	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/orders/[id]/route.ts	7890	Static scan, lint and typecheck, HTTP smoke	auth, DB, logging
+src/app/api/orders/route.ts	32350	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/pincode/route.ts	2418	Static scan, lint and typecheck, HTTP smoke	
+src/app/api/products/route.ts	3842	Static scan, lint and typecheck, HTTP smoke	logging
+src/app/api/razorpay/abandon/route.ts	3602	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/razorpay/create-order/route.ts	33185	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/razorpay/verify/route.ts	14397	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging, silent catch
+src/app/api/razorpay/webhook/route.ts	13217	Static scan, lint and typecheck, HTTP smoke	DB, logging, silent catch
+src/app/api/reviews/route.ts	9328	Static scan, lint and typecheck, HTTP smoke	auth, CSRF, DB, logging
+src/app/api/reviews/upload/route.ts	4592	Static scan, lint and typecheck, HTTP smoke	CSRF, DB, logging
+src/app/api/shiprocket/serviceability/route.ts	1688	Static scan, lint and typecheck, HTTP smoke	logging
+src/app/api/shiprocket/webhook/route.ts	9264	Static scan, lint and typecheck, HTTP smoke	DB
+src/app/apple-icon.png	13754	Asset inventory, no visual review	
+src/app/auth/callback/route.ts	3217	Static scan, lint and typecheck, HTTP smoke	DB, logging
+src/app/b2b/page.tsx	12622	Static scan, lint and typecheck, HTTP smoke	client, forms
+src/app/checkout/page.tsx	132337	Static scan, lint and typecheck, HTTP smoke	client, forms, auth, DB, logging
+src/app/collection/page.tsx	1069	Static scan, lint and typecheck, HTTP smoke	client
+src/app/contact/page.tsx	2676	Static scan, lint and typecheck, HTTP smoke	client
+src/app/error.tsx	633	Static scan, lint and typecheck	client
+src/app/favicon.ico	5448	Asset inventory, no visual review	
+src/app/forgot-password/page.tsx	9847	Static scan, lint and typecheck, HTTP smoke	client, forms, logging
+src/app/globals.css	116066	Build input, no exhaustive content review	
+src/app/icon.png	88890	Asset inventory, no visual review	
+src/app/jewelry/page.tsx	868	Static scan, lint and typecheck, HTTP smoke	
+src/app/layout.tsx	2155	Static scan, lint and typecheck	
+src/app/login/page.tsx	8847	Static scan, lint and typecheck, HTTP smoke	client
+src/app/mens/page.tsx	763	Static scan, lint and typecheck, HTTP smoke	
+src/app/not-found.tsx	3674	Static scan, lint and typecheck	
+src/app/order-success/[orderId]/page.tsx	39361	Static scan, lint and typecheck, HTTP smoke	client
+src/app/page.tsx	2333	Static scan, lint and typecheck, HTTP smoke	
+src/app/perfumes/page.tsx	844	Static scan, lint and typecheck, HTTP smoke	
+src/app/policies/page.tsx	11741	Static scan, lint and typecheck, HTTP smoke	
+src/app/privacy/page.tsx	24584	Static scan, lint and typecheck, HTTP smoke	
+src/app/product/[slug]/page.tsx	3737	Static scan, lint and typecheck, HTTP smoke	DB, raw HTML
+src/app/products/[id]/ProductDetailClient.tsx	180535	Static scan, lint and typecheck	client, forms, DB, logging, silent catch
+src/app/products/[id]/page.tsx	6171	Static scan, lint and typecheck, HTTP smoke	DB, raw HTML
+src/app/products/page.tsx	6604	Static scan, lint and typecheck, HTTP smoke	client
+src/app/register/page.tsx	9179	Static scan, lint and typecheck, HTTP smoke	client
+src/app/reset-password/page.tsx	15485	Static scan, lint and typecheck, HTTP smoke	client, forms, auth, logging
+src/app/returns/page.tsx	17567	Static scan, lint and typecheck, HTTP smoke	
+src/app/robots.ts	431	Static scan, lint and typecheck	
+src/app/shipping/page.tsx	17736	Static scan, lint and typecheck, HTTP smoke	
+src/app/shop/page.tsx	117	Static scan, lint and typecheck, HTTP smoke	
+src/app/sitemap.ts	2125	Static scan, lint and typecheck	
+src/app/terms/page.tsx	25928	Static scan, lint and typecheck, HTTP smoke	
+src/app/thank-you/page.tsx	2595	Static scan, lint and typecheck, HTTP smoke	client
+src/app/track/page.tsx	41015	Static scan, lint and typecheck, HTTP smoke	client, forms
+src/app/under-1299/page.tsx	128	Static scan, lint and typecheck, HTTP smoke	
+src/app/wishlist/page.tsx	18407	Static scan, lint and typecheck, HTTP smoke	client
+src/components/AboutSection.tsx	8377	Static scan, lint and typecheck	client
+src/components/AuthRequiredModal.tsx	8521	Static scan, lint and typecheck	client, silent catch
+src/components/AvsaraaLogo.tsx	1317	Static scan, lint and typecheck	
+src/components/BackInStockNotifier.tsx	9824	Static scan, lint and typecheck	client, forms
+src/components/CartDrawer.tsx	37484	Static scan, lint and typecheck	client, forms
+src/components/ContactSection.tsx	18072	Static scan, lint and typecheck	client, forms, auth
+src/components/Footer.tsx	18693	Static scan, lint and typecheck	client, forms, auth, DB
+src/components/Header.tsx	30746	Static scan, lint and typecheck	client, forms, auth, silent catch
+src/components/Icons.tsx	22192	Static scan, lint and typecheck	
+src/components/LoginForm.tsx	43036	Static scan, lint and typecheck	client, forms, DB, silent catch
+src/components/MobileBottomNav.tsx	15690	Static scan, lint and typecheck	client, auth
+src/components/NavigationDrawer.tsx	20085	Static scan, lint and typecheck	client
+src/components/PolicyPageLayout.tsx	13777	Static scan, lint and typecheck	client
+src/components/ProductsSection.tsx	73181	Static scan, lint and typecheck	client, DB
+src/components/RecentlyViewedBar.tsx	16931	Static scan, lint and typecheck	client
+src/components/RegisterForm.tsx	28647	Static scan, lint and typecheck	client, forms, DB, logging, silent catch
+src/components/RevealSection.tsx	2549	Static scan, lint and typecheck	client
+src/components/SecondarySectionPage.tsx	3634	Static scan, lint and typecheck	client
+src/components/account/OrdersAccountTab.tsx	82716	Static scan, lint and typecheck	client, forms
+src/components/admin/AdminCommandPalette.tsx	12581	Static scan, lint and typecheck	client
+src/components/admin/AdminWaitlistModal.tsx	9389	Static scan, lint and typecheck	client
+src/components/admin/AnalyticsAdminTab.tsx	29186	Static scan, lint and typecheck	client
+src/components/admin/AuditLogsAdminTab.tsx	8801	Static scan, lint and typecheck	client
+src/components/admin/CouponsAdminTab.tsx	59193	Static scan, lint and typecheck	client, forms, logging
+src/components/admin/CustomersAdminTab.tsx	19202	Static scan, lint and typecheck	client
+src/components/admin/OrdersAdminTab.tsx	56811	Static scan, lint and typecheck	client, forms
+src/components/admin/ProductsAdminTab.tsx	36833	Static scan, lint and typecheck	client, DB
+src/components/admin/ReviewAdminModal.tsx	18196	Static scan, lint and typecheck	client, forms
+src/components/admin/SizeChartEditorSection.tsx	15619	Static scan, lint and typecheck	client
+src/components/admin/VariantBuilderSection.tsx	77635	Static scan, lint and typecheck	client, DB
+src/components/home/Bestsellers.tsx	644	Static scan, lint and typecheck	client
+src/components/home/CuratedSections.tsx	7071	Static scan, lint and typecheck	client
+src/components/home/HeroBanner.tsx	35894	Static scan, lint and typecheck	client
+src/components/home/NewArrivals.tsx	656	Static scan, lint and typecheck	client
+src/components/home/PriceEdit.tsx	2364	Static scan, lint and typecheck	client
+src/components/home/ProductCard.tsx	19084	Static scan, lint and typecheck	client
+src/components/home/ProductCarouselSection.tsx	9368	Static scan, lint and typecheck	client
+src/components/home/ShopByOccasion.tsx	6350	Static scan, lint and typecheck	client
+src/components/home/ShoppingBenefits.tsx	4547	Static scan, lint and typecheck	client
+src/components/home/TopDepartmentBoxes.tsx	2249	Static scan, lint and typecheck	
+src/context/CartContext.tsx	21903	Static scan, lint and typecheck	client, auth, logging, silent catch
+src/context/WishlistContext.tsx	11055	Static scan, lint and typecheck	client, auth, DB, logging
+src/data/catalogShowcaseOrder.json	66	Build input, no exhaustive content review	
+src/data/couponsMetadata.json	78	Build input, no exhaustive content review	
+src/hooks/useAccessibleDialog.ts	2372	Static scan, lint and typecheck	client, DB
+src/lib/adminAuth.ts	7119	Static scan, lint and typecheck	auth, DB, logging
+src/lib/adminConstants.ts	2388	Static scan, lint and typecheck	
+src/lib/analyticsCalculator.ts	21919	Static scan, lint and typecheck	DB
+src/lib/auditLogger.ts	1052	Static scan, lint and typecheck	DB
+src/lib/backInStockNotifier.ts	8928	Static scan, lint and typecheck	DB
+src/lib/cartUtils.ts	2916	Static scan, lint and typecheck	
+src/lib/catalogFeed.ts	20414	Static scan, lint and typecheck	DB
+src/lib/clientImageUpload.ts	4934	Static scan, lint and typecheck	client
+src/lib/colorwayGenerator.ts	3156	Static scan, lint and typecheck	DB
+src/lib/contactVerification.ts	18131	Static scan, lint and typecheck	DB, logging, silent catch
+src/lib/couponManager.ts	15143	Static scan, lint and typecheck	DB, logging
+src/lib/csrf.ts	3693	Static scan, lint and typecheck	CSRF
+src/lib/dbRateLimit.ts	4550	Static scan, lint and typecheck	logging
+src/lib/emailService.ts	14097	Static scan, lint and typecheck	logging
+src/lib/emailTemplates.ts	43105	Static scan, lint and typecheck	
+src/lib/env.ts	1282	Static scan, lint and typecheck	logging
+src/lib/financials.ts	10543	Static scan, lint and typecheck	DB
+src/lib/guestOrderAccess.ts	3763	Static scan, lint and typecheck	DB
+src/lib/idGenerator.ts	15784	Static scan, lint and typecheck	DB
+src/lib/imageOptimizer.ts	1650	Static scan, lint and typecheck	
+src/lib/imageOrganizer.ts	2433	Static scan, lint and typecheck	
+src/lib/inventory.ts	13345	Static scan, lint and typecheck	DB
+src/lib/jwtAdmin.ts	6529	Static scan, lint and typecheck	auth
+src/lib/monitoring.ts	2378	Static scan, lint and typecheck	logging, silent catch
+src/lib/orderLifecycle.ts	3578	Static scan, lint and typecheck	
+src/lib/otpStore.ts	4756	Static scan, lint and typecheck	DB
+src/lib/pendingOrderRelease.ts	9278	Static scan, lint and typecheck	DB, logging, silent catch
+src/lib/phoneUtils.ts	4016	Static scan, lint and typecheck	
+src/lib/pincodeLookup.ts	8947	Static scan, lint and typecheck	
+src/lib/productDetailData.ts	18671	Static scan, lint and typecheck	DB, logging
+src/lib/productUtils.ts	45303	Static scan, lint and typecheck	DB
+src/lib/rateLimit.ts	2844	Static scan, lint and typecheck	
+src/lib/razorpayCapture.ts	1275	Static scan, lint and typecheck	DB
+src/lib/redisClient.ts	1832	Static scan, lint and typecheck	
+src/lib/requestIp.ts	821	Static scan, lint and typecheck	
+src/lib/rewardsAndGiftCards.ts	14478	Static scan, lint and typecheck	DB
+src/lib/serverCatalog.ts	4543	Static scan, lint and typecheck	DB
+src/lib/shipping.ts	10394	Static scan, lint and typecheck	
+src/lib/shiprocket.ts	11660	Static scan, lint and typecheck	logging
+src/lib/shiprocketService.ts	20000	Static scan, lint and typecheck	DB, logging
+src/lib/showcaseOrderManager.ts	6254	Static scan, lint and typecheck	DB, logging
+src/lib/sizeRecommendation.ts	6819	Static scan, lint and typecheck	
+src/lib/storageClient.ts	7262	Static scan, lint and typecheck	DB, logging
+src/lib/supabaseAdmin.ts	685	Static scan, lint and typecheck	
+src/lib/supabaseClient.ts	284	Static scan, lint and typecheck	
+src/lib/supabaseServer.ts	1075	Static scan, lint and typecheck	
+src/lib/useProductsCatalog.ts	4111	Static scan, lint and typecheck	client, logging
+src/lib/variantValidation.ts	6342	Static scan, lint and typecheck	
+src/lib/webhooks.ts	4160	Static scan, lint and typecheck	DB, logging
+src/lib/whatsappService.ts	16769	Static scan, lint and typecheck	DB, logging
+src/proxy.ts	4236	Static scan, lint and typecheck	auth, DB
+src/types/admin.ts	2607	Static scan, lint and typecheck	
+src/types/bodyProfile.ts	576	Static scan, lint and typecheck	
+src/types/order.ts	3929	Static scan, lint and typecheck	
+src/types/product.ts	6684	Static scan, lint and typecheck	
+src/types/review.ts	541	Static scan, lint and typecheck	
+src/types/wishlist.ts	182	Static scan, lint and typecheck	
+supabase/delete.sql	2351	SQL static scan, never applied to live data	
+supabase/migrations/20261212_add_perfumes_jewelry_categories.sql	712	SQL static scan, never applied to live data	
+supabase/migrations/20261215_fix_deduct_variant_stock_atomic.sql	4634	SQL static scan, never applied to live data	
+supabase/migrations/20261216_add_womens_ethnic_categories.sql	1758	SQL static scan, never applied to live data	
+supabase/migrations/20261217_expand_categories_and_subcategories.sql	3349	SQL static scan, never applied to live data	
+supabase/migrations/20261218_razorpay_capture.sql	2243	SQL static scan, never applied to live data	
+supabase/schema.sql	63673	SQL static scan, never applied to live data	
+tests/concurrency/webhook-dedup.test.ts	1617	Node suite or helper, HTTP groups require fixtures	
+tests/e2e/order-journey.test.ts	7994	Node suite or helper, HTTP groups require fixtures	
+tests/integration/razorpay-resend.test.ts	19120	Node suite or helper, HTTP groups require fixtures	
+tests/integration/routes-and-endpoints.test.ts	12056	Node suite or helper, HTTP groups require fixtures	
+tests/security/audit-repairs-phase2.test.ts	15046	Node suite or helper, HTTP groups require fixtures	
+tests/security/audit-repairs-phase3.test.ts	7932	Node suite or helper, HTTP groups require fixtures	
+tests/security/audit-repairs-phase4.test.ts	10498	Node suite or helper, HTTP groups require fixtures	
+tests/security/audit-repairs-phase5.test.ts	7957	Node suite or helper, HTTP groups require fixtures	
+tests/security/audit-repairs.test.ts	11157	Node suite or helper, HTTP groups require fixtures	
+tests/security/auth-idor.test.ts	11456	Node suite or helper, HTTP groups require fixtures	
+tests/security/rate-limit.test.ts	2030	Node suite or helper, HTTP groups require fixtures	
+tests/security/tracking-and-payments.test.ts	4615	Node suite or helper, HTTP groups require fixtures	
+tests/testServer.ts	687	Node suite or helper, HTTP groups require fixtures	
+tests/unit/analytics-calculator.test.ts	6722	Node suite or helper, HTTP groups require fixtures	
+tests/unit/back-in-stock.test.ts	5836	Node suite or helper, HTTP groups require fixtures	
+tests/unit/business-logic-and-shiprocket.test.ts	15592	Node suite or helper, HTTP groups require fixtures	
+tests/unit/cart-actions.test.ts	9881	Node suite or helper, HTTP groups require fixtures	
+tests/unit/catalog-feed.test.ts	7785	Node suite or helper, HTTP groups require fixtures	
+tests/unit/features-and-security.test.ts	22227	Node suite or helper, HTTP groups require fixtures	
+tests/unit/financials.test.ts	7459	Node suite or helper, HTTP groups require fixtures	
+tests/unit/fulfillment.test.ts	1327	Node suite or helper, HTTP groups require fixtures	
+tests/unit/id-generator.test.ts	7044	Node suite or helper, HTTP groups require fixtures	
+tests/unit/image_organizer.test.ts	3191	Node suite or helper, HTTP groups require fixtures	
+tests/unit/pdp-profile-pin.test.ts	4411	Node suite or helper, HTTP groups require fixtures	
+tests/unit/razorpay-capture.test.ts	1680	Node suite or helper, HTTP groups require fixtures	
+tests/unit/ux-features.test.ts	31745	Node suite or helper, HTTP groups require fixtures	
+tests/unit/whatsapp-and-verification.test.ts	19188	Node suite or helper, HTTP groups require fixtures	
+tsconfig.json	710	Configuration scan	
+vercel.json	232	Configuration scan	

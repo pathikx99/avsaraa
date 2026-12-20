@@ -140,6 +140,30 @@ export function generateLogisticsMilestones(params: {
       timeZone: "Asia/Kolkata",
     });
 
+  const normStatus = status.toLowerCase();
+
+  if (normStatus === "pending") {
+    activities.push({
+      date: formatDate(baseTime),
+      time: formatTime(baseTime),
+      activity: "Order initiated. Awaiting payment confirmation before dispatch.",
+      location: "Avsaraa Atelier, Gujarat, India",
+      status: "Pending",
+    });
+    return activities;
+  }
+
+  if (normStatus === "cancelled") {
+    activities.push({
+      date: formatDate(baseTime),
+      time: formatTime(baseTime),
+      activity: "This order has been cancelled.",
+      location: "Avsaraa Atelier, Gujarat, India",
+      status: "Cancelled",
+    });
+    return activities;
+  }
+
   // Milestone 1: Order Confirmed at Atelier
   activities.push({
     date: formatDate(baseTime),
@@ -148,8 +172,6 @@ export function generateLogisticsMilestones(params: {
     location: "Avsaraa Atelier, Gujarat, India",
     status: "Confirmed",
   });
-
-  const normStatus = status.toLowerCase();
 
   // Milestone 2: Processing & Quality Inspection
   if (
@@ -244,7 +266,7 @@ export async function trackShiprocketShipment(params: {
     courierPartner = "Blue Dart Express Gujarat",
   } = params;
 
-  const cacheKey = (awb || orderNumber).trim();
+  const cacheKey = `${(awb || orderNumber).trim()}::${orderStatus.trim().toLowerCase()}`;
   const cached = trackingCache.get(cacheKey);
   if (cached && Date.now() - cached.cachedAt < TRACKING_CACHE_TTL_MS) {
     return { ...cached.data, source: "cached" };

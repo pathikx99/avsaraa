@@ -18,6 +18,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   }
 
   return {
+    alternates: { canonical: `/products/${encodeURIComponent(product.id)}` },
     title: `${product.name} | AVSARAA · Wear The Moment`,
     description: product.description || "Handcrafted Indian luxury couture and sarees.",
     openGraph: {
@@ -63,6 +64,7 @@ export default async function ProductSlugPage({ params }: PageProps) {
         .from("order_items")
         .select("quantity, orders!inner(order_status)")
         .eq("product_id", product.id)
+        .neq("orders.order_status", "Pending")
         .neq("orders.order_status", "Cancelled"),
     ]);
     if (Array.isArray(reviewsRes.data) && reviewsRes.data.length > 0) {
@@ -85,21 +87,36 @@ export default async function ProductSlugPage({ params }: PageProps) {
   product.rating_count = ratingCount;
   product.total_bought = totalBought;
 
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in").replace(/\/+$/, "");
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Product",
     name: product.name,
-    image: product.image_url,
+    sku: product.sku || product.id,
+    category: product.category,
+    image: product.gallery_images?.length ? product.gallery_images : [product.image_url],
     description: product.description || "Handcrafted Indian sarees and festive wear from our artisan atelier.",
     brand: {
       "@type": "Brand",
       name: "AVSARAA",
     },
+    ...(ratingCount > 0
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: ratingAvg,
+            reviewCount: ratingCount,
+            bestRating: 5,
+            worstRating: 1,
+          },
+        }
+      : {}),
     offers: {
       "@type": "Offer",
-      url: `${process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in"}/products/${product.id}`,
+      url: `${siteUrl}/products/${encodeURIComponent(product.id)}`,
       priceCurrency: "INR",
       price: product.price,
+      itemCondition: "https://schema.org/NewCondition",
       availability:
         (product.stock_count ?? 10) > 0
           ? "https://schema.org/InStock"
@@ -108,7 +125,26 @@ export default async function ProductSlugPage({ params }: PageProps) {
         "@type": "Organization",
         name: "AVSARAA",
       },
+      hasMerchantReturnPolicy: {
+        "@type": "MerchantReturnPolicy",
+        applicableCountry: "IN",
+        returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
+        merchantReturnDays: 7,
+        returnMethod: "https://schema.org/ReturnByMail",
+        returnFees: "https://schema.org/FreeReturn",
+        refundType: "https://schema.org/ExchangeRefund",
+      },
     },
+  };
+
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: siteUrl },
+      { "@type": "ListItem", position: 2, name: product.category || "Collection", item: `${siteUrl}/products?category=${encodeURIComponent(product.category || "")}` },
+      { "@type": "ListItem", position: 3, name: product.name, item: `${siteUrl}/products/${encodeURIComponent(product.id)}` },
+    ],
   };
 
   return (
@@ -116,6 +152,10 @@ export default async function ProductSlugPage({ params }: PageProps) {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }}
       />
       <ProductDetailClient initialProduct={product} />
     </>

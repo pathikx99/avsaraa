@@ -19,6 +19,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   }
 
   return {
+    alternates: { canonical: `/products/${encodeURIComponent(product.id)}` },
     title: `${product.name} | AVSARAA · Wear The Moment`,
     description: product.description || "Handcrafted Indian luxury fashion, sarees, and occasion silhouettes from our artisan atelier.",
     openGraph: {
@@ -59,6 +60,7 @@ export default async function ProductPage({ params }: PageProps) {
         .from("order_items")
         .select("quantity, orders!inner(order_status)")
         .eq("product_id", product.id)
+        .neq("orders.order_status", "Pending")
         .neq("orders.order_status", "Cancelled"),
     ]);
     if (Array.isArray(reviewsRes.data) && reviewsRes.data.length > 0) {
@@ -81,7 +83,7 @@ export default async function ProductPage({ params }: PageProps) {
   product.rating_count = ratingCount;
   product.total_bought = totalBought;
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in";
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in").replace(/\/+$/, "");
   const variantOffers = Array.isArray(product.color_variants) && product.color_variants.length > 0
     ? product.color_variants.map((cv) => ({
         "@type": "Offer",
@@ -170,11 +172,25 @@ export default async function ProductPage({ params }: PageProps) {
         },
   };
 
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: siteUrl },
+      { "@type": "ListItem", position: 2, name: product.category || "Collection", item: `${siteUrl}/products?category=${encodeURIComponent(product.category || "")}` },
+      { "@type": "ListItem", position: 3, name: product.name, item: `${siteUrl}/products/${encodeURIComponent(product.id)}` },
+    ],
+  };
+
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }}
       />
       <ProductDetailClient initialProduct={product} />
     </>

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { ensureColorwayImagesForProduct } from "@/lib/colorwayGenerator";
 import { invalidateProductsCache } from "@/app/api/products/route";
 import { sortProductsByShowcase, saveShowcaseOrderedIds, getShowcaseOrderedIdsFromDb } from "@/lib/showcaseOrderManager";
@@ -341,6 +341,17 @@ export async function POST(request: Request) {
 
     invalidateProductsCache();
 
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: isBulk ? "product.bulk_create" : "product.create",
+      entityType: "product",
+      entityId: isBulk ? null : data?.[0]?.id || null,
+      summary: isBulk
+        ? `Bulk-created ${data?.length || 0} product(s)`
+        : `Created product "${data?.[0]?.name || validatedPayloads[0]?.name || "Unknown"}"`,
+      metadata: { count: data?.length || 0 },
+    });
+
     if (isBulk) {
       return NextResponse.json(
         {
@@ -483,15 +494,21 @@ export async function PUT(request: Request) {
 
     let existingProdSpecs: Record<string, unknown> = {};
     let existingProdImageUrl = "";
+    let existingProdAvailableSizes: string[] = [];
     let existingProdCategory = resolvedUpdateCategories?.primary || (typeof category === "string" ? category : "Dresses");
     if (hasSpecUpdates || Array.isArray(putColors)) {
       const { data: existingProd } = await supabaseAdmin
         .from("products")
-        .select("category, specifications, image_url")
+        .select("category, specifications, image_url, available_sizes")
         .eq("id", id)
         .maybeSingle();
       if (existingProd?.category) existingProdCategory = existingProd.category;
       if (existingProd?.image_url) existingProdImageUrl = existingProd.image_url;
+      if (Array.isArray(existingProd?.available_sizes)) {
+        existingProdAvailableSizes = existingProd.available_sizes
+          .map((s: unknown) => String(s).trim())
+          .filter(Boolean);
+      }
       if (existingProd?.specifications && typeof existingProd.specifications === "object") {
         existingProdSpecs = { ...(existingProd.specifications as Record<string, unknown>) };
       }
@@ -514,6 +531,8 @@ export async function PUT(request: Request) {
       );
       const putSizes = Array.isArray(body.available_sizes)
         ? body.available_sizes.map((s: unknown) => String(s).trim()).filter(Boolean)
+        : existingProdAvailableSizes.length > 0
+        ? existingProdAvailableSizes
         : ["Free Size"];
       const skuResult = populateVariantSkus(activeCategoryForSku, withImages, existingSeq, putSizes);
       updatePayload.color_variants = skuResult.colorVariants;
@@ -626,6 +645,15 @@ export async function PUT(request: Request) {
 
     invalidateProductsCache();
 
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "product.update",
+      entityType: "product",
+      entityId: data?.id || id,
+      summary: `Updated product "${data?.name || id}"`,
+      metadata: { updatedFields: Object.keys(updatePayload).filter((k) => k !== "updated_at") },
+    });
+
     let backInStockNotifications = { checked: 0, notifiedCount: 0, emailSentCount: 0, whatsappSentCount: 0 };
     try {
       backInStockNotifications = await dispatchBackInStockAlerts(supabaseAdmin, data);
@@ -683,6 +711,13 @@ export async function DELETE(request: Request) {
     }
 
     invalidateProductsCache();
+    await recordAdminAuditLog(supabaseAdmin, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "product.delete",
+      entityType: "product",
+      entityId: id,
+      summary: `Deleted product ${id}`,
+    });
     return NextResponse.json({
       success: true,
       message: "Product deleted successfully.",
@@ -750,7 +785,7 @@ export async function PATCH(request: Request) {
       }
       invalidateProductsCache();
       await recordAdminAuditLog(supabaseAdmin, {
-        actorEmail: auth.user?.email,
+        actorEmail: getAdminActorEmail(auth),
         action: "product.quick_update",
         entityType: "product",
         entityId: updated.id,
@@ -784,7 +819,7 @@ export async function PATCH(request: Request) {
         }
         invalidateProductsCache();
         await recordAdminAuditLog(supabaseAdmin, {
-          actorEmail: auth.user?.email,
+          actorEmail: getAdminActorEmail(auth),
           action: "product.bulk_delete",
           entityType: "product",
           summary: `Bulk-deleted ${ids.length} product(s)`,
@@ -802,7 +837,7 @@ export async function PATCH(request: Request) {
         }
         invalidateProductsCache();
         await recordAdminAuditLog(supabaseAdmin, {
-          actorEmail: auth.user?.email,
+          actorEmail: getAdminActorEmail(auth),
           action: "product.bulk_visibility",
           entityType: "product",
           summary: `Bulk-updated ${ids.length} product(s) to "${body.value}"`,

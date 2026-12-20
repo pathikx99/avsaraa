@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { isValidIndianPincode } from "@/lib/financials";
 import { normalizePhoneNumber } from "@/lib/phoneUtils";
-import { verifyContactProofToken } from "@/lib/contactVerification";
+import { verifyContactProofToken, isContactProofTokenConsumed, consumeContactProofTokens } from "@/lib/contactVerification";
 import { cancelShiprocketForOrder, syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
 import {
   GUEST_ORDER_COOKIE_NAME,
@@ -47,7 +47,7 @@ export async function PATCH(
       return NextResponse.json({ success: false, message: "Sign in to edit an order." }, { status: 401 });
     }
 
-    const rateKey = user?.id || adminAuth.user?.email || (hasGuestCookieForTarget ? `guest:${id}` : "admin");
+    const rateKey = user?.id || (isAdmin ? getAdminActorEmail(adminAuth) : hasGuestCookieForTarget ? `guest:${id}` : "admin");
     const rateCheck = await checkDbRateLimit(`order-edit:${rateKey}`, 10, 300);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -164,6 +164,28 @@ export async function PATCH(
             { status: 400 }
           );
         }
+        const alreadyConsumed = await isContactProofTokenConsumed(phoneToken);
+        if (alreadyConsumed) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "TOKEN_ALREADY_USED",
+              message: "This WhatsApp verification code has already been used. Please verify again.",
+            },
+            { status: 400 }
+          );
+        }
+        const consumeRes = await consumeContactProofTokens({ phone_token: phoneToken });
+        if (!consumeRes.success && consumeRes.duplicate) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "TOKEN_ALREADY_USED",
+              message: "This WhatsApp verification code has already been used. Please verify again.",
+            },
+            { status: 400 }
+          );
+        }
       }
       updateFields.shipping_address_snapshot = {
         ...existingSnap,
@@ -221,7 +243,7 @@ export async function PATCH(
     updateFields.edit_history = [
       ...existingHistory,
       {
-        edited_by: user?.id || adminAuth.user?.email || "super-admin",
+        edited_by: user?.id || getAdminActorEmail(adminAuth),
         edit_type: derivedEditType,
         before_snapshot: safeBeforeSnapshot,
         after_snapshot: safeAfterSnapshot,

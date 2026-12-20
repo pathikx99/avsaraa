@@ -10,7 +10,8 @@ export async function GET() {
     const supabase = getAdminSupabaseClient();
     const { count, error } = await supabase
       .from("products")
-      .select("id", { count: "exact", head: true });
+      .select("id", { count: "exact", head: true })
+      .abortSignal(AbortSignal.timeout(2000));
 
     if (!error) {
       dbStatus = "connected";
@@ -40,7 +41,7 @@ export async function GET() {
       tier: "free-tier-keepalive",
     },
     {
-      status: dbStatus === "error" ? 503 : 200,
+      status: dbStatus === "connected" ? 200 : 503,
       headers: {
         "Cache-Control": "no-store, max-age=0",
       },

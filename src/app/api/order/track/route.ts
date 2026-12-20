@@ -149,7 +149,13 @@ async function processTrackingRequest(rawOrderId: string, rawContact: string) {
       order.delivered_at ||
       order.updated_at ||
       null,
-    exchange_request: snapshot.exchange_request || null,
+    exchange_request: (() => {
+      const req = snapshot.exchange_request;
+      if (!req || typeof req !== "object") return null;
+      const safeReq = { ...(req as Record<string, unknown>) };
+      delete safeReq.admin_notes;
+      return safeReq;
+    })(),
     exchange_days_remaining: (() => {
       const deliveredRaw =
         (typeof snapshot.delivered_at === "string" && snapshot.delivered_at) ||

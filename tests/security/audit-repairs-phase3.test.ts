@@ -1,3 +1,4 @@
+import { testServerUrl } from "../testServer.ts";
 import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
@@ -6,28 +7,8 @@ import { generateLogisticsMilestones } from "../../src/lib/shiprocket.ts";
 import { normalizePhoneNumber } from "../../src/lib/phoneUtils.ts";
 import { isValidGujaratPincode, isValidIndianPincode } from "../../src/lib/financials.ts";
 
-async function resolveLiveServer(): Promise<{ baseUrl: string; isOnline: boolean }> {
-  const candidates = process.env.TEST_BASE_URL
-    ? [process.env.TEST_BASE_URL]
-    : ["http://localhost:3008", "http://localhost:3000"];
-
-  for (const candidate of candidates) {
-    try {
-      const res = await fetch(`${candidate}/api/health`, { signal: AbortSignal.timeout(5000) });
-      if (res.status === 200 || res.status === 503) {
-        const data = await res.json();
-        if (data && typeof data.service === "string" && data.service.includes("Avsaraa")) {
-          return { baseUrl: candidate, isOnline: true };
-        }
-      }
-    } catch {
-      // Server offline on candidate port
-    }
-  }
-  return { baseUrl: candidates[0], isOnline: false };
-}
-
-const { baseUrl: BASE_URL, isOnline: isServerOnline } = await resolveLiveServer();
+const BASE_URL = testServerUrl();
+const isServerOnline = Boolean(BASE_URL);
 
 function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.join(process.cwd(), relPath), "utf8");
@@ -99,13 +80,17 @@ describe("Audit Phase 3 Security, Integrity & UX Regression Suite", () => {
     test("Razorpay verify & webhook reject cancelled-order resurrection and handle stock conflicts", () => {
       const verifySrc = readProjectFile("src/app/api/razorpay/verify/route.ts");
       const webhookSrc = readProjectFile("src/app/api/razorpay/webhook/route.ts");
+      const releaseSrc = readProjectFile("src/lib/pendingOrderRelease.ts");
 
       assert.ok(verifySrc.includes('order.order_status === "Cancelled"'));
-      assert.ok(verifySrc.includes('.neq("order_status", "Cancelled")'));
-      assert.ok(verifySrc.includes("[STOCK CONFLICT]"));
+      const capture = readProjectFile("supabase/migrations/20261218_razorpay_capture.sql");
+      assert.ok(capture.includes("target.order_status <> 'Pending'"));
+      assert.ok(verifySrc.includes('rpc("capture_razorpay_payment"'));
+      assert.ok(verifySrc.includes("reclaimOrderReservationsOnCapture"));
 
-      assert.ok(webhookSrc.includes('.neq("order_status", "Cancelled")'));
-      assert.ok(webhookSrc.includes("[STOCK CONFLICT]"));
+      assert.ok(webhookSrc.includes('rpc("capture_razorpay_payment"'));
+      assert.ok(webhookSrc.includes("reclaimOrderReservationsOnCapture"));
+      assert.ok(releaseSrc.includes("[STOCK CONFLICT]"));
     });
 
     test("Shiprocket webhook prevents backwards status downgrades", () => {
@@ -136,7 +121,7 @@ describe("Audit Phase 3 Security, Integrity & UX Regression Suite", () => {
   describe(
     "3. Live Server Privacy, Catalog Filtering & Validation Checks",
     {
-      skip: !isServerOnline ? `Live server offline at ${BASE_URL}` : false,
+      skip: !isServerOnline ? "Set TEST_BASE_URL to an isolated test server" : false,
     },
     () => {
       it("GET /api/reviews omits customer_email and user_id PII from public response", async () => {

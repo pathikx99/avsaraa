@@ -51,7 +51,7 @@ export async function GET(request: Request) {
       },
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to generate product catalog feed";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Catalog feed error:", err);
+    return NextResponse.json({ success: false, error: "Failed to generate product catalog feed." }, { status: 500 });
   }
 }

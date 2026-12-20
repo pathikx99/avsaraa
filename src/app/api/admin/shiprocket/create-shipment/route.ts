@@ -1,9 +1,11 @@
+import { canFulfillOrder } from "@/lib/orderLifecycle";
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { createShiprocketShipment } from "@/lib/shiprocketService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 import type { Order } from "@/types/order";
 
 export async function POST(request: Request) {
@@ -43,6 +45,10 @@ export async function POST(request: Request) {
         { success: false, error: "Cannot create a shipment for a cancelled order." },
         { status: 400 }
       );
+    }
+
+    if (!canFulfillOrder(order)) {
+      return NextResponse.json({ success: false, error: "Payment required before shipment." }, { status: 409 });
     }
 
     const snap = (order.shipping_address_snapshot || {}) as Record<string, unknown>;
@@ -100,10 +106,12 @@ export async function POST(request: Request) {
         updated_at: new Date().toISOString(),
       })
       .eq("id", order.id)
+      .eq("order_status", order.order_status)
+      .eq("payment_status", order.payment_status)
       .select("*, order_items (*), payments (*)")
       .maybeSingle();
 
-    if (updErr) {
+    if (updErr || !updatedOrder) {
       return NextResponse.json(
         { success: false, error: "Shipment created in Shiprocket, but failed to update order record." },
         { status: 500 }
@@ -120,6 +128,19 @@ export async function POST(request: Request) {
         messageText: `Namaste ${customerName}! Your Avsaraa order #${order.order_number} has been dispatched via ${result.courierName || "Shiprocket"}. AWB Tracking: ${result.awbCode}.`,
       }).catch(() => {});
     }
+
+    await recordAdminAuditLog(supabase, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "shiprocket.create_shipment",
+      entityType: "order",
+      entityId: order.id,
+      summary: `Created Shiprocket shipment for order #${order.order_number}${result.awbCode ? ` (AWB: ${result.awbCode})` : ""}`,
+      metadata: {
+        shipmentId: result.shipmentId || null,
+        awbCode: result.awbCode || null,
+        courierName: result.courierName || null,
+      },
+    });
 
     return NextResponse.json({
       success: true,

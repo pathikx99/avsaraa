@@ -180,7 +180,7 @@ export async function POST(request: Request) {
       subscription,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ success: false, message }, { status: 500 });
+    console.error("Back-in-stock subscribe error:", err);
+    return NextResponse.json({ success: false, message: "Unable to subscribe to restock alert right now." }, { status: 500 });
   }
 }

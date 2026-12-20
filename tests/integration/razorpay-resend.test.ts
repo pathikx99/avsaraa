@@ -1,3 +1,4 @@
+import { testServerUrl } from "../testServer.ts";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "crypto";
@@ -27,71 +28,8 @@ import {
 import { buildBackInStockEmailHtml } from "../../src/lib/backInStockNotifier.ts";
 import { issueContactProofToken } from "../../src/lib/contactVerification.ts";
 import type { Order } from "../../src/types/order.ts";
-import fs from "fs";
-
-// Load test environment secrets if available
-try {
-  for (const envPath of [".env.local", ".env"]) {
-    if (fs.existsSync(envPath)) {
-      const content = fs.readFileSync(envPath, "utf-8");
-      for (const line of content.split("\n")) {
-        const trimmed = line.trim();
-        if (
-          trimmed.startsWith("OTP_PROOF_SECRET=") ||
-          trimmed.startsWith("RAZORPAY_KEY_SECRET=") ||
-          trimmed.startsWith("SUPABASE_URL=") ||
-          trimmed.startsWith("SUPABASE_SECRET_KEY=") ||
-          trimmed.startsWith("ADMIN_EMAIL=") ||
-          trimmed.startsWith("ADMIN_PASSWORD=")
-        ) {
-          const [k, ...vParts] = trimmed.split("=");
-          const key = k.trim();
-          const val = vParts.join("=").trim().replace(/^["']|["']$/g, "");
-          if (!process.env[key]) {
-            process.env[key] = val;
-          }
-        }
-      }
-    }
-  }
-} catch {
-  // ignore
-}
-
-async function resolveAvsaraaBaseUrl(): Promise<{ baseUrl: string; isOnline: boolean }> {
-  const candidates = process.env.TEST_BASE_URL
-    ? [process.env.TEST_BASE_URL]
-    : ["http://localhost:3008", "http://localhost:3000"];
-
-  for (const candidate of candidates) {
-    try {
-      const res = await fetch(`${candidate}/api/health`, { signal: AbortSignal.timeout(1500) });
-      if (res.status === 200 || res.status === 503) {
-        const data = await res.json();
-        if (data && data.service && data.service.includes("Avsaraa")) {
-          return { baseUrl: candidate, isOnline: true };
-        }
-      }
-    } catch {
-      // Continue to next candidate
-    }
-  }
-
-  if (process.env.TEST_BASE_URL) {
-    try {
-      const check = await fetch(process.env.TEST_BASE_URL, { signal: AbortSignal.timeout(1000) });
-      if (check.status >= 200 && check.status < 500) {
-        return { baseUrl: process.env.TEST_BASE_URL, isOnline: true };
-      }
-    } catch {
-      // Offline
-    }
-  }
-
-  return { baseUrl: candidates[0], isOnline: false };
-}
-
-const { baseUrl: BASE_URL, isOnline: isServerOnline } = await resolveAvsaraaBaseUrl();
+const BASE_URL = testServerUrl();
+const isServerOnline = Boolean(BASE_URL);
 
 const mockSampleOrder: Order = {
   id: "e1000000-0000-0000-0000-000000000001",
@@ -340,7 +278,7 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
     "3. Razorpay Backend Endpoints via HTTP",
     {
       skip: !isServerOnline
-        ? `Live Avsaraa server is offline at ${BASE_URL}. Run 'npm run start' or 'npm run dev' to execute full E2E HTTP route suite.`
+        ? "Set TEST_BASE_URL to an isolated test server"
         : false,
     },
     () => {
@@ -348,14 +286,16 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
     let adminCookie = "";
     let createdTestOrderId = "";
     let createdRazorpayOrderId = "";
+    let demoPaymentId = "";
+    let demoSignature = "";
 
     before(async () => {
       const authRes = await fetch(`${BASE_URL}/api/admin/auth`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: BASE_URL },
         body: JSON.stringify({
-          email: process.env.ADMIN_EMAIL || "web.avsaraa@gmail.com",
-          password: process.env.ADMIN_PASSWORD || "V@12345678",
+          email: process.env.TEST_ADMIN_EMAIL,
+          password: process.env.TEST_ADMIN_PASSWORD,
         }),
       });
       adminCookie = (authRes.headers.get("set-cookie") || "").split(";")[0];
@@ -380,14 +320,12 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
     });
 
     after(async () => {
-      if (createdTestOrderId && process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY) {
-        try {
-          const { createClient } = await import("@supabase/supabase-js");
-          const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SECRET_KEY);
-          await sb.from("order_items").delete().eq("order_id", createdTestOrderId);
-          await sb.from("orders").delete().eq("id", createdTestOrderId);
-        } catch {
-          // ignore cleanup notice
+      if (createdTestOrderId && process.env.TEST_SUPABASE_URL && process.env.TEST_SUPABASE_SECRET_KEY) {
+        const { createClient } = await import("@supabase/supabase-js");
+        const sb = createClient(process.env.TEST_SUPABASE_URL, process.env.TEST_SUPABASE_SECRET_KEY);
+        for (const [table, column] of [["order_items", "order_id"], ["orders", "id"]]) {
+          const { error } = await sb.from(table).delete().eq(column, createdTestOrderId);
+          assert.ifError(error);
         }
       }
       if (ephemeralProductId && adminCookie) {
@@ -474,10 +412,12 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
       assert.match(String(data.order_number || ""), /^AVS-\d{8}-\d{5,}$/);
       createdTestOrderId = data.order_id;
       createdRazorpayOrderId = data.razorpay_order_id;
+      demoPaymentId = data.test_payment_id;
+      demoSignature = data.test_signature;
     });
 
     it("POST /api/razorpay/verify rejects missing order_id or mismatched razorpay_order_id with 400", async () => {
-      const secret = process.env.RAZORPAY_KEY_SECRET || "avsaraa_test_razorpay_secret_key_2026";
+      const secret = process.env.TEST_RAZORPAY_KEY_SECRET || "avsaraa_test_razorpay_secret_key_2026";
       const swappedRzpOrderId = "order_swapped_mismatch_999";
       const razorpay_payment_id = "pay_integ_swapped_111";
       const sigForSwapped = crypto
@@ -513,14 +453,11 @@ describe("Razorpay & Resend Transactional Integration Suite", () => {
       }
     });
 
-    it("POST /api/razorpay/verify verifies bound order signature using timingSafeMatch", async () => {
-      const secret = process.env.RAZORPAY_KEY_SECRET || "avsaraa_test_razorpay_secret_key_2026";
+    it("POST /api/razorpay/verify accepts the bound local demo payment", async () => {
+      assert.ok(demoPaymentId && demoSignature, "Use a non-production server with a local demo gateway");
       const razorpay_order_id = createdRazorpayOrderId;
-      const razorpay_payment_id = `pay_integ_${Date.now()}`;
-      const validSignature = crypto
-        .createHmac("sha256", secret)
-        .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-        .digest("hex");
+      const razorpay_payment_id = demoPaymentId;
+      const validSignature = demoSignature;
 
       const res = await fetch(`${BASE_URL}/api/razorpay/verify`, {
         method: "POST",

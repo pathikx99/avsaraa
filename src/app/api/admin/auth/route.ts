@@ -12,6 +12,7 @@ import {
 } from "@/lib/jwtAdmin";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { getClientIp } from "@/lib/requestIp";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 
 function safeTimingCompare(a: string, b: string): boolean {
   const hashA = crypto.createHash("sha256").update(a, "utf-8").digest();
@@ -211,8 +212,24 @@ export async function POST(request: Request) {
         maxAge: 12 * 60 * 60, // 12 hours
       });
 
+      await recordAdminAuditLog(getAdminSupabaseClient(), {
+        actorEmail: configuredEmail,
+        action: "admin.auth.login",
+        entityType: "system",
+        summary: `Admin session authenticated from ${ip}`,
+        metadata: { ip },
+      });
+
       return response;
     }
+
+    await recordAdminAuditLog(getAdminSupabaseClient(), {
+      actorEmail: cleanEmail,
+      action: "admin.auth.login_denied",
+      entityType: "system",
+      summary: `Denied admin login attempt from ${ip}`,
+      metadata: { ip },
+    });
 
     return NextResponse.json(
       {
@@ -242,6 +259,12 @@ export async function DELETE(request: Request) {
   const session = await verifyAdminSession(request);
   if (session.token) {
     await revokeAdminToken(session.token);
+    await recordAdminAuditLog(getAdminSupabaseClient(), {
+      actorEmail: session.admin?.email || "super-admin",
+      action: "admin.auth.logout",
+      entityType: "system",
+      summary: "Admin session terminated and JWT revoked",
+    });
   }
 
   const response = NextResponse.json({

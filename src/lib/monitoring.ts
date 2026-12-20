@@ -36,7 +36,12 @@ export async function reportCriticalError(report: CriticalErrorReport): Promise<
   console.error("[MONITOR_ALERT]", JSON.stringify(entry));
 
   const webhookUrl = process.env.ALERT_WEBHOOK_URL?.trim();
-  if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
+  const isLoopbackAllowed = process.env.NODE_ENV !== "production";
+  const isAllowedAlertUrl =
+    Boolean(webhookUrl) &&
+    (/^https:\/\//i.test(webhookUrl!) ||
+      (isLoopbackAllowed && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(webhookUrl!)));
+  if (webhookUrl && isAllowedAlertUrl) {
     fetch(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

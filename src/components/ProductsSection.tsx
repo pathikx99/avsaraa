@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useMemo, useRef, useId, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
@@ -33,7 +33,7 @@ import {
   sortColorExpandedProducts,
   formatINR,
 } from "@/lib/productUtils";
-import { SlidersIcon, CloseIcon, SearchIcon, ShoppingBagIcon, CheckIcon } from "./Icons";
+import { SlidersIcon, CloseIcon, SearchIcon, ShoppingBagIcon, CheckIcon, ChevronDownIcon } from "./Icons";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
 import { useCart } from "@/context/CartContext";
 import ProductCard from "./home/ProductCard";
@@ -51,6 +51,39 @@ interface ProductsSectionProps {
 }
 
 const DEFAULT_FALLBACK_IMAGE = "/images/saree_model_hero.jpg";
+const WOMEN_CATEGORIES_LIST: ProductDisplayCategory[] = [
+  "ALL",
+  ...WOMEN_CORE_CATEGORIES,
+  "Under ₹1,299",
+  "New Arrivals",
+  "Occasion Wear",
+];
+
+function buildCategoryUrl(
+  basePath: string,
+  currentParamsKey: string,
+  updates: { categories?: ProductDisplayCategory[]; subcategories?: string[] }
+): string {
+  const params = new URLSearchParams(currentParamsKey);
+  if (updates.categories !== undefined) {
+    params.delete("category");
+    params.delete("maxPrice");
+    const selected = updates.categories.filter((c) => c !== "ALL");
+    if (selected.length === 1 && selected[0] === "Under ₹1,299") {
+      params.set("maxPrice", "1299");
+    } else if (selected.length > 0) {
+      params.set("category", selected.join(","));
+    }
+  }
+  if (updates.subcategories !== undefined) {
+    params.delete("sub");
+    if (updates.subcategories.length > 0) {
+      params.set("sub", updates.subcategories.join(","));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
 
 export default function ProductsSection({
   initialCategory = "ALL",
@@ -220,9 +253,34 @@ export default function ProductsSection({
   const [selectedFabric, setSelectedFabric] = useState<string>("all");
   const [inStockOnly, setInStockOnly] = useState<boolean>(false);
   const [isFiltersOpen, setIsFiltersOpen] = useState<boolean>(false);
+  const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState<boolean>(false);
 
   const quickViewRef = useRef<HTMLDivElement>(null);
+  const categoryDropdownRef = useRef<HTMLDivElement>(null);
+  const categoryTriggerRef = useRef<HTMLButtonElement>(null);
+  const categoryPanelId = useId();
   useAccessibleDialog(Boolean(selectedProduct), () => setSelectedProduct(null), quickViewRef);
+
+  useEffect(() => {
+    if (!isCategoryDropdownOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (categoryDropdownRef.current && !categoryDropdownRef.current.contains(event.target as Node)) {
+        setIsCategoryDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsCategoryDropdownOpen(false);
+        categoryTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isCategoryDropdownOpen]);
 
   const isMountedClient = useSyncExternalStore(
     () => () => {},
@@ -263,20 +321,42 @@ export default function ProductsSection({
     return products.filter((p) => isWomenApparelProduct(p));
   }, [products, sectionScope]);
 
-  const categoriesList: ProductDisplayCategory[] = [
-    "ALL",
-    ...WOMEN_CORE_CATEGORIES,
-    "Under ₹1,299",
-    "New Arrivals",
-    "Occasion Wear",
-  ];
+  const sectionSubcategories: readonly string[] = useMemo(
+    () =>
+      sectionScope === "mens"
+        ? MENS_SUBCATEGORIES
+        : sectionScope === "jewelry"
+        ? JEWELRY_SUBCATEGORIES
+        : [],
+    [sectionScope]
+  );
 
-  const sectionSubcategories: readonly string[] =
-    sectionScope === "mens"
-      ? MENS_SUBCATEGORIES
-      : sectionScope === "jewelry"
-      ? JEWELRY_SUBCATEGORIES
-      : [];
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    counts.set("ALL", scopedProducts.length);
+    if (sectionScope === "women") {
+      for (const cat of WOMEN_CATEGORIES_LIST) {
+        if (cat === "ALL") continue;
+        if (cat === "Under ₹1,299") {
+          counts.set(cat, scopedProducts.filter((p) => p.price <= 1299).length);
+        } else if (cat === "Occasion Wear") {
+          counts.set(
+            cat,
+            scopedProducts.filter(
+              (p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)
+            ).length
+          );
+        } else {
+          counts.set(cat, scopedProducts.filter((p) => productMatchesCategory(p, cat)).length);
+        }
+      }
+    } else {
+      for (const sub of sectionSubcategories) {
+        counts.set(sub, scopedProducts.filter((p) => productMatchesSubcategory(p, sub)).length);
+      }
+    }
+    return counts;
+  }, [scopedProducts, sectionScope, sectionSubcategories]);
 
   // Dynamically derive unique fabric / material options from scoped catalog
   const fabricOptions = useMemo(() => {
@@ -296,18 +376,9 @@ export default function ProductsSection({
     if (sectionScope === "women") {
       const selectedCats = activeCategories.filter((c) => c !== "ALL");
       if (selectedCats.length > 0) {
-        const newestSet = selectedCats.includes("New Arrivals")
-          ? new Set(
-              [...scopedProducts]
-                .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
-                .slice(0, 20)
-                .map((p) => p.id)
-            )
-          : null;
         result = result.filter((p) =>
           selectedCats.some((cat) => {
             if (cat === "Under ₹1,299") return p.price <= 1299;
-            if (cat === "New Arrivals") return Boolean(newestSet?.has(p.id));
             if (cat === "Occasion Wear") {
               return productMatchesCategory(p, "Occasion Wear") || Boolean(p.occasion_tags && p.occasion_tags.length > 0);
             }
@@ -316,10 +387,6 @@ export default function ProductsSection({
         );
       } else if (activeCategory === "Under ₹1,299") {
         result = result.filter((p) => p.price <= 1299);
-      } else if (activeCategory === "New Arrivals") {
-        result = [...result]
-          .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
-          .slice(0, 20);
       } else if (activeCategory === "Occasion Wear") {
         result = result.filter(
           (p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)
@@ -421,6 +488,7 @@ export default function ProductsSection({
     setSelectedFabric("all");
     setInStockOnly(false);
     setSearchQuery("");
+    setIsCategoryDropdownOpen(false);
     const basePath =
       sectionScope === "mens"
         ? "/mens"
@@ -589,269 +657,9 @@ export default function ProductsSection({
           </div>
         )}
 
-        {/* 1. Category Tabs Bar (Women's Apparel — all 13 core + curated, with multi-select support) */}
-        {sectionScope === "women" && (
-          <div className="category-strip-wrap" style={{ marginBottom: "18px", position: "relative" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: "#866951" }}>
-                Categories ({categoriesList.length - 1})
-                {activeCategories.length > 1 && ` · ${activeCategories.length} selected`}
-              </span>
-              <button
-                type="button"
-                aria-pressed={isMultiSelectMode}
-                onClick={() => {
-                  const next = !isMultiSelectMode;
-                  if (!next && urlDefaults.categories.length <= 1 && urlDefaults.subcategories.length <= 1) {
-                    setMultiSelectPreference(null);
-                  } else {
-                    setMultiSelectMode(next);
-                  }
-                  if (!next && activeCategories.length > 1) {
-                    const first = activeCategories[0];
-                    setActiveCategory(first);
-                    if (first === "Under ₹1,299") {
-                      setActiveMaxPrice(1299);
-                      setPriceBracket("under-1299");
-                      router.replace("/products?maxPrice=1299", { scroll: false });
-                    } else {
-                      setActiveMaxPrice(null);
-                      if (priceBracket === "under-1299") setPriceBracket("all");
-                      router.replace(`/products?category=${encodeURIComponent(first)}`, { scroll: false });
-                    }
-                  }
-                }}
-                style={{
-                  padding: "5px 12px",
-                  borderRadius: "999px",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                  letterSpacing: "0.04em",
-                  backgroundColor: isMultiSelectMode ? "#261B13" : "#FFFFFF",
-                  color: isMultiSelectMode ? "#ECC880" : "#5A4535",
-                  border: isMultiSelectMode ? "1px solid #261B13" : "1px solid #CFBEAD",
-                  cursor: "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "5px",
-                }}
-              >
-                <span>{isMultiSelectMode ? "✓ Multi-Select On" : "+ Select Multiple"}</span>
-              </button>
-            </div>
-            <div className="category-scroll-strip" role="tablist" aria-label="Product Categories" style={{ flexWrap: "wrap", overflowX: "visible", rowGap: "8px" }}>
-              {categoriesList.map((cat) => {
-                const isActive =
-                  cat === "ALL"
-                    ? activeCategories.length === 0 && activeCategory === "ALL"
-                    : activeCategories.length > 0
-                    ? activeCategories.includes(cat)
-                    : activeCategory === cat;
-                const count =
-                  cat === "ALL"
-                    ? scopedProducts.length
-                    : cat === "Under ₹1,299"
-                    ? scopedProducts.filter((p) => p.price <= 1299).length
-                    : cat === "New Arrivals"
-                    ? Math.min(20, scopedProducts.length)
-                    : cat === "Occasion Wear"
-                    ? scopedProducts.filter((p) => productMatchesCategory(p, "Occasion Wear") || (p.occasion_tags && p.occasion_tags.length > 0)).length
-                    : scopedProducts.filter((p) => productMatchesCategory(p, cat)).length;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => {
-                      if (cat === "ALL") {
-                        setActiveCategories([]);
-                        setActiveMaxPrice(null);
-                        setPriceBracket("all");
-                        router.replace("/products", { scroll: false });
-                        return;
-                      }
-                      if (isMultiSelectMode) {
-                        const current = activeCategories.filter((c) => c !== "ALL");
-                        const next = current.includes(cat)
-                          ? current.filter((c) => c !== cat)
-                          : [...current, cat];
-                        setActiveCategories(next);
-                        if (next.length === 0) {
-                          setActiveMaxPrice(null);
-                          setPriceBracket("all");
-                          router.replace("/products", { scroll: false });
-                        } else if (next.length === 1 && next[0] === "Under ₹1,299") {
-                          setActiveMaxPrice(1299);
-                          setPriceBracket("under-1299");
-                          router.replace("/products?maxPrice=1299", { scroll: false });
-                        } else {
-                          setActiveMaxPrice(null);
-                          if (priceBracket === "under-1299") setPriceBracket("all");
-                          router.replace(
-                            `/products?category=${next.map((c) => encodeURIComponent(c)).join(",")}`,
-                            { scroll: false }
-                          );
-                        }
-                      } else {
-                        setActiveCategory(cat);
-                        if (cat === "Under ₹1,299") {
-                          setActiveMaxPrice(1299);
-                          setPriceBracket("under-1299");
-                          router.replace("/products?maxPrice=1299", { scroll: false });
-                        } else {
-                          setActiveMaxPrice(null);
-                          if (priceBracket === "under-1299") setPriceBracket("all");
-                          router.replace(`/products?category=${encodeURIComponent(cat)}`, { scroll: false });
-                        }
-                      }
-                    }}
-                    className="luxury-pill-tab"
-                    style={{
-                      padding: "8px 16px",
-                      borderRadius: "24px",
-                      fontSize: "12px",
-                      fontWeight: isActive ? 600 : 500,
-                      letterSpacing: "0.06em",
-                      textTransform: "uppercase",
-                      backgroundColor: isActive ? "#261B13" : "#FFFFFF",
-                      color: isActive ? "#FAF7F2" : "#5A4535",
-                      border: isActive ? "1px solid #261B13" : "1px solid #CFBEAD",
-                      cursor: "pointer",
-                      boxShadow: isActive ? "0 4px 14px rgba(38,27,19,0.15)" : "none",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      whiteSpace: "nowrap",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {isMultiSelectMode && cat !== "ALL" && isActive && (
-                      <span style={{ fontSize: "11px", color: "#ECC880" }}>✓</span>
-                    )}
-                    <span>{cat}</span>
-                    <span style={{ fontSize: "11px", opacity: isActive ? 0.9 : 0.65 }}>({count})</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* 1B. Sub-category Tabs Bar for Men's Wear & Jewelry */}
-        {sectionSubcategories.length > 0 && (
-          <div className="category-strip-wrap" style={{ marginBottom: "18px", position: "relative" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: "#866951" }}>
-                {sectionScope === "mens" ? "Men's Categories" : "Jewelry Categories"} ({sectionSubcategories.length})
-                {activeSubcategories.length > 1 && ` · ${activeSubcategories.length} selected`}
-              </span>
-              <button
-                type="button"
-                aria-pressed={isMultiSelectMode}
-                onClick={() => {
-                  const next = !isMultiSelectMode;
-                  if (!next && urlDefaults.categories.length <= 1 && urlDefaults.subcategories.length <= 1) {
-                    setMultiSelectPreference(null);
-                  } else {
-                    setMultiSelectMode(next);
-                  }
-                  const basePath = sectionScope === "mens" ? "/mens" : "/jewelry";
-                  if (!next && activeSubcategories.length > 1) {
-                    const first = activeSubcategories[0];
-                    setActiveSubcategories([first]);
-                    router.replace(`${basePath}?sub=${encodeURIComponent(first)}`, { scroll: false });
-                  }
-                }}
-                style={{
-                  padding: "5px 12px",
-                  borderRadius: "999px",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                  letterSpacing: "0.04em",
-                  backgroundColor: isMultiSelectMode ? "#261B13" : "#FFFFFF",
-                  color: isMultiSelectMode ? "#ECC880" : "#5A4535",
-                  border: isMultiSelectMode ? "1px solid #261B13" : "1px solid #CFBEAD",
-                  cursor: "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "5px",
-                }}
-              >
-                <span>{isMultiSelectMode ? "✓ Multi-Select On" : "+ Select Multiple"}</span>
-              </button>
-            </div>
-            <div className="category-scroll-strip" role="tablist" aria-label="Section Subcategories" style={{ flexWrap: "wrap", overflowX: "visible", rowGap: "8px" }}>
-              {(["ALL", ...sectionSubcategories] as const).map((sub) => {
-                const isActive =
-                  sub === "ALL" ? activeSubcategories.length === 0 : activeSubcategories.includes(sub);
-                const count =
-                  sub === "ALL"
-                    ? scopedProducts.length
-                    : scopedProducts.filter((p) => productMatchesSubcategory(p, sub)).length;
-                const basePath = sectionScope === "mens" ? "/mens" : "/jewelry";
-                return (
-                  <button
-                    key={sub}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => {
-                      if (sub === "ALL") {
-                        setActiveSubcategories([]);
-                        router.replace(basePath, { scroll: false });
-                        return;
-                      }
-                      if (isMultiSelectMode) {
-                        const next = activeSubcategories.includes(sub)
-                          ? activeSubcategories.filter((s) => s !== sub)
-                          : [...activeSubcategories, sub];
-                        setActiveSubcategories(next);
-                        router.replace(
-                          next.length > 0
-                            ? `${basePath}?sub=${next.map((s) => encodeURIComponent(s)).join(",")}`
-                            : basePath,
-                          { scroll: false }
-                        );
-                      } else {
-                        setActiveSubcategories([sub]);
-                        router.replace(`${basePath}?sub=${encodeURIComponent(sub)}`, { scroll: false });
-                      }
-                    }}
-                    className="luxury-pill-tab"
-                    style={{
-                      padding: "8px 16px",
-                      borderRadius: "24px",
-                      fontSize: "12px",
-                      fontWeight: isActive ? 600 : 500,
-                      letterSpacing: "0.06em",
-                      textTransform: "uppercase",
-                      backgroundColor: isActive ? "#261B13" : "#FFFFFF",
-                      color: isActive ? "#FAF7F2" : "#5A4535",
-                      border: isActive ? "1px solid #261B13" : "1px solid #CFBEAD",
-                      cursor: "pointer",
-                      boxShadow: isActive ? "0 4px 14px rgba(38,27,19,0.15)" : "none",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      whiteSpace: "nowrap",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {isMultiSelectMode && sub !== "ALL" && isActive && (
-                      <span style={{ fontSize: "11px", color: "#ECC880" }}>✓</span>
-                    )}
-                    <span>{sub}</span>
-                    <span style={{ fontSize: "11px", opacity: isActive ? 0.9 : 0.65 }}>({count})</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* 2. Search, Filter Toggle & Sort Bar */}
+        {/* 1. Toolbar: Category Dropdown + Search + Filters + Sort */}
         <div
+          className="catalog-toolbar"
           style={{
             display: "flex",
             alignItems: "center",
@@ -863,55 +671,289 @@ export default function ProductsSection({
             borderBottom: "1px solid #EAE0D5",
           }}
         >
-          {/* Search Box */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              backgroundColor: "#FFFFFF",
-              border: "1px solid #CFBEAD",
-              borderRadius: "22px",
-              padding: "0 14px",
-              height: "42px",
-              flex: "1 1 260px",
-              maxWidth: "380px",
-              boxShadow: "0 2px 8px rgba(38, 27, 19, 0.03)",
-            }}
-          >
-            <SearchIcon size={16} color="#6A584B" />
-            <input
-              id="catalog-search-input"
-              name="catalog-search"
-              aria-label="Search catalog"
-              type="text"
-              placeholder={
-                sectionScope === "perfumes"
-                  ? "Search attars, oud, saffron, EDP..."
-                  : sectionScope === "jewelry"
-                  ? "Search kundan, polki, jhumkas, chokers..."
-                  : sectionScope === "mens"
-                  ? "Search raw silk kurtas, Nehru jackets..."
-                  : "Search weaves, silks, drapes..."
-              }
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+          {/* Left Controls: Category Dropdown + Search Box */}
+          <div className="catalog-toolbar-primary">
+            {(sectionScope === "women" || sectionSubcategories.length > 0) && (() => {
+              const isWomenScope = sectionScope === "women";
+              const basePath = isWomenScope
+                ? "/products"
+                : sectionScope === "mens"
+                ? "/mens"
+                : "/jewelry";
+
+              const dropdownItems = isWomenScope
+                ? WOMEN_CATEGORIES_LIST.map((cat) => {
+                    const isAll = cat === "ALL";
+                    const isActive = isAll
+                      ? activeCategories.length === 0 && activeCategory === "ALL"
+                      : activeCategories.length > 0
+                      ? activeCategories.includes(cat)
+                      : activeCategory === cat;
+                    return {
+                      value: cat,
+                      label: isAll ? "All Categories" : cat,
+                      shortLabel: isAll ? "All" : cat,
+                      count: categoryCounts.get(cat) ?? 0,
+                      isActive,
+                      isAll,
+                    };
+                  })
+                : (["ALL", ...sectionSubcategories] as const).map((sub) => {
+                    const isAll = sub === "ALL";
+                    const isActive = isAll ? activeSubcategories.length === 0 : activeSubcategories.includes(sub);
+                    return {
+                      value: sub,
+                      label: isAll ? "All Categories" : sub,
+                      shortLabel: isAll ? "All" : sub,
+                      count: categoryCounts.get(sub) ?? 0,
+                      isActive,
+                      isAll,
+                    };
+                  });
+
+              const selectedItems = dropdownItems.filter((item) => !item.isAll && item.isActive);
+              const totalCount = dropdownItems.length - 1;
+              const hasSelection = selectedItems.length > 0;
+              const triggerValue =
+                selectedItems.length === 0
+                  ? `All (${scopedProducts.length})`
+                  : selectedItems.length === 1
+                  ? `${selectedItems[0].shortLabel} (${selectedItems[0].count})`
+                  : `${selectedItems[0].shortLabel} +${selectedItems.length - 1}`;
+              const panelHeading = isWomenScope
+                ? `Categories (${totalCount})`
+                : sectionScope === "mens"
+                ? `Men's Categories (${totalCount})`
+                : `Jewelry Categories (${totalCount})`;
+
+              const applyWomenCategories = (next: ProductDisplayCategory[]) => {
+                setActiveCategories(next);
+                if (next.length === 1 && next[0] === "Under ₹1,299") {
+                  setActiveMaxPrice(1299);
+                  setPriceBracket("under-1299");
+                } else {
+                  setActiveMaxPrice(null);
+                  if (priceBracket === "under-1299") setPriceBracket("all");
+                }
+                router.replace(buildCategoryUrl(basePath, currentParamsKey, { categories: next }), { scroll: false });
+              };
+
+              const applySubcategories = (next: string[]) => {
+                setActiveSubcategories(next);
+                router.replace(buildCategoryUrl(basePath, currentParamsKey, { subcategories: next }), { scroll: false });
+              };
+
+              const handleClearCategories = () => {
+                if (isWomenScope) {
+                  applyWomenCategories([]);
+                } else {
+                  applySubcategories([]);
+                }
+              };
+
+              const handleToggleMultiSelect = () => {
+                const next = !isMultiSelectMode;
+                if (!next && urlDefaults.categories.length <= 1 && urlDefaults.subcategories.length <= 1) {
+                  setMultiSelectPreference(null);
+                } else {
+                  setMultiSelectMode(next);
+                }
+                if (isWomenScope && !next && activeCategories.length > 1) {
+                  applyWomenCategories([activeCategories[0]]);
+                } else if (!isWomenScope && !next && activeSubcategories.length > 1) {
+                  applySubcategories([activeSubcategories[0]]);
+                }
+              };
+
+              const handleSelectOption = (value: string, isAll: boolean) => {
+                if (isAll) {
+                  handleClearCategories();
+                  setIsCategoryDropdownOpen(false);
+                  return;
+                }
+                if (isWomenScope) {
+                  const cat = value as Exclude<ProductDisplayCategory, "ALL">;
+                  if (isMultiSelectMode) {
+                    const current = activeCategories.filter((c) => c !== "ALL");
+                    const next = current.includes(cat) ? current.filter((c) => c !== cat) : [...current, cat];
+                    applyWomenCategories(next);
+                  } else {
+                    applyWomenCategories([cat]);
+                    setIsCategoryDropdownOpen(false);
+                  }
+                } else if (isMultiSelectMode) {
+                  const next = activeSubcategories.includes(value)
+                    ? activeSubcategories.filter((s) => s !== value)
+                    : [...activeSubcategories, value];
+                  applySubcategories(next);
+                } else {
+                  applySubcategories([value]);
+                  setIsCategoryDropdownOpen(false);
+                }
+              };
+
+              return (
+                <div
+                  ref={categoryDropdownRef}
+                  className="category-dropdown-wrap"
+                  onBlur={(e) => {
+                    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setIsCategoryDropdownOpen(false);
+                    }
+                  }}
+                >
+                  <button
+                    ref={categoryTriggerRef}
+                    type="button"
+                    aria-expanded={isCategoryDropdownOpen}
+                    aria-controls={categoryPanelId}
+                    onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
+                    className={`category-dropdown-trigger${hasSelection ? " is-filtered" : ""}${isCategoryDropdownOpen ? " is-open" : ""}`}
+                  >
+                    <span className="category-dropdown-trigger-text">
+                      <span className="category-dropdown-kicker">
+                        {selectedItems.length > 1 ? "Categories:" : "Category:"}
+                      </span>
+                      <span className="category-dropdown-value">{triggerValue}</span>
+                    </span>
+                    <span
+                      className="category-dropdown-chevron"
+                      style={{
+                        transform: isCategoryDropdownOpen ? "rotate(180deg)" : "rotate(0deg)",
+                      }}
+                    >
+                      <ChevronDownIcon size={15} color={hasSelection ? "#ECC880" : "#6A584B"} />
+                    </span>
+                  </button>
+
+                  {isCategoryDropdownOpen && (
+                    <div
+                      id={categoryPanelId}
+                      className="category-dropdown-panel"
+                      role="region"
+                      aria-label={panelHeading}
+                    >
+                      <div className="category-dropdown-header">
+                        <span className="category-dropdown-heading">
+                          {panelHeading}
+                          {selectedItems.length > 1 && ` · ${selectedItems.length} selected`}
+                        </span>
+                        <button
+                          type="button"
+                          aria-pressed={isMultiSelectMode}
+                          onClick={handleToggleMultiSelect}
+                          className={`category-dropdown-multiselect-btn${isMultiSelectMode ? " is-active" : ""}`}
+                        >
+                          {isMultiSelectMode ? "✓ Multi-Select" : "+ Multi-Select"}
+                        </button>
+                      </div>
+
+                      <div className="category-dropdown-list">
+                        {dropdownItems.map((item) => (
+                          <button
+                            key={item.value}
+                            type="button"
+                            aria-pressed={item.isActive}
+                            onClick={() => handleSelectOption(item.value, item.isAll)}
+                            className={`category-dropdown-option${item.isActive ? " is-active" : ""}${!item.isAll && item.count === 0 ? " is-empty" : ""}`}
+                          >
+                            <span className="category-dropdown-option-left">
+                              <span
+                                className={`category-dropdown-indicator${isMultiSelectMode && !item.isAll ? " is-checkbox" : ""}${item.isActive ? " is-checked" : ""}`}
+                                aria-hidden="true"
+                              >
+                                {item.isActive && (
+                                  <CheckIcon size={11} color={item.isActive ? "#261B13" : "#FFFFFF"} />
+                                )}
+                              </span>
+                              <span className="category-dropdown-option-label">{item.label}</span>
+                            </span>
+                            <span className="category-dropdown-option-count">{item.count}</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {(isMultiSelectMode || hasSelection) && (
+                        <div className="category-dropdown-footer">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleClearCategories();
+                              setIsCategoryDropdownOpen(false);
+                            }}
+                            className="category-dropdown-clear-btn"
+                          >
+                            Reset to All
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCategoryDropdownOpen(false);
+                              categoryTriggerRef.current?.focus();
+                            }}
+                            className="category-dropdown-done-btn"
+                          >
+                            Done{selectedItems.length > 1 ? ` (${selectedItems.length})` : ""}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Search Box */}
+            <div
+              className="catalog-search-box"
               style={{
-                marginLeft: "10px",
-                fontSize: "13px",
-                color: "#261B13",
-                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                backgroundColor: "#FFFFFF",
+                border: "1px solid #CFBEAD",
+                borderRadius: "22px",
+                padding: "0 14px",
+                height: "42px",
+                flex: "1 1 240px",
+                maxWidth: "360px",
+                boxShadow: "0 2px 8px rgba(38, 27, 19, 0.03)",
               }}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setSearchQuery("")}
-                style={{ color: "#6A584B", cursor: "pointer", padding: "2px", display: "flex" }}
-              >
-                <CloseIcon size={14} color="#6A584B" />
-              </button>
-            )}
+            >
+              <SearchIcon size={16} color="#6A584B" />
+              <input
+                id="catalog-search-input"
+                name="catalog-search"
+                aria-label="Search catalog"
+                type="text"
+                placeholder={
+                  sectionScope === "perfumes"
+                    ? "Search attars, oud, saffron, EDP..."
+                    : sectionScope === "jewelry"
+                    ? "Search kundan, polki, jhumkas, chokers..."
+                    : sectionScope === "mens"
+                    ? "Search raw silk kurtas, Nehru jackets..."
+                    : "Search weaves, silks, drapes..."
+                }
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{
+                  marginLeft: "10px",
+                  fontSize: "13px",
+                  color: "#261B13",
+                  width: "100%",
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery("")}
+                  style={{ color: "#6A584B", cursor: "pointer", padding: "2px", display: "flex" }}
+                >
+                  <CloseIcon size={14} color="#6A584B" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Right Controls: Filters Toggle + Result Count + Sort */}

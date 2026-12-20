@@ -1,3 +1,4 @@
+import { fetchCapture } from "@/lib/razorpayCapture";
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
 import crypto from "crypto";
@@ -5,16 +6,16 @@ import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { dispatchOrderSuccessEmails } from "@/lib/emailService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { verifyAdminSession } from "@/lib/jwtAdmin";
-import { deductInventory, restoreInventory } from "@/lib/inventory";
-import { incrementCouponUsage } from "@/lib/couponManager";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { checkDbRateLimit } from "@/lib/dbRateLimit";
 import { headers } from "next/headers";
-import { consumeContactProofTokens } from "@/lib/contactVerification";
 import { getClientIp } from "@/lib/requestIp";
 import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
 import { awardOrderRewardPointsOnce } from "@/lib/rewardsAndGiftCards";
+import { reclaimOrderReservationsOnCapture } from "@/lib/pendingOrderRelease";
+import { reportCriticalError } from "@/lib/monitoring";
 import { syncConfirmedOrderToShiprocket } from "@/lib/shiprocketService";
+import { enqueueAndRunPostCommitJobs } from "@/lib/jobQueue";
 import { invalidateProductsCache } from "@/app/api/products/route";
 import type { Order, OrderItem } from "@/types/order";
 
@@ -66,7 +67,7 @@ export async function POST(request: Request) {
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = body;
     const order_id = body.order_id || body.orderId;
 
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    if (![razorpay_order_id, razorpay_payment_id, razorpay_signature].every(v => typeof v === "string" && v.length > 0 && v.length <= 128)) {
       return NextResponse.json(
         { success: false, error: "Missing required Razorpay verification parameters." },
         { status: 400 }
@@ -203,7 +204,7 @@ export async function POST(request: Request) {
       Boolean(boundPayment) ||
       (Boolean(snapshotRzpOrderId) && snapshotRzpOrderId === razorpay_order_id);
 
-    if (!isBoundToOrder) {
+    if (!isBoundToOrder || (snapshotRzpOrderId && snapshotRzpOrderId !== razorpay_order_id)) {
       return NextResponse.json(
         {
           success: false,
@@ -214,13 +215,17 @@ export async function POST(request: Request) {
     }
 
     // Idempotency: never double-record the same Razorpay payment ID or reuse across orders
-    const { data: existingPayment } = await adminClient
+    const { data: existingPayment, error: paymentError } = await adminClient
       .from("payments")
-      .select("id, order_id")
+      .select("id, order_id, status")
       .eq("transaction_id", razorpay_payment_id)
       .maybeSingle();
 
+    if (paymentError) throw paymentError;
     if (existingPayment) {
+      if (existingPayment.status !== "Paid" || order.payment_status !== "Paid" || order.order_status === "Cancelled") {
+        return NextResponse.json({ success: false, error: "Payment requires reconciliation." }, { status: 409 });
+      }
       if (existingPayment.order_id !== order.id) {
         return NextResponse.json(
           { success: false, error: "Payment transaction ID is already bound to a different order." },
@@ -236,6 +241,9 @@ export async function POST(request: Request) {
         `)
         .eq("id", order.id)
         .maybeSingle();
+      if (existingOrder?.payment_status !== "Paid" || existingOrder.order_status === "Cancelled") {
+        return NextResponse.json({ success: false, error: "Order no longer payable." }, { status: 409 });
+      }
       return NextResponse.json({
         success: true,
         message: "Payment already verified for this transaction.",
@@ -244,8 +252,27 @@ export async function POST(request: Request) {
       });
     }
 
-    // Prevent resurrecting a cancelled order via late payment verification
+    // Prevent resurrecting a cancelled order via late payment verification, while alerting ops if captured
     if (order.order_status === "Cancelled") {
+      const serverKey = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+      const isDemoCancelled = process.env.NODE_ENV !== "production" && !serverKey.startsWith("rzp_live_") &&
+        (serverKey.includes("demo") || serverKey.includes("your_key_here")) && razorpay_payment_id.startsWith("pay_test_");
+      let capturedAfterCancel = isDemoCancelled;
+      if (!isDemoCancelled && serverKey) {
+        try {
+          capturedAfterCancel = await fetchCapture(serverKey, keySecret, razorpay_order_id, razorpay_payment_id, Number(order.total_amount));
+        } catch {
+          capturedAfterCancel = false;
+        }
+      }
+      if (capturedAfterCancel) {
+        await reportCriticalError({
+          scope: "razorpay.verify.late_capture",
+          severity: "critical",
+          message: `Razorpay payment ${razorpay_payment_id} captured after order #${order.order_number} was cancelled. Manual refund/reconciliation required.`,
+          meta: { orderId: order.id, orderNumber: order.order_number, razorpayPaymentId: razorpay_payment_id },
+        });
+      }
       return NextResponse.json(
         {
           success: false,
@@ -255,141 +282,98 @@ export async function POST(request: Request) {
       );
     }
 
-    // Concurrency lock: Only update if payment_status is NOT already 'Paid' and order is not Cancelled
-    const { data: updatedOrder, error: updateErr } = await adminClient
-      .from("orders")
-      .update({
-        payment_status: "Paid",
-        order_status: "Confirmed",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", order.id)
-      .neq("payment_status", "Paid")
-      .neq("order_status", "Cancelled")
-      .select(`
-        *,
-        order_items (*)
-      `)
-      .maybeSingle();
-
-    if (!updateErr && updatedOrder) {
-      // This invocation won the race: Update bound payment record (preserving razorpay_order_id) and send emails
-      fullOrder = updatedOrder as Order;
-
-      if (boundPayment?.id) {
-        await adminClient
-          .from("payments")
-          .update({
-            gateway: "Razorpay",
-            transaction_id: razorpay_payment_id,
-            amount: Number(fullOrder.total_amount) || 0,
-            currency: "INR",
-            status: "Paid",
-            raw_payload: {
-              razorpay_order_id,
-              razorpay_payment_id,
-              verified_at: new Date().toISOString(),
-            },
-          })
-          .eq("id", boundPayment.id);
-      } else {
-        await adminClient.from("payments").insert({
-          order_id: order.id,
-          gateway: "Razorpay",
-          transaction_id: razorpay_payment_id,
-          amount: Number(fullOrder.total_amount) || 0,
-          currency: "INR",
-          status: "Paid",
-          raw_payload: {
-            razorpay_order_id,
-            razorpay_payment_id,
-            verified_at: new Date().toISOString(),
-          },
-        });
+    const key = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+    const demo = process.env.NODE_ENV !== "production" && !key.startsWith("rzp_live_") &&
+      (key.includes("demo") || key.includes("your_key_here")) && razorpay_payment_id.startsWith("pay_test_");
+    if (!demo) {
+      try {
+        if (!await fetchCapture(key, keySecret, razorpay_order_id, razorpay_payment_id, Number(order.total_amount))) {
+          return NextResponse.json({ success: false, error: "Payment capture not confirmed." }, { status: 409 });
+        }
+      } catch {
+        return NextResponse.json({ success: false, error: "Payment lookup unavailable. Retry verification." }, { status: 503 });
       }
+    }
 
-      const snapshot = fullOrder.shipping_address_snapshot as {
+    const { data: updatedOrder, error: updateErr } = await adminClient.rpc("capture_razorpay_payment", {
+      p_order: order.id,
+      p_gateway_order: razorpay_order_id,
+      p_payment: razorpay_payment_id,
+      p_total: order.total_amount,
+    });
+    if (!updateErr && updatedOrder) {
+      const capturedOrder = updatedOrder as Order;
+      fullOrder = capturedOrder;
+      const snapshot = capturedOrder.shipping_address_snapshot as {
         stock_reserved?: boolean;
+        pre_order_only?: boolean;
+        rewards_restored_on_failure?: boolean;
         verification_tokens?: { phone_token?: string; email_token?: string };
         phone_number?: string;
         recipient_name?: string;
       } | null;
 
-      // Deduct inventory stock only if not already reserved in create-order (AVS-004 / HIGH-03)
-      if (!snapshot?.stock_reserved) {
-        try {
-          const itemsToDeduct = (updatedOrder.order_items || []) as OrderItem[];
-          const invResult = await deductInventory(adminClient, itemsToDeduct);
-          if (!invResult.success) {
-            console.error(
-              `[RazorpayVerify:StockConflict] Order ${order.id} paid but stock deduction failed:`,
-              invResult.failedProducts
-            );
-            const failedIds = new Set(invResult.failedProducts.map((f) => f.productId));
-            const itemsToRestore = itemsToDeduct.filter((item) => item.product_id && !failedIds.has(item.product_id));
-            if (itemsToRestore.length > 0) {
-              await restoreInventory(adminClient, itemsToRestore);
-            }
-            const conflictNote = `[STOCK CONFLICT] Out-of-stock at payment capture for: ${invResult.failedProducts.map((f) => f.productId).join(", ")}`;
-            await adminClient
-              .from("orders")
-              .update({
-                notes: fullOrder.notes ? `${fullOrder.notes}\n${conflictNote}` : conflictNote,
-              })
-              .eq("id", order.id);
-          }
-        } catch (invErr) {
-          console.warn("Notice: Payment verify inventory deduction notice:", invErr);
-        }
+      // Re-claim inventory, coupon, proof tokens, reward points & gift card if released after a failed attempt
+      const latestSnapshot = await reclaimOrderReservationsOnCapture(
+        adminClient,
+        {
+          id: capturedOrder.id,
+          user_id: capturedOrder.user_id,
+          order_number: capturedOrder.order_number,
+          coupon_code: capturedOrder.coupon_code,
+          reward_points_used: (capturedOrder as { reward_points_used?: number | null }).reward_points_used,
+          gift_card_code: (capturedOrder as { gift_card_code?: string | null }).gift_card_code,
+          gift_card_amount: (capturedOrder as { gift_card_amount?: number | null }).gift_card_amount,
+          notes: capturedOrder.notes,
+          reservation_state: (capturedOrder as { reservation_state?: string | null }).reservation_state,
+          shipping_address_snapshot: snapshot as Record<string, unknown> | null,
+          order_items: (updatedOrder.order_items || []) as OrderItem[],
+        },
+        "verify"
+      );
 
-        // Concurrency-guarded coupon usage increment (AVS-006)
-        if (fullOrder.coupon_code) {
-          await incrementCouponUsage(adminClient, fullOrder.coupon_code);
-        }
-
-        // Single-use proof token deduplication
-        if (snapshot && typeof snapshot === "object" && snapshot.verification_tokens) {
-          await consumeContactProofTokens(snapshot.verification_tokens);
-        }
-      }
-
-      // Earn loyalty reward points (1% = 1 point per ₹100 spent) idempotently across verify & webhook
-      await awardOrderRewardPointsOnce(adminClient, {
-        id: fullOrder.id,
-        user_id: fullOrder.user_id,
-        total_amount: fullOrder.total_amount,
-        payment_status: "Paid",
-        shipping_address_snapshot: snapshot as Record<string, unknown> | null,
-      });
       invalidateProductsCache();
 
-      // Fire-and-forget email, WhatsApp & Shiprocket sync
-      syncConfirmedOrderToShiprocket(adminClient, fullOrder.id).catch(() => {});
-      dispatchOrderSuccessEmails(fullOrder).catch((e) =>
-        console.warn("Notice: background email dispatch error:", e)
-      );
-      if (snapshot?.phone_number) {
-        sendWhatsAppOrderUpdate({
-          to: snapshot.phone_number,
-          orderNumber: fullOrder.order_number,
-          statusLabel: "Confirmed",
-          messageText: `Namaste ${snapshot.recipient_name || "Patron"}! Payment received for Avsaraa order #${fullOrder.order_number} (₹${Number(fullOrder.total_amount || 0).toLocaleString("en-IN")}). Your pieces are being prepared for dispatch.`,
-        }).catch(() => {});
-      }
+      // Persist durable post-commit jobs (rewards, Shiprocket, email, WhatsApp) and execute immediately best-effort
+      await enqueueAndRunPostCommitJobs(
+        adminClient,
+        {
+          orderId: capturedOrder.id,
+          orderNumber: capturedOrder.order_number,
+          totalAmount: Number(capturedOrder.total_amount || 0),
+          recipientName: snapshot?.recipient_name || null,
+          phoneNumber: snapshot?.phone_number || null,
+          includeRewards: true,
+        },
+        {
+          awardRewards: async () => {
+            await awardOrderRewardPointsOnce(adminClient, {
+              id: capturedOrder.id,
+              user_id: capturedOrder.user_id,
+              total_amount: capturedOrder.total_amount,
+              payment_status: "Paid",
+              shipping_address_snapshot: latestSnapshot ?? (snapshot as Record<string, unknown> | null),
+            });
+          },
+          syncShiprocket: async () => {
+            const res = await syncConfirmedOrderToShiprocket(adminClient, capturedOrder.id);
+            if (res && res.configured && !res.success) throw new Error(res.message);
+          },
+          sendOrderEmails: async () => {
+            await dispatchOrderSuccessEmails(capturedOrder);
+          },
+          sendWhatsApp: async (waPayload) => {
+            const wa = await sendWhatsAppOrderUpdate(waPayload);
+            if (!wa.success && !wa.simulated) throw new Error(wa.error || "WhatsApp send failed");
+          },
+        }
+      ).catch((e) => console.warn("Notice: post-commit job runner warning:", e));
     } else {
-      // Already updated by webhook or parallel request: retrieve existing order
-      const { data: existingOrder } = await adminClient
-        .from("orders")
-        .select(`
-          *,
-          order_items (*)
-        `)
-        .eq("id", order.id)
-        .maybeSingle();
-
-      if (existingOrder) {
-        fullOrder = existingOrder as Order;
-      }
+      // A racing webhook may still be writing the ledger. Retry via the idempotent path.
+      return NextResponse.json(
+        { success: false, error: "Order changed. Retry payment verification." },
+        { status: updateErr ? 503 : 409 }
+      );
     }
 
     const safeResponseOrder = sanitizeOrderResponse(fullOrder);

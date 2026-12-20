@@ -1,3 +1,4 @@
+import { testServerUrl } from "../testServer.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -101,7 +102,7 @@ describe("PIN Auto-Fill & Body Profile Size Recommendation Tests", () => {
 });
 
 describe("Live PIN Lookup & FREESHIP Coupon API", async () => {
-  const baseUrl = process.env.TEST_BASE_URL || "";
+  const baseUrl = testServerUrl();
 
   it("serves /api/pincode auto-fill and validates FREESHIP promo code", async (t) => {
     if (!baseUrl) {

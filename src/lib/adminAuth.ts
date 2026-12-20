@@ -16,6 +16,14 @@ export interface AdminAuthResult {
   adminJwt?: AdminJwtPayload;
 }
 
+/**
+ * Resolves the best available actor email from an authenticated admin result
+ * (supporting Supabase user sessions, standalone admin JWT cookies, and admin profiles).
+ */
+export function getAdminActorEmail(auth: AdminAuthResult): string {
+  return auth.user?.email || auth.adminJwt?.email || auth.adminProfile?.email || "super-admin";
+}
+
 function safeTimingCompare(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf-8");
   const bufB = Buffer.from(b, "utf-8");

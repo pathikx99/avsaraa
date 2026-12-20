@@ -111,8 +111,8 @@ export async function GET() {
       updatedAt: fallback?.updatedAt || null,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Customer cart GET error:", err);
+    return NextResponse.json({ success: false, error: "Failed to load cart." }, { status: 500 });
   }
 }
 
@@ -137,7 +137,7 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     if (!body || !Array.isArray(body.items)) {
       return NextResponse.json({ success: false, error: "Invalid cart payload: items array is required." }, { status: 400 });
     }
@@ -214,7 +214,7 @@ export async function PUT(request: Request) {
       count: sanitizedItems.length,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Customer cart PUT error:", err);
+    return NextResponse.json({ success: false, error: "Failed to synchronize cart." }, { status: 500 });
   }
 }

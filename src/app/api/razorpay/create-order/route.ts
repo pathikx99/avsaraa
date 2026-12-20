@@ -23,6 +23,7 @@ import { generateSequentialOrderNumber, formatOrderNumber, extractTrailingSequen
 import { getClientIp } from "@/lib/requestIp";
 import { attachGuestOrderAccessCookie } from "@/lib/guestOrderAccess";
 import { deductInventory, restoreInventory } from "@/lib/inventory";
+import { buildPreOrderItemKey } from "@/lib/orderLifecycle";
 import { validateProductVariantForCheckout, type DbProductForCheckout } from "@/lib/variantValidation";
 import {
   validateRewardPointsRedemption,
@@ -491,13 +492,33 @@ export async function POST(request: Request) {
         : "Home",
     };
 
+    const preOrderItemKeys = Array.from(
+      new Set(
+        sanitizedItems
+          .filter((item) => Boolean(item.is_pre_order))
+          .map((item) =>
+            buildPreOrderItemKey({
+              product_id: item.product_id,
+              color: item.color,
+              size: item.size,
+            })
+          )
+      )
+    );
+    const hasOnlyPreOrderItems = sanitizedItems.length > 0 && sanitizedItems.every((item) => Boolean(item.is_pre_order));
+
+    const sanitizedNotes =
+      typeof notes === "string" && notes.trim() ? notes.trim().slice(0, 1000) : null;
+
     const baseOrderPayload = {
       user_id: currentUserId,
       shipping_address_id: sanitizedAddressId,
       shipping_address_snapshot: {
         ...sanitizedAddressSnapshot,
         verification_tokens: body.verification_tokens || null,
-        stock_reserved: true,
+        stock_reserved: !hasOnlyPreOrderItems,
+        ...(preOrderItemKeys.length > 0 ? { pre_order_item_keys: preOrderItemKeys } : {}),
+        ...(hasOnlyPreOrderItems ? { pre_order_only: true } : {}),
         reward_points_used: rewardCheck.pointsToRedeem,
         reward_discount_amount: rewardCheck.discountAmount,
         gift_card_code: validatedGiftCardCode,
@@ -511,7 +532,7 @@ export async function POST(request: Request) {
       order_status: orderStatus,
       payment_status: paymentStatus,
       payment_method: "Razorpay",
-      notes: notes || null,
+      notes: sanitizedNotes,
       courier_partner: postalCode.startsWith("395")
         ? "Avsaraa Dedicated Express Courier"
         : isValidGujaratPincode(postalCode)
@@ -706,8 +727,8 @@ export async function POST(request: Request) {
 
     // 4. Create Order with Razorpay REST API
     const keyId =
-      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-      process.env.RAZORPAY_KEY_ID;
+      process.env.RAZORPAY_KEY_ID ||
+      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
     if (!keyId || !keySecret) {
@@ -804,10 +825,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // Bind generated razorpay_order_id strictly to this order in orders.shipping_address_snapshot and best-effort payments row
+    // Bind generated razorpay_order_id strictly to this order and mark reservation_state = 'reserved'
     const { error: snapBindErr } = await adminClient
       .from("orders")
       .update({
+        reservation_state: "reserved",
         shipping_address_snapshot: {
           ...(createdOrder.shipping_address_snapshot as unknown as Record<string, unknown>),
           razorpay_order_id: razorpayOrderId,

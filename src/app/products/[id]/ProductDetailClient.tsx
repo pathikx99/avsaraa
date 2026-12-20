@@ -251,6 +251,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   const [reviews, setReviews] = useState<ProductReview[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [newReviewForm, setNewReviewForm] = useState<{
     name: string;
     city: string;
@@ -832,8 +833,13 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
   // Review submission
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newReviewForm.name || !newReviewForm.comment) return;
+    if (isSubmittingReview) return;
+    if (newReviewForm.name.trim().length < 2) {
+      setReviewError("Please enter your name (at least 2 characters).");
+      return;
+    }
     setReviewError(null);
+    setIsSubmittingReview(true);
 
     try {
       const res = await fetch("/api/reviews", {
@@ -842,11 +848,11 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
         body: JSON.stringify({
           product_id: product.id,
           product_name: product.name,
-          customer_name: newReviewForm.name,
+          customer_name: newReviewForm.name.trim(),
           customer_city: newReviewForm.city || undefined,
           rating: newReviewForm.rating,
           title: newReviewForm.title || undefined,
-          comment: newReviewForm.comment,
+          comment: newReviewForm.comment.trim(),
           photos: newReviewForm.photos,
         }),
       });
@@ -876,6 +882,8 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
       setReviewError(data?.error || "Unable to submit your review. Please try again.");
     } catch {
       setReviewError("Network error while submitting review. Please try again.");
+    } finally {
+      setIsSubmittingReview(false);
     }
   };
 
@@ -3190,9 +3198,11 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                         {rev.title}
                       </h4>
                     )}
-                    <p style={{ fontSize: "12.5px", color: "#4A3B30", lineHeight: 1.6, margin: 0 }}>
-                      {rev.comment}
-                    </p>
+                    {rev.comment?.trim() && (
+                      <p style={{ fontSize: "12.5px", color: "#4A3B30", lineHeight: 1.6, margin: 0 }}>
+                        {rev.comment}
+                      </p>
+                    )}
 
                     {/* Review Photos if attached */}
                     {rev.photos && rev.photos.length > 0 && (
@@ -3995,6 +4005,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                   <input
                     type="text"
                     required
+                    minLength={2}
                     value={newReviewForm.name}
                     onChange={(e) => setNewReviewForm({ ...newReviewForm, name: e.target.value })}
                     placeholder="e.g. Priya Sharma"
@@ -4060,10 +4071,9 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
 
                 <div>
                   <label style={{ fontSize: "12px", fontWeight: 600, color: "#261B13", display: "block", marginBottom: "4px" }}>
-                    Detailed Comments
+                    Detailed Comments (Optional)
                   </label>
                   <textarea
-                    required
                     rows={3}
                     value={newReviewForm.comment}
                     onChange={(e) => setNewReviewForm({ ...newReviewForm, comment: e.target.value })}
@@ -4223,20 +4233,26 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
 
                 <button
                   type="submit"
+                  disabled={isSubmittingReview}
                   style={{
                     height: "46px",
                     borderRadius: "8px",
-                    backgroundColor: "#261B13",
+                    backgroundColor: isSubmittingReview ? "#6A584B" : "#261B13",
                     color: "#FAF7F2",
                     border: "none",
                     fontSize: "12px",
                     fontWeight: 600,
                     letterSpacing: "0.08em",
-                    cursor: "pointer",
+                    cursor: isSubmittingReview ? "not-allowed" : "pointer",
                     marginTop: "6px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "8px",
                   }}
                 >
-                  SUBMIT VERIFIED REVIEW
+                  {isSubmittingReview && <SpinnerIcon size={15} color="#FAF7F2" />}
+                  <span>{isSubmittingReview ? "SUBMITTING..." : "SUBMIT VERIFIED REVIEW"}</span>
                 </button>
               </form>
             )}

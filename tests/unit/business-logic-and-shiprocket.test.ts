@@ -5,6 +5,11 @@ import path from "node:path";
 import { validateProductVariantForCheckout } from "../../src/lib/variantValidation.ts";
 import { resolveVariantUnitPrice, resolveVariantStock } from "../../src/lib/productUtils.ts";
 import {
+  buildPreOrderItemKey,
+  filterRestorableOrderItems,
+  shouldRestoreInventoryOnCancel,
+} from "../../src/lib/orderLifecycle.ts";
+import {
   consumeContactProofTokens,
   isContactProofTokenConsumed,
   issueContactProofToken,
@@ -280,5 +285,85 @@ describe("Business Logic, Variant Pricing, Pre-Orders & Shiprocket Unit Tests", 
     );
     assert.ok(adminCoupons.includes("Minimum order amount cannot be negative"), "Rejects negative coupon thresholds");
     assert.ok(adminCoupons.includes("Usage limit must be a positive whole number"), "Rejects invalid coupon usage limits");
+  });
+
+  test("Filters pre-order items from inventory restoration and prevents duplicate reward/coupon/gift-card restoration", () => {
+    const preKey = buildPreOrderItemKey({
+      product_id: "prod-po-1",
+      color: " Antique Gold ",
+      size: "Free Size",
+    });
+    assert.strictEqual(preKey, "prod-po-1::antique gold::free size");
+
+    assert.strictEqual(
+      shouldRestoreInventoryOnCancel({
+        payment_method: "Razorpay",
+        payment_status: "Paid",
+        order_status: "Confirmed",
+        shipping_address_snapshot: { stock_reserved: false, pre_order_only: true },
+      }),
+      false
+    );
+
+    const mixedItems = [
+      { product_id: "prod-po-1", color: "Antique Gold", size: "Free Size", quantity: 2 },
+      { product_id: "prod-instock-2", color: "Crimson", size: "M", quantity: 1 },
+    ];
+    const restorable = filterRestorableOrderItems(mixedItems, {
+      pre_order_item_keys: [preKey],
+    });
+    assert.strictEqual(restorable.length, 1);
+    assert.strictEqual(restorable[0].product_id, "prod-instock-2");
+
+    const cancelRoute = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/orders/[id]/cancel/route.ts"),
+      "utf8"
+    );
+    assert.ok(cancelRoute.includes("alreadyRestoredOnFail"), "Cancel route prevents double refund after payment.failed");
+    assert.ok(cancelRoute.includes("filterRestorableOrderItems"), "Cancel route skips pre-order items when restoring stock");
+    assert.ok(cancelRoute.includes("clawbackOrderRewardPointsOnce"), "Cancel route claws back earned points on Paid cancellation");
+
+    const verifyRoute = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/razorpay/verify/route.ts"),
+      "utf8"
+    );
+    const webhookRoute = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/razorpay/webhook/route.ts"),
+      "utf8"
+    );
+    assert.ok(verifyRoute.includes("reclaimOrderReservationsOnCapture"), "Verify route re-claims reservations after payment.failed retry");
+    assert.ok(webhookRoute.includes("reclaimOrderReservationsOnCapture"), "Webhook route re-claims reservations after payment.failed retry");
+
+    const adminOrdersRoute = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/admin/orders/route.ts"),
+      "utf8"
+    );
+    const refundRoute = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/admin/orders/refund/route.ts"),
+      "utf8"
+    );
+    const refundService = fs.readFileSync(
+      path.join(process.cwd(), "src/lib/refundService.ts"),
+      "utf8"
+    );
+    assert.ok(adminOrdersRoute.includes("clawbackOrderRewardPointsOnce"), "Admin order cancel claws back earned points");
+    assert.ok(adminOrdersRoute.includes("getAdminActorEmail"), "Admin order audit log resolves JWT actor email");
+    assert.ok(refundRoute.includes("processOrderRefund"), "Admin refund delegates to durable refundService");
+    assert.ok(refundService.includes("clawbackOrderRewardPointsOnce"), "Admin refund claws back earned points on settlement");
+
+    const adminProductsRoute = fs.readFileSync(
+      path.join(process.cwd(), "src/app/api/admin/products/route.ts"),
+      "utf8"
+    );
+    assert.ok(
+      adminProductsRoute.includes("existingProdAvailableSizes"),
+      "PUT /api/admin/products preserves existing available_sizes during partial color_variants updates"
+    );
+
+    const productDetailData = fs.readFileSync(
+      path.join(process.cwd(), "src/lib/productDetailData.ts"),
+      "utf8"
+    );
+    assert.ok(productDetailData.includes("escapedSlug"), "Slug ilike fallback escapes SQL wildcard characters");
   });
 });

@@ -16,9 +16,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { path: "/mens", changeFrequency: "daily", priority: 0.85 },
     { path: "/perfumes", changeFrequency: "daily", priority: 0.85 },
     { path: "/jewelry", changeFrequency: "daily", priority: 0.85 },
-    { path: "/shop", changeFrequency: "daily", priority: 0.9 },
     { path: "/collection", changeFrequency: "weekly", priority: 0.8 },
-    { path: "/under-1299", changeFrequency: "weekly", priority: 0.8 },
     { path: "/about", changeFrequency: "monthly", priority: 0.6 },
     { path: "/contact", changeFrequency: "monthly", priority: 0.6 },
     { path: "/track", changeFrequency: "monthly", priority: 0.5 },
@@ -30,10 +28,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { path: "/b2b", changeFrequency: "monthly", priority: 0.5 },
   ];
 
-  const now = new Date();
   const entries: MetadataRoute.Sitemap = staticRoutes.map((route) => ({
     url: `${siteUrl}${route.path}`,
-    lastModified: now,
     changeFrequency: route.changeFrequency,
     priority: route.priority,
   }));
@@ -44,7 +40,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (!product?.id) continue;
       entries.push({
         url: `${siteUrl}/products/${product.id}`,
-        lastModified: product.created_at ? new Date(product.created_at) : now,
+        lastModified: product.created_at ? new Date(product.created_at) : undefined,
         changeFrequency: "weekly",
         priority: 0.8,
       });

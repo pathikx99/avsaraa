@@ -1,46 +1,15 @@
+import { testServerUrl } from "../testServer.ts";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 
-async function resolveAvsaraaBaseUrl(): Promise<{ baseUrl: string; isOnline: boolean }> {
-  const candidates = process.env.TEST_BASE_URL
-    ? [process.env.TEST_BASE_URL]
-    : ["http://localhost:3008", "http://localhost:3000"];
-
-  for (const candidate of candidates) {
-    try {
-      const res = await fetch(`${candidate}/api/health`, { signal: AbortSignal.timeout(1500) });
-      if (res.status === 200 || res.status === 503) {
-        const data = await res.json();
-        if (data && data.service && data.service.includes("Avsaraa")) {
-          return { baseUrl: candidate, isOnline: true };
-        }
-      }
-    } catch {
-      // Continue to next candidate
-    }
-  }
-
-  if (process.env.TEST_BASE_URL) {
-    try {
-      const check = await fetch(process.env.TEST_BASE_URL, { signal: AbortSignal.timeout(1000) });
-      if (check.status >= 200 && check.status < 500) {
-        return { baseUrl: process.env.TEST_BASE_URL, isOnline: true };
-      }
-    } catch {
-      // Offline
-    }
-  }
-
-  return { baseUrl: candidates[0], isOnline: false };
-}
-
-const { baseUrl: BASE_URL, isOnline: isServerOnline } = await resolveAvsaraaBaseUrl();
+const BASE_URL = testServerUrl();
+const isServerOnline = Boolean(BASE_URL);
 
 describe(
   "E2E Application Routes & Interactive Endpoints Test Suite",
   {
     skip: !isServerOnline
-      ? `Live Avsaraa server is offline at ${BASE_URL}. Run 'npm run start' or 'npm run dev' to execute full E2E HTTP route suite.`
+      ? "Set TEST_BASE_URL to an isolated test server"
       : false,
   },
   () => {
@@ -117,7 +86,7 @@ describe(
       const res = await fetch(`${BASE_URL}/api/admin/auth`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: process.env.ADMIN_EMAIL || "web.avsaraa@gmail.com", password: "wrong-password" }),
+        body: JSON.stringify({ email: process.env.TEST_ADMIN_EMAIL, password: "wrong-password" }),
       });
       assert.equal(res.status, 401);
     });
@@ -127,8 +96,8 @@ describe(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: process.env.ADMIN_EMAIL || "web.avsaraa@gmail.com",
-          password: process.env.ADMIN_PASSWORD || "V@12345678",
+          email: process.env.TEST_ADMIN_EMAIL,
+          password: process.env.TEST_ADMIN_PASSWORD,
         }),
       });
       assert.equal(res.status, 200);
@@ -170,8 +139,8 @@ describe(
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: BASE_URL },
         body: JSON.stringify({
-          email: process.env.ADMIN_EMAIL || "web.avsaraa@gmail.com",
-          password: process.env.ADMIN_PASSWORD || "V@12345678",
+          email: process.env.TEST_ADMIN_EMAIL,
+          password: process.env.TEST_ADMIN_PASSWORD,
         }),
       });
       couponAdminCookie = (authRes.headers.get("set-cookie") || "").split(";")[0];

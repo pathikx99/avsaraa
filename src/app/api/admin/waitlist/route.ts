@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { dispatchBackInStockAlerts, isSyntheticWhatsAppEmail } from "@/lib/backInStockNotifier";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 
 export async function GET() {
   try {
@@ -118,6 +119,15 @@ export async function POST(request: Request) {
       emailSentCount += res.emailSentCount;
       whatsappSentCount += res.whatsappSentCount;
     }
+
+    await recordAdminAuditLog(supabase, {
+      actorEmail: getAdminActorEmail(auth),
+      action: "waitlist.dispatch",
+      entityType: "waitlist",
+      entityId: productId,
+      summary: `Dispatched ${notifiedCount} restock alert(s) across ${checked} waitlist entries`,
+      metadata: { productId, checked, notifiedCount, emailSentCount, whatsappSentCount },
+    });
 
     return NextResponse.json({
       success: true,

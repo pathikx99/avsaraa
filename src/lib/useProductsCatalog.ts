@@ -21,7 +21,7 @@ export async function fetchCatalog(bypassCache = false): Promise<Product[]> {
   }
 
   // Deduplicate in-flight requests (so Bestsellers + NewArrivals + ProductsSection don't make 3 requests)
-  if (inFlightPromise) {
+  if (!bypassCache && inFlightPromise) {
     return inFlightPromise;
   }
 
@@ -70,15 +70,19 @@ export function useProductsCatalog(options?: {
   sort?: "bestselling" | "newest" | "price-asc" | "price-desc";
   limit?: number;
   womenOnly?: boolean;
+  skipCache?: boolean;
 }) {
-  const [allProducts, setAllProducts] = useState<Product[]>(() => memoryCache?.products || []);
-  const [loading, setLoading] = useState<boolean>(() => !memoryCache);
+  const skipCache = Boolean(options?.skipCache);
+  const [allProducts, setAllProducts] = useState<Product[]>(() =>
+    skipCache ? [] : memoryCache?.products || []
+  );
+  const [loading, setLoading] = useState<boolean>(() => skipCache || !memoryCache);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
 
-    fetchCatalog()
+    fetchCatalog(skipCache)
       .then((prods) => {
         if (!isMounted) return;
         setAllProducts(prods);
@@ -93,7 +97,7 @@ export function useProductsCatalog(options?: {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [skipCache]);
 
   // Filter and sort in memory instantly
   let displayed = options?.womenOnly

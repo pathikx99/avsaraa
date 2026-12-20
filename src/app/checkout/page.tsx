@@ -1303,7 +1303,7 @@ export default function CheckoutPage() {
 
   if (authLoading) {
     return (
-      <div
+      <main
         style={{
           minHeight: "75vh",
           display: "flex",
@@ -1319,14 +1319,14 @@ export default function CheckoutPage() {
         <p style={{ fontSize: "14px", letterSpacing: "0.08em", textTransform: "uppercase" }}>
           Preparing your checkout...
         </p>
-      </div>
+      </main>
     );
   }
 
   // Empty cart view
   if (cartItems.length === 0 && !submittingOrder) {
     return (
-      <div
+      <main
         style={{
           minHeight: "80vh",
           display: "flex",
@@ -1395,12 +1395,12 @@ export default function CheckoutPage() {
         >
           Explore Collection
         </Link>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div
+    <main
       style={{
         backgroundColor: "#FAF7F2",
         color: "#261B13",
@@ -3324,7 +3324,7 @@ export default function CheckoutPage() {
           </div>
         </div>
       )}
-    </div>
+    </main>
   );
 }
 

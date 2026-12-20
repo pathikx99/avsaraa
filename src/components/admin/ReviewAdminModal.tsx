@@ -106,10 +106,6 @@ export default function ReviewAdminModal({
       showToast("Customer name must be at least 2 characters.", "error");
       return;
     }
-    if (comment.trim().length < 2) {
-      showToast("Please enter review feedback.", "error");
-      return;
-    }
 
     const selectedProd = products.find((p) => p.id === productId);
     setIsSubmitting(true);
@@ -318,7 +314,7 @@ export default function ReviewAdminModal({
 
           <div>
             <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#866951", marginBottom: "5px" }}>
-              Review Comment *
+              Review Comment (Optional)
             </label>
             <textarea
               rows={3}

@@ -32,8 +32,8 @@ export async function GET() {
 
     return NextResponse.json({ success: true, addresses: addresses || [] });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Addresses GET error:", err);
+    return NextResponse.json({ success: false, error: "Failed to retrieve addresses." }, { status: 500 });
   }
 }
 
@@ -57,7 +57,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const {
       recipient_name,
       phone_number,
@@ -126,8 +129,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ success: true, address: created });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Addresses POST error:", err);
+    return NextResponse.json({ success: false, error: "Failed to save delivery address." }, { status: 500 });
   }
 }
 
@@ -151,7 +154,10 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ success: false, error: "Invalid JSON request body." }, { status: 400 });
+    }
     const { id } = body;
 
     if (!id || typeof id !== "string") {
@@ -244,8 +250,8 @@ export async function PUT(request: Request) {
 
     return NextResponse.json({ success: true, address: updated });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Addresses PUT error:", err);
+    return NextResponse.json({ success: false, error: "Failed to update address." }, { status: 500 });
   }
 }
 
@@ -292,7 +298,7 @@ export async function DELETE(request: Request) {
 
     return NextResponse.json({ success: true, message: "Address deleted successfully" });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Addresses DELETE error:", err);
+    return NextResponse.json({ success: false, error: "Failed to delete address." }, { status: 500 });
   }
 }

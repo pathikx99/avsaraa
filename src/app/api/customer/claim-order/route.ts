@@ -240,7 +240,8 @@ export async function POST(request: Request) {
       );
     }
 
-    // Transfer ownership to authenticated customer
+    // Transfer ownership atomically to prevent concurrent claim races
+    const guestScopeFilter = `user_id.is.null,user_id.eq.${GUEST_SYSTEM_USER_ID}`;
     const { data: updatedOrder, error: updateError } = await adminClient
       .from("orders")
       .update({
@@ -248,13 +249,22 @@ export async function POST(request: Request) {
         updated_at: new Date().toISOString(),
       })
       .eq("id", order.id)
+      .or(guestScopeFilter)
       .select()
-      .single();
+      .maybeSingle();
 
-    if (updateError || !updatedOrder) {
+    if (updateError) {
+      console.error("Customer claim-order update error:", updateError);
       return NextResponse.json(
         { success: false, error: "Failed to link order to account." },
         { status: 500 }
+      );
+    }
+
+    if (!updatedOrder) {
+      return NextResponse.json(
+        { success: false, error: "Order has already been claimed or is unavailable." },
+        { status: 409 }
       );
     }
 
@@ -268,7 +278,7 @@ export async function POST(request: Request) {
       order: sanitizeOrderSnapshot(updatedOrder),
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error";
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error("Customer claim-order error:", err);
+    return NextResponse.json({ success: false, error: "Failed to claim order." }, { status: 500 });
   }
 }

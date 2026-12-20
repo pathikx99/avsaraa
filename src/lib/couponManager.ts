@@ -214,14 +214,18 @@ export async function validateCouponEngine({
   const escapedCouponCode = escapeIlike(couponData.code);
   if (userId && userId !== GUEST_SYSTEM_USER_ID) {
     try {
-      const { count } = await supabase
+      const { data: rows } = await supabase
         .from("orders")
-        .select("id", { count: "exact", head: true })
+        .select("id, reservation_state")
         .eq("user_id", userId)
         .ilike("coupon_code", escapedCouponCode)
-        .neq("order_status", "Cancelled");
+        .neq("order_status", "Cancelled")
+        .limit(Math.max(10, userLimit + 5));
 
-      if (count !== null && count >= userLimit) {
+      const activeCount = (rows || []).filter(
+        (r: { reservation_state?: string | null }) => r?.reservation_state !== "released"
+      ).length;
+      if (activeCount >= userLimit) {
         return {
           valid: false,
           message: `You have already redeemed promo code "${couponData.code}" the maximum allowed (${userLimit} time${userLimit > 1 ? "s" : ""}).`,
@@ -249,25 +253,29 @@ export async function validateCouponEngine({
             seenEmails.add(cleanContact);
             const { data: rows } = await supabase
               .from("orders")
-              .select("id")
+              .select("id, reservation_state")
               .ilike("coupon_code", escapedCouponCode)
               .neq("order_status", "Cancelled")
               .ilike("shipping_address_snapshot->>email", escapeIlike(cleanContact))
-              .limit(Math.max(10, userLimit + 2));
+              .limit(Math.max(10, userLimit + 5));
             for (const r of rows || []) {
-              if (r?.id) matchedOrderIds.add(String(r.id));
+              if (r?.id && (r as { reservation_state?: string | null }).reservation_state !== "released") {
+                matchedOrderIds.add(String(r.id));
+              }
             }
           } else if (!isEmail && last10Digits.length === 10 && !seenPhones.has(last10Digits)) {
             seenPhones.add(last10Digits);
             const { data: rows } = await supabase
               .from("orders")
-              .select("id")
+              .select("id, reservation_state")
               .ilike("coupon_code", escapedCouponCode)
               .neq("order_status", "Cancelled")
               .ilike("shipping_address_snapshot->>phone_number", `%${last10Digits}`)
-              .limit(Math.max(10, userLimit + 2));
+              .limit(Math.max(10, userLimit + 5));
             for (const r of rows || []) {
-              if (r?.id) matchedOrderIds.add(String(r.id));
+              if (r?.id && (r as { reservation_state?: string | null }).reservation_state !== "released") {
+                matchedOrderIds.add(String(r.id));
+              }
             }
           }
         }
@@ -340,18 +348,31 @@ export async function incrementCouponUsage(
     const cleanCode = couponCode.trim();
     // 1. Prefer atomic user+global RPC when installed (prevents concurrent per_user_limit races)
     if (options?.userId || options?.contact) {
+      const resolvedPerUserLimit =
+        options.perUserLimit ||
+        Number(readCouponsMetadata()[cleanCode.toUpperCase()]?.per_user_limit || 1);
       try {
         const { data: userRpcOk, error: userRpcErr } = await adminClient.rpc(
           "increment_coupon_usage_for_user_atomic",
           {
             p_code: cleanCode,
             p_user_id: options.userId || null,
-            p_per_user_limit: options.perUserLimit || 1,
+            p_per_user_limit: resolvedPerUserLimit,
             p_contact: options.contact || null,
           }
         );
         if (!userRpcErr) {
           return Boolean(userRpcOk);
+        }
+        const errCode = (userRpcErr as { code?: string }).code;
+        const errMsg = String((userRpcErr as { message?: string }).message || "");
+        const isMissingRpc =
+          errCode === "PGRST202" ||
+          errCode === "42883" ||
+          /could not find the function|does not exist|missing/i.test(errMsg);
+        if (!isMissingRpc) {
+          console.error("Coupon user-aware atomic RPC error:", userRpcErr);
+          return false;
         }
       } catch {
         // Fallback to increment_coupon_usage_atomic if user-aware RPC not yet installed

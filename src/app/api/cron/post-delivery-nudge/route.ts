@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { sendEmail } from "@/lib/emailService";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
@@ -14,6 +14,24 @@ function timingSafeBearerMatch(authHeader: string, secret: string | undefined): 
   const hashA = crypto.createHash("sha256").update(authHeader, "utf8").digest();
   const hashB = crypto.createHash("sha256").update(expected, "utf8").digest();
   return crypto.timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Manual/Opt-in Post-Delivery 7-Day Exchange & Photo Review Nudge.
+ * Remains manual by default (not scheduled in vercel.json) unless ENABLE_POST_DELIVERY_NUDGE_CRON=true.
+ */
+export async function GET(request: Request) {
+  if (process.env.ENABLE_POST_DELIVERY_NUDGE_CRON !== "true") {
+    return NextResponse.json(
+      {
+        success: false,
+        manualOnly: true,
+        message: "Post-delivery outreach is configured for manual admin execution (POST). Set ENABLE_POST_DELIVERY_NUDGE_CRON=true to enable automated GET cron.",
+      },
+      { status: 200 }
+    );
+  }
+  return POST(request);
 }
 
 /**
@@ -41,7 +59,7 @@ export async function POST(request: Request) {
       if (!adminAuth.authorized) {
         return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
       }
-      actorEmail = adminAuth.user?.email || "super-admin";
+      actorEmail = getAdminActorEmail(adminAuth);
     }
 
     const adminClient = getAdminSupabaseClient();
@@ -61,7 +79,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     }
 
-    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in";
+    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in").replace(/\/+$/, "");
     let nudgedCount = 0;
     let emailSent = 0;
     let whatsappSent = 0;

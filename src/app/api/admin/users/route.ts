@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
-import { authenticateAdminRequest } from "@/lib/adminAuth";
+import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { validateCsrfOrigin } from "@/lib/csrf";
+import { recordAdminAuditLog } from "@/lib/auditLogger";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VALID_STATUSES = ["Active", "Inactive", "Suspended"];
@@ -75,6 +76,11 @@ export async function GET(request: Request) {
       };
 
       for (const o of allOrders || []) {
+        if (o?.shipping_address_snapshot && typeof o.shipping_address_snapshot === "object") {
+          const cleanedSnap = { ...(o.shipping_address_snapshot as Record<string, unknown>) };
+          delete cleanedSnap.verification_tokens;
+          o.shipping_address_snapshot = cleanedSnap;
+        }
         pushToMap(ordersByUser, o.user_id, o);
         const orderEmail = o.shipping_address_snapshot?.email
           ? String(o.shipping_address_snapshot.email).toLowerCase().trim()
@@ -462,6 +468,15 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: false, error: "Failed to create customer profile." }, { status: 500 });
       }
 
+      await recordAdminAuditLog(supabaseAdmin, {
+        actorEmail: getAdminActorEmail(auth),
+        action: "customer.create",
+        entityType: "customer",
+        entityId: data?.id || targetUserId,
+        summary: `Created customer profile ${full_name.trim()}`,
+        metadata: { membership_tier: tier, reward_points: pts },
+      });
+
       return NextResponse.json({ success: true, data, message: "Customer user profile created." });
     }
   } catch (err: unknown) {
@@ -543,6 +558,15 @@ export async function PUT(request: Request) {
         console.error("Super Admin update database error:", error);
         return NextResponse.json({ success: false, error: "Failed to update Super Admin details." }, { status: 500 });
       }
+
+      await recordAdminAuditLog(supabaseAdmin, {
+        actorEmail: getAdminActorEmail(auth),
+        action: "admin_user.update",
+        entityType: "customer",
+        entityId: id,
+        summary: `Updated Super Admin record ${id}`,
+        metadata: { updatedFields: Object.keys(updateData) },
+      });
 
       return NextResponse.json({ success: true, data, message: "Super Admin details updated successfully." });
     } else {
@@ -630,6 +654,14 @@ export async function PUT(request: Request) {
           return NextResponse.json({ success: false, error: "Failed to convert guest to permanent patron profile." }, { status: 500 });
         }
 
+        await recordAdminAuditLog(supabaseAdmin, {
+          actorEmail: getAdminActorEmail(auth),
+          action: "customer.convert_guest",
+          entityType: "customer",
+          entityId: createdProfile?.id || authCreated.user.id,
+          summary: `Converted guest/lead ${id} to permanent patron profile`,
+        });
+
         return NextResponse.json({ success: true, data: createdProfile, message: "Guest converted to permanent patron account." });
       }
 
@@ -656,6 +688,15 @@ export async function PUT(request: Request) {
         console.error("Customer profile update database error:", error);
         return NextResponse.json({ success: false, error: "Failed to update customer profile." }, { status: 500 });
       }
+
+      await recordAdminAuditLog(supabaseAdmin, {
+        actorEmail: getAdminActorEmail(auth),
+        action: "customer.update",
+        entityType: "customer",
+        entityId: id,
+        summary: `Updated customer profile ${id}`,
+        metadata: { updatedFields: Object.keys(updateData) },
+      });
 
       return NextResponse.json({ success: true, data, message: "Customer profile updated successfully." });
     }
@@ -711,6 +752,14 @@ export async function DELETE(request: Request) {
 
       // Remove backing auth.users record cleanly to avoid orphaned login identities
       await supabaseAdmin.auth.admin.deleteUser(id).catch(() => {});
+
+      await recordAdminAuditLog(supabaseAdmin, {
+        actorEmail: getAdminActorEmail(auth),
+        action: "customer.delete",
+        entityType: "customer",
+        entityId: id,
+        summary: `Deleted customer profile ${id}`,
+      });
 
       return NextResponse.json({ success: true, message: "Customer user profile deleted successfully." });
     }
