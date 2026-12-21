@@ -620,6 +620,7 @@ export default function ProductsSection({
       style={{
         backgroundColor: "#FAF7F2",
         padding: showHeader ? "64px 28px 80px 28px" : "18px 28px 80px 28px",
+        minHeight: showHeader ? undefined : "calc(100vh - 80px)",
         position: "relative",
         borderBottom: "1px solid #E6DACF",
       }}
