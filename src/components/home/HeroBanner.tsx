@@ -698,7 +698,7 @@ export default function HeroBanner() {
           >
             {HERO_SLIDES.map((slide, idx) => {
               const isActive = heroSlide === idx;
-              const HeadlineTag = idx === 0 ? "h1" : "h2";
+              const HeadlineTag = "h2";
               return (
                 <div
                   key={slide.id}

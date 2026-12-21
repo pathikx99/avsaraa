@@ -1289,7 +1289,7 @@ export default function ProductsSection({
         {/* 3. Products Grid / Skeleton / Empty State */}
         {loading ? (
           <div className="responsive-product-grid">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
+            {[1, 2, 3, 4].map((i) => (
               <div
                 key={i}
                 style={{

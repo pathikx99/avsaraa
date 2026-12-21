@@ -5304,10 +5304,13 @@ body {
     min-width: 34px !important;
     min-height: 34px !important;
   }
-  footer .luxury-nav-link {
+  footer a {
     min-height: 32px;
     display: inline-flex;
     align-items: center;
+  }
+  .logo-hover-glow {
+    min-height: 32px;
   }
 }
 
