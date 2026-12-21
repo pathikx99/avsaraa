@@ -220,7 +220,7 @@ export default function AboutSection({ showHeader = true }: AboutSectionProps) {
                   {pillar.icon}
                 </div>
                 <div>
-                  <h3
+                  <h2
                     style={{
                       fontFamily: "var(--font-serif), Georgia, serif",
                       fontSize: "20px",
@@ -230,7 +230,7 @@ export default function AboutSection({ showHeader = true }: AboutSectionProps) {
                     }}
                   >
                     {pillar.title}
-                  </h3>
+                  </h2>
                   <p style={{ fontSize: "14px", color: "#6E5B4E", lineHeight: 1.7 }}>
                     {pillar.desc}
                   </p>

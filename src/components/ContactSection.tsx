@@ -200,7 +200,7 @@ export default function ContactSection({ showHeader = true }: ContactSectionProp
               >
                 OUR STUDIO & ONLINE STORE
               </span>
-              <h3
+              <h2
                 style={{
                   fontFamily: "var(--font-serif), Georgia, serif",
                   fontSize: "26px",
@@ -209,7 +209,7 @@ export default function ContactSection({ showHeader = true }: ContactSectionProp
                 }}
               >
                 Online Store &amp; Artisan Atelier
-              </h3>
+              </h2>
               <p style={{ fontSize: "14px", color: "#543E2E", lineHeight: 1.7, marginBottom: "28px" }}>
                 Avsaraa Atelier<br />
                 Gujarat - 395002, India<br />
@@ -340,7 +340,7 @@ export default function ContactSection({ showHeader = true }: ContactSectionProp
               boxShadow: "0 8px 30px -10px rgba(38,27,19,0.06)",
             }}
           >
-            <h3
+            <h2
               style={{
                 fontFamily: "var(--font-serif), Georgia, serif",
                 fontSize: "24px",
@@ -349,7 +349,7 @@ export default function ContactSection({ showHeader = true }: ContactSectionProp
               }}
             >
               Send us a Message
-            </h3>
+            </h2>
             <p style={{ fontSize: "13px", color: "#6E5B4E", marginBottom: "24px" }}>
               Leave your details below and our team will get back to you soon.
             </p>

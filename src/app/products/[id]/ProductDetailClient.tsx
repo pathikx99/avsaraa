@@ -2303,9 +2303,9 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
             >
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
                 <LocationPinIcon size={16} color="#866951" />
-                <h3 style={{ fontSize: "14px", fontWeight: 600, color: "#261B13", margin: 0 }}>
+                <h2 style={{ fontSize: "14px", fontWeight: 600, color: "#261B13", margin: 0 }}>
                   Check Delivery Availability
-                </h3>
+                </h2>
               </div>
               <p style={{ fontSize: "12px", color: "#6E5B4E", marginBottom: "12px" }}>
                 Enter your 6-digit PIN code to check estimated delivery date &amp; service.
@@ -2762,7 +2762,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                         />
                       </div>
                       <div style={{ padding: "12px", display: "flex", flexDirection: "column", flex: 1 }}>
-                        <h4
+                        <h3
                           style={{
                             fontFamily: "var(--font-serif), Georgia, serif",
                             fontSize: "14px",
@@ -2777,7 +2777,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                           }}
                         >
                           {rel.name}
-                        </h4>
+                        </h3>
                         <div style={{ marginTop: "auto", display: "flex", alignItems: "baseline", gap: "6px" }}>
                           <span style={{ fontSize: "14px", fontWeight: 600, color: "#261B13" }}>
                             {formatINR(rel.price)}
@@ -3027,9 +3027,9 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
 
                     {/* Review Title & Comment */}
                     {rev.title && (
-                      <h4 style={{ fontSize: "13.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
+                      <h3 style={{ fontSize: "13.5px", fontWeight: 600, color: "#261B13", marginBottom: "4px" }}>
                         {rev.title}
-                      </h4>
+                      </h3>
                     )}
                     {rev.comment?.trim() && (
                       <p style={{ fontSize: "12.5px", color: "#4A3B30", lineHeight: 1.6, margin: 0 }}>

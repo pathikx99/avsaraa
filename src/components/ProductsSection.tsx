@@ -1375,6 +1375,10 @@ export default function ProductsSection({
               padding: "56px 24px",
               textAlign: "center",
               maxWidth: "580px",
+              minHeight: "420px",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "center",
               margin: "20px auto 0 auto",
               boxShadow: "0 8px 30px rgba(38, 27, 19, 0.03)",
             }}
@@ -1396,7 +1400,7 @@ export default function ProductsSection({
             >
               ✦
             </div>
-            <h3
+            <h2
               style={{
                 fontFamily: "var(--font-serif), Georgia, serif",
                 fontSize: "22px",
@@ -1406,7 +1410,7 @@ export default function ProductsSection({
               }}
             >
               No Pieces Match Your Selection
-            </h3>
+            </h2>
             <p
               style={{
                 fontSize: "13.5px",
@@ -1437,17 +1441,34 @@ export default function ProductsSection({
             </button>
           </div>
         ) : (
-          <div className="responsive-product-grid">
-            {processedColorCards.map((item, idx) => (
-              <ProductCard
-                key={item.key}
-                product={item.product}
-                initialColor={item.colorVariantName}
-                onQuickView={openQuickView}
-                priority={idx < 4}
-              />
-            ))}
-          </div>
+          <>
+            <h2
+              style={{
+                position: "absolute",
+                width: "1px",
+                height: "1px",
+                padding: 0,
+                margin: "-1px",
+                overflow: "hidden",
+                clip: "rect(0, 0, 0, 0)",
+                whiteSpace: "nowrap",
+                border: 0,
+              }}
+            >
+              Collection Pieces
+            </h2>
+            <div className="responsive-product-grid" style={{ minHeight: "420px" }}>
+              {processedColorCards.map((item, idx) => (
+                <ProductCard
+                  key={item.key}
+                  product={item.product}
+                  initialColor={item.colorVariantName}
+                  onQuickView={openQuickView}
+                  priority={idx < 4}
+                />
+              ))}
+            </div>
+          </>
         )}
       </div>
 

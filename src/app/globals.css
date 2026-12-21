@@ -951,6 +951,7 @@ a {
   width: clamp(104px, 28vw, 134px) !important;
   max-width: clamp(104px, 28vw, 134px) !important;
   height: auto !important;
+  aspect-ratio: 1940 / 510;
   display: block;
 }
 
@@ -1325,7 +1326,7 @@ a {
   width: 100%;
   scroll-snap-align: center;
   position: relative;
-  height: clamp(380px, calc(100dvh - 332px), 520px);
+  height: clamp(330px, calc(100dvh - 386px), 480px);
   overflow: hidden;
   user-select: none;
 }
@@ -5178,6 +5179,111 @@ body {
   font-weight: 500;
   vertical-align: top;
   overflow-wrap: anywhere;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   AUTH PAGES (LOGIN / REGISTER) — Static SSR Rules (Zero CLS)
+   ═══════════════════════════════════════════════════════════════ */
+@media (max-width: 639px) {
+  .login-desktop-nav,
+  .login-desktop-banner,
+  .register-desktop-nav,
+  .register-desktop-banner {
+    display: none !important;
+  }
+  .login-main-container,
+  .register-main-container {
+    padding: 0 !important;
+    align-items: flex-start !important;
+  }
+  .login-responsive-card,
+  .register-responsive-card {
+    max-width: 100% !important;
+    min-height: 100dvh !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  .login-form-container,
+  .register-form-container {
+    max-width: 100% !important;
+    min-height: 100dvh !important;
+  }
+  .login-card-sheet {
+    padding: 28px 22px 104px 22px !important;
+  }
+  .register-form-inner {
+    padding: 20px 22px 104px 22px !important;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 899px) {
+  .login-desktop-nav,
+  .register-desktop-nav {
+    display: flex !important;
+  }
+  .login-desktop-banner,
+  .register-desktop-banner {
+    display: none !important;
+  }
+  .login-mobile-hero {
+    height: 230px !important;
+  }
+  .login-main-container,
+  .register-main-container {
+    padding: 32px 24px 48px 24px !important;
+  }
+  .login-responsive-card,
+  .register-responsive-card {
+    max-width: 540px !important;
+    border-radius: 26px !important;
+    box-shadow: 0 18px 46px -14px rgba(38, 27, 19, 0.14) !important;
+    border: 1px solid #E6DACF !important;
+  }
+  .login-form-container,
+  .register-form-container {
+    max-width: 100% !important;
+  }
+  .login-card-sheet {
+    padding: 32px 36px 36px 36px !important;
+  }
+  .register-form-inner {
+    padding: 28px 36px 36px 36px !important;
+  }
+}
+
+@media (min-width: 900px) {
+  .login-mobile-hero {
+    display: none !important;
+  }
+  .login-desktop-nav,
+  .register-desktop-nav {
+    display: flex !important;
+  }
+  .login-main-container,
+  .register-main-container {
+    padding: 32px 24px !important;
+  }
+  .login-responsive-card,
+  .register-responsive-card {
+    border-radius: 28px !important;
+    box-shadow: 0 20px 50px -15px rgba(38, 27, 19, 0.12) !important;
+    border: 1px solid #E6DACF !important;
+  }
+  .login-form-container,
+  .register-form-container {
+    border-left: 1px solid #E6DACF !important;
+  }
+  .login-card-sheet {
+    margin-top: 0 !important;
+    border-top-left-radius: 0 !important;
+    border-top-right-radius: 0 !important;
+    padding: 40px 36px 32px 36px !important;
+    box-shadow: none !important;
+  }
+  .register-form-inner {
+    padding: 28px 36px 32px 36px !important;
+  }
 }
 
 

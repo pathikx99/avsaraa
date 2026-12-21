@@ -90,7 +90,15 @@ describe("Code review & UI/UX hardening regressions", () => {
     assert.ok(section.includes("priority={idx < 4}"));
 
     const css = readSrc("src/app/globals.css");
-    assert.ok(css.includes("calc(100dvh - 332px)"));
+    assert.ok(css.includes("calc(100dvh - 386px)"));
+    assert.ok(css.includes("aspect-ratio: 1940 / 510;"));
+    assert.ok(css.includes(".register-responsive-card"));
+    assert.ok(css.includes(".login-responsive-card"));
     assert.ok(css.includes("@media (min-width: 1024px)"));
+
+    const loginPage = readSrc("src/app/login/page.tsx");
+    const registerPage = readSrc("src/app/register/page.tsx");
+    assert.ok(!loginPage.includes("<style jsx"));
+    assert.ok(!registerPage.includes("<style jsx"));
   });
 });
