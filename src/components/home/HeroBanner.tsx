@@ -821,13 +821,6 @@ export default function HeroBanner() {
             </svg>
           </button>
         </div>
-
-        {/* Subtle Silk Provenance Signature Ribbon */}
-        <div className="hero-mobile-heritage-bar" aria-label="Brand assurances">
-          <span className="hero-heritage-chip">✦ Silk Mark Certified</span>
-          <span className="hero-heritage-chip">✦ Pure Indian Handlooms</span>
-          <span className="hero-heritage-chip">✦ Free Fall &amp; Pico</span>
-        </div>
       </div>
 
       {/* DESKTOP PRESENTATION: Full-Bleed Sliding Cinematic Editorial Carousel */}

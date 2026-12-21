@@ -21,7 +21,7 @@ export default function ShopByOccasion() {
       <div style={{ maxWidth: "1320px", margin: "0 auto" }}>
         {/* Section Header */}
         <RevealSection>
-          <div className="home-section-header" style={{ textAlign: "center", marginBottom: "48px" }}>
+          <div className="home-section-header" style={{ textAlign: "center", marginBottom: "32px" }}>
             <span
               className="luxury-badge"
               style={{
@@ -45,18 +45,7 @@ export default function ShopByOccasion() {
             >
               Shop by Occasion
             </h2>
-            <div className="section-divider" style={{ margin: "0 auto 16px auto" }} />
-            <p
-              style={{
-                fontSize: "14.5px",
-                color: "#6E5B4E",
-                maxWidth: "600px",
-                margin: "0 auto",
-                lineHeight: 1.7,
-              }}
-            >
-              From sunlit daytime rituals to regal evening receptions, discover pieces meticulously styled for every moment of your celebration.
-            </p>
+            <div className="section-divider" style={{ margin: "0 auto" }} />
           </div>
         </RevealSection>
 
@@ -123,23 +112,6 @@ export default function ShopByOccasion() {
                     zIndex: 2,
                   }}
                 >
-                  <span
-                    style={{
-                      fontSize: "10px",
-                      letterSpacing: "0.15em",
-                      textTransform: "uppercase",
-                      color: "#ECC880",
-                      fontWeight: 600,
-                      marginBottom: "6px",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "5px",
-                    }}
-                  >
-                    <span>✦</span>
-                    <span>{item.subtitle}</span>
-                  </span>
-
                   <h3
                     style={{
                       fontFamily: "var(--font-serif), Georgia, serif",
