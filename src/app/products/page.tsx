@@ -1,7 +1,6 @@
 "use client";
 
 import React, { Suspense, useEffect } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -25,8 +24,6 @@ function ProductsContent() {
   }, [secondaryRedirectTarget, router]);
 
   let bannerTitle = "Women's Apparel Collection";
-  let bannerSubtitle = "Explore handloom sarees, designer silhouettes, co-ord sets, and curated festive ensembles.";
-  let badgeText = "✦ WOMEN'S APPAREL ✦";
 
   const selectedCategoryLabels = (category || "")
     .split(",")
@@ -39,23 +36,12 @@ function ProductsContent() {
 
   if ((maxPrice && Number(maxPrice) <= 1299) || category?.toLowerCase().includes("1299") || category?.toLowerCase().includes("under")) {
     bannerTitle = "The Up to ₹1,299 Edit";
-    bannerSubtitle = "Thoughtfully priced daily wear kurtas, handcrafted stoles, and festive essentials.";
-    badgeText = "✦ VALUE EDIT · UNDER & UP TO ₹1,299 ✦";
   } else if (occasion) {
-    const occasionTitle = getOccasionTitleBySlug(occasion);
-    bannerTitle = occasionTitle;
-    bannerSubtitle = occasion.toLowerCase().includes("memorial")
-      ? "Serene white dresses, breathable cotton-silks, and dignified ivory silhouettes styled for Memorial Ceremony."
-      : `Curated festive, wedding, and celebration wear styled for ${occasionTitle}.`;
-    badgeText = `✦ SHOP BY OCCASION ✦`;
+    bannerTitle = getOccasionTitleBySlug(occasion);
   } else if (selectedCategoryLabels.length > 1) {
     bannerTitle = selectedCategoryLabels.join(" · ");
-    bannerSubtitle = `Discover our artisanal creations across ${selectedCategoryLabels.join(", ")}.`;
-    badgeText = `✦ ${selectedCategoryLabels.length} SELECTED CATEGORIES ✦`;
   } else if (selectedCategoryLabels.length === 1) {
     bannerTitle = selectedCategoryLabels[0];
-    bannerSubtitle = `Discover our artisanal creations in ${selectedCategoryLabels[0]}.`;
-    badgeText = `✦ ${selectedCategoryLabels[0].toUpperCase()} ✦`;
   }
 
   return (
@@ -63,91 +49,22 @@ function ProductsContent() {
       <Header />
 
       <main style={{ flex: 1 }}>
-        {/* Editorial Products Hero Banner */}
-        <section
-          className="collection-hero-pattern"
+        {/* Visually hidden semantic H1 so products start immediately above the fold */}
+        <h1
           style={{
-            backgroundColor: "#261B13",
-            color: "#FAF7F2",
-            padding: "54px 24px 44px 24px",
-            textAlign: "center",
-            position: "relative",
-            borderBottom: "1px solid #3E2D22",
+            position: "absolute",
+            width: "1px",
+            height: "1px",
+            padding: 0,
+            margin: "-1px",
+            overflow: "hidden",
+            clip: "rect(0, 0, 0, 0)",
+            whiteSpace: "nowrap",
+            border: 0,
           }}
         >
-          {/* Breadcrumb */}
-          <nav
-            aria-label="Breadcrumb"
-            style={{
-              fontSize: "12px",
-              color: "#C4AB94",
-              marginBottom: "16px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "8px",
-              textTransform: "uppercase",
-              letterSpacing: "0.08em",
-            }}
-          >
-            <Link href="/" style={{ color: "#C4AB94", textDecoration: "none" }}>
-              Home
-            </Link>
-            <span>/</span>
-            <Link href="/products" style={{ color: "#C4AB94", textDecoration: "none" }}>
-              Products
-            </Link>
-            {occasion && (
-              <>
-                <span>/</span>
-                <span style={{ color: "#FAF7F2", fontWeight: 600 }}>{getOccasionTitleBySlug(occasion)}</span>
-              </>
-            )}
-            {maxPrice && (
-              <>
-                <span>/</span>
-                <span style={{ color: "#FAF7F2", fontWeight: 600 }}>Up to ₹{maxPrice}</span>
-              </>
-            )}
-          </nav>
-
-          <span
-            className="luxury-badge"
-            style={{
-              marginBottom: "12px",
-              backgroundColor: "rgba(196, 171, 148, 0.15)",
-              color: "#E2D7CC",
-              border: "1px solid rgba(196, 171, 148, 0.3)",
-            }}
-          >
-            {badgeText}
-          </span>
-
-          <h1
-            style={{
-              fontFamily: "var(--font-serif), Georgia, serif",
-              fontSize: "clamp(34px, 5vw, 52px)",
-              fontWeight: 500,
-              lineHeight: 1.15,
-              marginBottom: "14px",
-              color: "#FAF7F2",
-            }}
-          >
-            {bannerTitle}
-          </h1>
-
-          <p
-            style={{
-              fontSize: "15px",
-              color: "#D6C7B8",
-              maxWidth: "620px",
-              margin: "0 auto",
-              lineHeight: 1.7,
-            }}
-          >
-            {bannerSubtitle}
-          </p>
-        </section>
+          {bannerTitle}
+        </h1>
 
         {/* The Catalog with Category Filters and Gated Add to Bag */}
         <ProductsSection sectionScope="women" showHeader={false} />

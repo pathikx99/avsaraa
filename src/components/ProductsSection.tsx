@@ -33,7 +33,7 @@ import {
   sortColorExpandedProducts,
   formatINR,
 } from "@/lib/productUtils";
-import { SlidersIcon, CloseIcon, SearchIcon, ShoppingBagIcon, CheckIcon, ChevronDownIcon } from "./Icons";
+import { SlidersIcon, CloseIcon, ShoppingBagIcon, CheckIcon, ChevronDownIcon } from "./Icons";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
 import { useCart } from "@/context/CartContext";
 import ProductCard from "./home/ProductCard";
@@ -619,7 +619,7 @@ export default function ProductsSection({
       className="catalog-section-wrap"
       style={{
         backgroundColor: "#FAF7F2",
-        padding: showHeader ? "64px 28px 80px 28px" : "36px 28px 80px 28px",
+        padding: showHeader ? "64px 28px 80px 28px" : "18px 28px 80px 28px",
         position: "relative",
         borderBottom: "1px solid #E6DACF",
       }}
@@ -657,7 +657,7 @@ export default function ProductsSection({
           </div>
         )}
 
-        {/* 1. Toolbar: Category Dropdown + Search + Filters + Sort */}
+        {/* 1. Toolbar: Category Dropdown + Filters + Sort */}
         <div
           className="catalog-toolbar"
           style={{
@@ -665,13 +665,13 @@ export default function ProductsSection({
             alignItems: "center",
             justifyContent: "space-between",
             flexWrap: "wrap",
-            gap: "12px",
-            marginBottom: isFiltersOpen ? "16px" : "24px",
-            paddingBottom: "16px",
+            gap: "10px",
+            marginBottom: isFiltersOpen ? "14px" : "18px",
+            paddingBottom: "12px",
             borderBottom: "1px solid #EAE0D5",
           }}
         >
-          {/* Left Controls: Category Dropdown + Search Box */}
+          {/* Left Controls: Category Dropdown */}
           <div className="catalog-toolbar-primary">
             {(sectionScope === "women" || sectionSubcategories.length > 0) && (() => {
               const isWomenScope = sectionScope === "women";
@@ -902,58 +902,6 @@ export default function ProductsSection({
                 </div>
               );
             })()}
-
-            {/* Search Box */}
-            <div
-              className="catalog-search-box"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                backgroundColor: "#FFFFFF",
-                border: "1px solid #CFBEAD",
-                borderRadius: "22px",
-                padding: "0 14px",
-                height: "42px",
-                flex: "1 1 240px",
-                maxWidth: "360px",
-                boxShadow: "0 2px 8px rgba(38, 27, 19, 0.03)",
-              }}
-            >
-              <SearchIcon size={16} color="#6A584B" />
-              <input
-                id="catalog-search-input"
-                name="catalog-search"
-                aria-label="Search catalog"
-                type="text"
-                placeholder={
-                  sectionScope === "perfumes"
-                    ? "Search attars, oud, saffron, EDP..."
-                    : sectionScope === "jewelry"
-                    ? "Search kundan, polki, jhumkas, chokers..."
-                    : sectionScope === "mens"
-                    ? "Search raw silk kurtas, Nehru jackets..."
-                    : "Search weaves, silks, drapes..."
-                }
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{
-                  marginLeft: "10px",
-                  fontSize: "13px",
-                  color: "#261B13",
-                  width: "100%",
-                }}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearchQuery("")}
-                  style={{ color: "#6A584B", cursor: "pointer", padding: "2px", display: "flex" }}
-                >
-                  <CloseIcon size={14} color="#6A584B" />
-                </button>
-              )}
-            </div>
           </div>
 
           {/* Right Controls: Filters Toggle + Result Count + Sort */}
