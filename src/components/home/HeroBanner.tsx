@@ -711,7 +711,7 @@ export default function HeroBanner() {
                     src={slide.mobileBanner}
                     alt={slide.alt}
                     fill
-                    loading="eager"
+                    loading={idx === 0 ? "eager" : "lazy"}
                     fetchPriority={idx === 0 ? "high" : undefined}
                     sizes="(max-width: 899px) 96vw, 1px"
                     className="hero-mobile-slide-img"
@@ -859,7 +859,7 @@ export default function HeroBanner() {
                     src={slide.desktopBanner}
                     alt={slide.alt}
                     fill
-                    loading="eager"
+                    loading={idx === 0 ? "eager" : "lazy"}
                     fetchPriority={idx === 0 ? "high" : undefined}
                     sizes="(max-width: 899px) 1px, 100vw"
                     className="hero-cinematic-img"

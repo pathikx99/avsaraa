@@ -182,7 +182,7 @@ export default function LoginPage() {
               backgroundColor: "#FAF7F2",
             }}
           >
-            <Suspense fallback={<div style={{ padding: "40px", textAlign: "center", color: "#866951" }}>Loading...</div>}>
+            <Suspense fallback={<div style={{ minHeight: "760px", display: "flex", alignItems: "center", justifyContent: "center", color: "#866951", fontSize: "14px" }}>Loading...</div>}>
               <LoginForm />
             </Suspense>
           </div>

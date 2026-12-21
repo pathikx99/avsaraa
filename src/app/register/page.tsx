@@ -195,7 +195,7 @@ export default function RegisterPage() {
               backgroundColor: "#FAF7F2",
             }}
           >
-            <Suspense fallback={null}>
+            <Suspense fallback={<div style={{ minHeight: "760px", display: "flex", alignItems: "center", justifyContent: "center", color: "#866951", fontSize: "14px" }}>Loading...</div>}>
               <RegisterForm />
             </Suspense>
           </div>

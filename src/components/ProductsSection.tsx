@@ -1323,7 +1323,7 @@ export default function ProductsSection({
               padding: "56px 24px",
               textAlign: "center",
               maxWidth: "580px",
-              minHeight: "420px",
+              minHeight: "620px",
               display: "flex",
               flexDirection: "column",
               justifyContent: "center",
