@@ -842,7 +842,7 @@ export default function CheckoutPage() {
         }),
       });
 
-      const verifyData = await verifyRes.json();
+      const verifyData = await verifyRes.json().catch(() => ({}));
       if (!verifyRes.ok || !verifyData.success) {
         throw new Error(verifyData.error || "Payment verification could not be completed.");
       }
@@ -1108,6 +1108,8 @@ export default function CheckoutPage() {
           return;
         }
 
+        let paymentHandlerStarted = false;
+        let paymentAttemptFailed = false;
         const rzpOptions = {
           key: createData.key_id,
           amount: createData.amount,
@@ -1127,15 +1129,16 @@ export default function CheckoutPage() {
           modal: {
             confirm_close: true,
             ondismiss: () => {
-              void releaseAbandonedOrder(
-                createData.order_id,
-                createData.razorpay_order_id,
-                "Razorpay modal dismissed by customer"
-              );
+              if (paymentHandlerStarted) return;
+              // Do not cancel the order synchronously on modal dismiss / failure:
+              // async UPI/NetBanking debits may still settle and confirm via webhook.
+              // Unpaid stale orders are safely released by the cleanup cron after timeout.
               setSubmittingOrder(false);
-              setErrorMessage(
-                "Payment was not completed. Your shopping bag, promo code, and wallet balance are preserved so you can retry whenever ready."
-              );
+              if (!paymentAttemptFailed) {
+                setErrorMessage(
+                  "Payment was not completed. Your shopping bag, promo code, and wallet balance are preserved so you can retry whenever ready. If money was debited, please do not pay again — your order will confirm automatically."
+                );
+              }
             },
           },
           handler: async (response: {
@@ -1143,6 +1146,7 @@ export default function CheckoutPage() {
             razorpay_order_id: string;
             razorpay_signature: string;
           }) => {
+            paymentHandlerStarted = true;
             try {
               setSubmittingOrder(true);
               const verifyRes = await fetch("/api/razorpay/verify", {
@@ -1155,9 +1159,12 @@ export default function CheckoutPage() {
                 }),
               });
 
-              const verifyData = await verifyRes.json();
+              const verifyData = await verifyRes.json().catch(() => ({}));
               if (!verifyRes.ok || !verifyData.success) {
-                throw new Error(verifyData.error || "Payment verification could not be completed.");
+                throw new Error(
+                  verifyData.error ||
+                    "Payment verification could not be completed. If money was debited, please do not pay again — contact concierge support with your order reference."
+                );
               }
 
               // 1. Clear shopping bag
@@ -1174,8 +1181,11 @@ export default function CheckoutPage() {
               // 3. Navigate to Order Success page
               router.push(`/order-success/${finalOrder?.id || createData.order_id}`);
             } catch (vErr: unknown) {
-              const vMsg = vErr instanceof Error ? vErr.message : "Payment verification failed. Please contact concierge support.";
-              setErrorMessage(vMsg);
+              const vMsg = vErr instanceof Error ? vErr.message : "Payment verification failed.";
+              const safeGuidance = vMsg.toLowerCase().includes("do not pay again")
+                ? vMsg
+                : `${vMsg} If money was debited from your account, please do not pay again — contact concierge support with order #${createData.order_number}.`;
+              setErrorMessage(safeGuidance);
               setSubmittingOrder(false);
             }
           },
@@ -1183,13 +1193,10 @@ export default function CheckoutPage() {
 
         const rzp = new window.Razorpay(rzpOptions);
         rzp.on("payment.failed", (failedRes: RazorpayFailureResponse) => {
-          void releaseAbandonedOrder(
-            createData.order_id,
-            createData.razorpay_order_id,
-            failedRes.error?.description || "Payment rejected by bank"
-          );
+          paymentAttemptFailed = true;
+          const desc = failedRes.error?.description || "Payment was rejected by bank.";
           setErrorMessage(
-            failedRes.error?.description || "Payment was rejected by bank. Please try another card or UPI option."
+            `${desc} Please try another card or UPI option. If money was debited, please do not pay again — your order will confirm automatically.`
           );
           setSubmittingOrder(false);
         });

@@ -22,7 +22,7 @@ const TOP_DEPARTMENTS: DepartmentBox[] = [
   },
   {
     id: "mens",
-    title: "Men's Section",
+    title: "Men's",
     subtitle: "Kurtas & Ceremonial",
     href: "/mens",
     image: "/images/section_mens.jpg",

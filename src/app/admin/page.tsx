@@ -624,8 +624,8 @@ export default function AdminDashboardPage() {
 
     void checkSecurityAndLoad();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (!active) return;
+    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!active || event === "INITIAL_SESSION") return;
       const user = session?.user ?? null;
       if (user) {
         setSessionUser(user);

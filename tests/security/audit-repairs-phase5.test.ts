@@ -156,7 +156,8 @@ describe("Universal Audit Phase 5 Security, Inventory & UI Regressions", () => {
       const productCard = readProjectFile("src/components/home/ProductCard.tsx");
 
       assert.match(pdpClient, /supabase\.auth\s*\n?\s*\.getSession\(\)/);
-      assert.match(footer, /else if \(error\)/);
+      assert.match(footer, /fetch\("\/api\/newsletter\/subscribe"/);
+      assert.match(footer, /if \(res\.ok && data\.success\)/);
       assert.match(footer, /Unable to subscribe right now/);
       assert.match(loginForm, /ignoreDuplicates:\s*true/);
       assert.doesNotMatch(productCard, /opacity:\s*imgLoaded\s*\?\s*1\s*:\s*0/);

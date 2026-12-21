@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import AvsaraaLogo from "./AvsaraaLogo";
@@ -23,20 +23,26 @@ export default function Footer() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    let isMounted = true;
     supabase.auth.getUser().then(({ data }) => {
-      setUser(data.user);
+      if (isMounted) setUser(data.user);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
+      if (isMounted) setUser(session?.user ?? null);
     });
 
     return () => {
+      isMounted = false;
       subscription.unsubscribe();
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+      }
     };
   }, []);
 
@@ -49,33 +55,35 @@ export default function Footer() {
 
     try {
       const cleanEmail = email.trim().toLowerCase();
-      const { error } = await supabase.from("subscriptions").insert([
-        {
-          subscription_type: "newsletter",
+      const res = await fetch("/api/newsletter/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           email: cleanEmail,
-          status: "Subscribed",
           source: "Website Footer",
-        },
-      ]);
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
 
-      if (error && error.code === "23505") {
-        setStatusMessage("You are already subscribed!");
+      if (res.ok && data.success) {
         setSubscribed(true);
+        setStatusMessage(
+          data.message || (data.alreadySubscribed ? "You are already subscribed!" : "Thank you for subscribing! Welcome to Avsaraa.")
+        );
         setEmail("");
-      } else if (error) {
-        setSubscribed(false);
-        setStatusMessage("Unable to subscribe right now. Please try again.");
       } else {
-        setSubscribed(true);
-        setStatusMessage("Thank you for subscribing! Welcome to Avsaraa.");
-        setEmail("");
+        setSubscribed(false);
+        setStatusMessage(data.message || "Unable to subscribe right now. Please try again.");
       }
     } catch {
       setSubscribed(false);
       setStatusMessage("Unable to subscribe right now. Please try again.");
     } finally {
       setIsSubmitting(false);
-      setTimeout(() => {
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+      }
+      statusTimerRef.current = window.setTimeout(() => {
         setSubscribed(false);
         setStatusMessage(null);
       }, 5000);
@@ -115,6 +123,7 @@ export default function Footer() {
           <Image
             src="/images/botanical_flowers.jpg"
             alt=""
+            aria-hidden="true"
             fill
             sizes="260px"
             style={{ objectFit: "contain", mixBlendMode: "multiply" }}

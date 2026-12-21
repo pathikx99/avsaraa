@@ -1438,12 +1438,13 @@ export default function ProductsSection({
           </div>
         ) : (
           <div className="responsive-product-grid">
-            {processedColorCards.map((item) => (
+            {processedColorCards.map((item, idx) => (
               <ProductCard
                 key={item.key}
                 product={item.product}
                 initialColor={item.colorVariantName}
                 onQuickView={openQuickView}
+                priority={idx < 4}
               />
             ))}
           </div>

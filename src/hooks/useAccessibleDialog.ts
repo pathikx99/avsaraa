@@ -41,7 +41,9 @@ export function useAccessibleDialog(
           containerRef.current.querySelectorAll<HTMLElement>(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
           )
-        ).filter((el) => el.offsetParent !== null);
+        ).filter(
+          (el) => el.getClientRects().length > 0 && window.getComputedStyle(el).visibility !== "hidden"
+        );
 
         if (focusables.length === 0) return;
         const first = focusables[0];

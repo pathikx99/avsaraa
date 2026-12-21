@@ -333,6 +333,7 @@ export default function RegisterForm({
         <Image
           src="/images/botanical_flowers.jpg"
           alt=""
+          aria-hidden="true"
           fill
           sizes="145px"
           style={{

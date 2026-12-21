@@ -14,50 +14,67 @@ let memoryCache: CatalogCache | null = null;
 let inFlightPromise: Promise<Product[]> | null = null;
 const CLIENT_CACHE_TTL_MS = 10 * 1000; // 10 seconds
 
+async function requestCatalog(bypassCache: boolean): Promise<Product[]> {
+  const res = await fetch(`/api/products${bypassCache ? "?fresh=true" : ""}`, {
+    cache: bypassCache ? "no-store" : "default",
+    headers: { Accept: "application/json" },
+  });
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+
+  const json = await res.json();
+  if (!json.success || !Array.isArray(json.products)) {
+    throw new Error("Invalid catalog response");
+  }
+
+  memoryCache = {
+    products: json.products,
+    timestamp: Date.now(),
+  };
+  return json.products;
+}
+
 export async function fetchCatalog(bypassCache = false): Promise<Product[]> {
   const now = Date.now();
   if (!bypassCache && memoryCache && now - memoryCache.timestamp < CLIENT_CACHE_TTL_MS) {
     return memoryCache.products;
   }
 
-  // Deduplicate in-flight requests (so Bestsellers + NewArrivals + ProductsSection don't make 3 requests)
-  if (!bypassCache && inFlightPromise) {
-    return inFlightPromise;
-  }
-
-  inFlightPromise = (async () => {
+  if (bypassCache) {
     try {
-      const res = await fetch(`/api/products${bypassCache ? "?fresh=true" : ""}`, {
-        cache: "no-store",
-        headers: { "Accept": "application/json" },
-      });
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
-      const json = await res.json();
-      if (json.success && Array.isArray(json.products)) {
-        memoryCache = {
-          products: json.products,
-          timestamp: Date.now(),
-        };
-        return json.products;
-      }
-      return [];
+      return await requestCatalog(true);
     } catch (err) {
-      console.warn("Fast catalog API fetch error, falling back:", err);
-      // If we have previous memory cache, return it
+      console.warn("Fresh catalog API fetch error:", err);
       if (memoryCache?.products?.length) {
         return memoryCache.products;
       }
-      return [];
-    } finally {
-      inFlightPromise = null;
+      throw err;
     }
-  })();
+  }
 
-  return inFlightPromise;
+  // Deduplicate in-flight requests (so Bestsellers + NewArrivals + ProductsSection don't make 3 requests)
+  if (inFlightPromise) {
+    return inFlightPromise;
+  }
+
+  const promise = requestCatalog(false)
+    .catch((err) => {
+      console.warn("Fast catalog API fetch error, falling back:", err);
+      if (memoryCache?.products?.length) {
+        return memoryCache.products;
+      }
+      throw err;
+    })
+    .finally(() => {
+      if (inFlightPromise === promise) {
+        inFlightPromise = null;
+      }
+    });
+
+  inFlightPromise = promise;
+  return promise;
 }
 
 export function clearClientCatalogCache() {

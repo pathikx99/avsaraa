@@ -3,7 +3,8 @@
 import React, { useState, useRef, useMemo, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useCart } from "@/context/CartContext";
+import { useCart, resolveCartMaxStock } from "@/context/CartContext";
+import { fetchCatalog } from "@/lib/useProductsCatalog";
 import { Product } from "@/types/product";
 import { getCartItemKey, parseCartItemDisplay } from "@/lib/cartUtils";
 import { ShoppingBagIcon, CloseIcon, CheckIcon, SpinnerIcon, SparkleStarIcon } from "./Icons";
@@ -39,11 +40,10 @@ export default function CartDrawer() {
   useEffect(() => {
     if (!isCartOpen || upsellCatalog.length > 0) return;
     let active = true;
-    fetch("/api/products?limit=8")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (!active || !json?.products || !Array.isArray(json.products)) return;
-        setUpsellCatalog(json.products);
+    fetchCatalog()
+      .then((products) => {
+        if (!active || !Array.isArray(products)) return;
+        setUpsellCatalog(products.slice(0, 8));
       })
       .catch(() => {
         // non-blocking
@@ -271,21 +271,14 @@ export default function CartDrawer() {
           ) : (
             <>
               {cartItems.map((item, idx) => {
-                const itemKey = `${item.product.id}__${item.product.name}__${idx}`;
                 const itemCanonicalKey = getCartItemKey(item.product);
                 const parsed = parseCartItemDisplay(item.product);
-                const resolvedVarStock = resolveVariantStock(item.product, parsed.color, parsed.size);
-                const maxStock =
-                  resolvedVarStock !== null && resolvedVarStock > 0
-                    ? resolvedVarStock
-                    : item.product.stock_count && item.product.stock_count > 0
-                    ? item.product.stock_count
-                    : 20;
+                const maxStock = resolveCartMaxStock(item.product);
                 const isAtMax = item.quantity >= maxStock;
 
                 return (
                   <div
-                    key={itemKey}
+                    key={itemCanonicalKey}
                     style={{
                       display: "flex",
                       gap: "14px",
@@ -619,7 +612,7 @@ export default function CartDrawer() {
                               const productWithSelection = {
                                 ...item,
                                 price: upsellPrice,
-                                stock_count: upsellStock !== null && upsellStock > 0 ? upsellStock : item.stock_count,
+                                stock_count: upsellStock !== null && Number.isFinite(upsellStock) ? upsellStock : item.stock_count,
                                 name: variantName,
                                 image_url: variantImg,
                                 selectedSize: firstSize,
@@ -704,24 +697,6 @@ export default function CartDrawer() {
                 <span style={{ fontSize: "11.5px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "#5A4535" }}>
                   Promo Code
                 </span>
-                {!appliedCoupon && (
-                  <button
-                    type="button"
-                    onClick={() => applyPromoCode("FREESHIP")}
-                    style={{
-                      fontSize: "11px",
-                      fontWeight: 600,
-                      color: "#866951",
-                      background: "none",
-                      border: "none",
-                      textDecoration: "underline",
-                      cursor: "pointer",
-                      padding: 0,
-                    }}
-                  >
-                    Use FREESHIP for free shipping
-                  </button>
-                )}
               </div>
 
               {appliedCoupon ? (

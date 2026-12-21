@@ -51,7 +51,7 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 const GUEST_CART_KEY = "avsaraa_guest_cart";
 const COUPON_CODE_KEY = "avsaraa_applied_coupon";
 const COUPON_DATA_KEY = "avsaraa_applied_coupon_data";
-function resolveCartMaxStock(product: Product): number {
+export function resolveCartMaxStock(product: Product): number {
   const parsed = parseCartItemDisplay(product);
   if (parsed.isPreOrder || product.pre_order) {
     return 20;
@@ -62,10 +62,13 @@ function resolveCartMaxStock(product: Product): number {
     prodMeta.selectedColor || parsed.color,
     prodMeta.selectedSize || parsed.size
   );
-  if (variantStock !== null && variantStock > 0) {
-    return variantStock;
+  if (variantStock !== null && Number.isFinite(variantStock)) {
+    return Math.max(0, Math.floor(variantStock));
   }
-  return product.stock_count && product.stock_count > 0 ? product.stock_count : 20;
+  if (typeof product.stock_count === "number" && Number.isFinite(product.stock_count)) {
+    return Math.max(0, Math.floor(product.stock_count));
+  }
+  return 20;
 }
 
 const DEBOUNCE_DELAY_MS = 400;
@@ -91,14 +94,29 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [couponError, setCouponError] = useState<string | null>(null);
 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const toastTimerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const cartItemsRef = useRef<CartItem[]>([]);
   const loadSeqRef = useRef(0);
   const activeUserIdRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    cartItemsRef.current = cartItems;
+  }, [cartItems]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (abortControllerRef.current) abortControllerRef.current.abort();
+    };
+  }, []);
+
   const showToast = useCallback((msg: string, withBagAction = false) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToastMessage(msg);
     setToastHasBagAction(withBagAction);
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
       setToastMessage((current) => {
         if (current === msg) {
           setToastHasBagAction(false);
@@ -231,12 +249,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 );
                 if (existingIdx > -1) {
                   const maxStock = resolveCartMaxStock(userCart[existingIdx].product);
-                  userCart[existingIdx] = {
-                    ...userCart[existingIdx],
-                    quantity: Math.min(maxStock, userCart[existingIdx].quantity + gItem.quantity),
-                  };
+                  if (maxStock > 0) {
+                    userCart[existingIdx] = {
+                      ...userCart[existingIdx],
+                      quantity: Math.min(maxStock, userCart[existingIdx].quantity + gItem.quantity),
+                    };
+                  }
                 } else {
-                  userCart.push(gItem);
+                  const maxStock = resolveCartMaxStock(gItem.product);
+                  if (maxStock > 0) {
+                    userCart.push({ ...gItem, quantity: Math.min(maxStock, Math.max(1, gItem.quantity)) });
+                  }
                 }
               });
 
@@ -262,16 +285,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             );
             if (existingIndex > -1) {
               const maxStock = resolveCartMaxStock(userCart[existingIndex].product);
-              userCart = userCart.map((item, idx) =>
-                idx === existingIndex
-                  ? { ...item, quantity: Math.min(maxStock, item.quantity + 1) }
-                  : item
-              );
+              if (maxStock > 0) {
+                userCart = userCart.map((item, idx) =>
+                  idx === existingIndex
+                    ? { ...item, quantity: Math.min(maxStock, item.quantity + 1) }
+                    : item
+                );
+                didMutateFromGuest = true;
+                showToast(`Added "${pendingProd.name}" to your shopping bag!`, true);
+              }
             } else {
-              userCart = [{ product: pendingProd, quantity: 1 }, ...userCart];
+              const maxStock = resolveCartMaxStock(pendingProd);
+              if (maxStock > 0) {
+                userCart = [{ product: pendingProd, quantity: 1 }, ...userCart];
+                didMutateFromGuest = true;
+                showToast(`Added "${pendingProd.name}" to your shopping bag!`, true);
+              }
             }
-            didMutateFromGuest = true;
-            showToast(`Added "${pendingProd.name}" to your shopping bag!`, true);
           }
         } catch {
           // ignore
@@ -430,29 +460,35 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     (product: Product, quantity = 1, options?: { openCartDrawer?: boolean }): boolean => {
       const addedQty = Math.max(1, quantity);
       const targetKey = getCartItemKey(product);
+      const prevItems = cartItemsRef.current;
+      const existingIndex = prevItems.findIndex(
+        (item) => getCartItemKey(item.product) === targetKey
+      );
 
-      setCartItems((prevItems) => {
-        const existingIndex = prevItems.findIndex(
-          (item) => getCartItemKey(item.product) === targetKey
-        );
-        let updated: CartItem[];
-
-        if (existingIndex > -1) {
-          const currentItem = prevItems[existingIndex];
-          const maxStock = resolveCartMaxStock(currentItem.product);
-          const newQty = Math.min(maxStock, currentItem.quantity + addedQty);
-
-          updated = prevItems.map((item, index) =>
-            index === existingIndex ? { ...item, quantity: newQty } : item
-          );
-        } else {
-          const maxStock = resolveCartMaxStock(product);
-          updated = [{ product, quantity: Math.min(maxStock, addedQty) }, ...prevItems];
+      let updated: CartItem[];
+      if (existingIndex > -1) {
+        const currentItem = prevItems[existingIndex];
+        const maxStock = resolveCartMaxStock(currentItem.product);
+        if (maxStock <= 0) {
+          showToast(`"${product.name}" is currently out of stock.`);
+          return false;
         }
+        const newQty = Math.min(maxStock, currentItem.quantity + addedQty);
+        updated = prevItems.map((item, index) =>
+          index === existingIndex ? { ...item, quantity: newQty } : item
+        );
+      } else {
+        const maxStock = resolveCartMaxStock(product);
+        if (maxStock <= 0) {
+          showToast(`"${product.name}" is currently out of stock.`);
+          return false;
+        }
+        updated = [{ product, quantity: Math.min(maxStock, addedQty) }, ...prevItems];
+      }
 
-        persistCartLocally(updated, user);
-        return updated;
-      });
+      cartItemsRef.current = updated;
+      setCartItems(updated);
+      persistCartLocally(updated, user);
 
       showToast(`Added "${product.name}" to your shopping bag.`, true);
       if (options?.openCartDrawer) {
@@ -465,18 +501,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const removeFromCart = useCallback(
     (itemIdentifier: string, itemIndex?: number) => {
-      setCartItems((prev) => {
-        let updated: CartItem[];
-        if (typeof itemIndex === "number" && itemIndex >= 0 && itemIndex < prev.length) {
-          updated = prev.filter((_, idx) => idx !== itemIndex);
-        } else {
-          updated = prev.filter(
-            (item, idx) => !isCartItemMatch(item, itemIdentifier, idx, itemIndex)
-          );
-        }
-        persistCartLocally(updated, user);
-        return updated;
-      });
+      const prev = cartItemsRef.current;
+      let updated: CartItem[];
+      if (typeof itemIndex === "number" && itemIndex >= 0 && itemIndex < prev.length) {
+        updated = prev.filter((_, idx) => idx !== itemIndex);
+      } else {
+        updated = prev.filter(
+          (item, idx) => !isCartItemMatch(item, itemIdentifier, idx, itemIndex)
+        );
+      }
+      cartItemsRef.current = updated;
+      setCartItems(updated);
+      persistCartLocally(updated, user);
       showToast("Item removed from your shopping bag.");
     },
     [user, persistCartLocally, showToast]
@@ -489,21 +525,24 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      setCartItems((prev) => {
-        const updated = prev.map((item, idx) => {
+      const prev = cartItemsRef.current;
+      const updated = prev
+        .map((item, idx) => {
           const isMatch =
             (typeof itemIndex === "number" && idx === itemIndex) ||
             isCartItemMatch(item, itemIdentifier, idx, itemIndex);
           if (!isMatch) return item;
 
           const maxStock = resolveCartMaxStock(item.product);
+          if (maxStock <= 0) return null;
           const cappedQty = Math.min(maxStock, quantity);
           return { ...item, quantity: cappedQty };
-        });
+        })
+        .filter((item): item is CartItem => item !== null);
 
-        persistCartLocally(updated, user);
-        return updated;
-      });
+      cartItemsRef.current = updated;
+      setCartItems(updated);
+      persistCartLocally(updated, user);
     },
     [user, persistCartLocally, removeFromCart]
   );

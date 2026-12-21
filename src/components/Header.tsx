@@ -138,26 +138,38 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
   }, [isMoreOpen, isProductsMenuOpen]);
 
   useEffect(() => {
+    let isMounted = true;
+    let lastFocusCheck = 0;
+
     const syncUser = () => {
       supabase.auth.getUser().then(({ data }) => {
-        setUser(data.user ?? null);
+        if (isMounted) setUser(data.user ?? null);
       });
     };
+    const syncUserOnFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusCheck < 30_000) return;
+      lastFocusCheck = now;
+      syncUser();
+    };
+    lastFocusCheck = Date.now();
     syncUser();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!isMounted || event === "INITIAL_SESSION") return;
       setUser(session?.user ?? null);
     });
 
     window.addEventListener("avsaraa-auth-changed", syncUser);
-    window.addEventListener("focus", syncUser);
+    window.addEventListener("focus", syncUserOnFocus);
 
     return () => {
+      isMounted = false;
       subscription.unsubscribe();
       window.removeEventListener("avsaraa-auth-changed", syncUser);
-      window.removeEventListener("focus", syncUser);
+      window.removeEventListener("focus", syncUserOnFocus);
     };
   }, []);
 
@@ -190,6 +202,8 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
       .filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
+          p.sku?.toLowerCase().includes(q) ||
+          p.color_variants?.some((v) => v.name?.toLowerCase().includes(q)) ||
           getProductCategories(p).some((c) => c.toLowerCase().includes(q)) ||
           getProductSubcategories(p).some((s) => s.toLowerCase().includes(q)) ||
           p.fabric?.toLowerCase().includes(q) ||

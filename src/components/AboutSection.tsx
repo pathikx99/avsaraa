@@ -36,6 +36,7 @@ export default function AboutSection({ showHeader = true }: AboutSectionProps) {
         <Image
           src="/images/botanical_flowers.jpg"
           alt=""
+          aria-hidden="true"
           fill
           sizes="220px"
           style={{ objectFit: "contain", mixBlendMode: "multiply" }}

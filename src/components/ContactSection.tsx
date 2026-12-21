@@ -124,6 +124,7 @@ export default function ContactSection({ showHeader = true }: ContactSectionProp
         <Image
           src="/images/botanical_flowers.jpg"
           alt=""
+          aria-hidden="true"
           fill
           sizes="220px"
           style={{ objectFit: "contain", transform: "rotate(45deg)", mixBlendMode: "multiply" }}

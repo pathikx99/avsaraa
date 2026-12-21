@@ -22,6 +22,7 @@ interface ProductCardProps {
   onSelect?: (product: Product) => void;
   onQuickView?: (product: Product, preferredColor?: string | null) => void;
   aspectRatio?: "portrait" | "standard";
+  priority?: boolean;
 }
 
 const DEFAULT_IMAGE = "/images/saree_model_hero.jpg";
@@ -33,6 +34,7 @@ export default function ProductCard({
   onSelect,
   onQuickView,
   aspectRatio = "portrait",
+  priority = false,
 }: ProductCardProps) {
   const { isInWishlist, toggleWishlist } = useWishlist();
   const [selectedColor, setSelectedColor] = useState<string | null>(initialColor || null);
@@ -127,6 +129,7 @@ export default function ProductCard({
             src={imgSrc}
             alt={selectedColor ? `${product.name} (${selectedColor})` : product.name}
             fill
+            priority={priority}
             sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
             style={{
               objectFit: "cover",

@@ -572,6 +572,7 @@ export default function LoginForm({
           <Image
             src="/images/botanical_flowers.jpg"
             alt=""
+            aria-hidden="true"
             fill
             sizes="140px"
             style={{
