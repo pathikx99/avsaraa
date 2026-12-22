@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import SecondarySectionPage from "@/components/SecondarySectionPage";
+import { getSectionVisibility } from "@/lib/storeSettingsServer";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Perfumes & Artisanal Attars | AVSARAA",
@@ -7,7 +11,11 @@ export const metadata: Metadata = {
     "Discover AVSARAA fine fragrances, small-batch Eau de Parfum, and botanical Indian attars crafted for lasting celebrations.",
 };
 
-export default function PerfumesSectionPage() {
+export default async function PerfumesSectionPage() {
+  const sections = await getSectionVisibility();
+  if (!sections.perfumes) {
+    notFound();
+  }
   return (
     <SecondarySectionPage
       category="Perfumes"

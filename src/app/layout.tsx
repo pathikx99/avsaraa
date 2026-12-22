@@ -34,16 +34,20 @@ import { Suspense } from "react";
 import dynamic from "next/dynamic";
 import { CartProvider } from "@/context/CartContext";
 import { WishlistProvider } from "@/context/WishlistContext";
+import { StoreSettingsProvider } from "@/context/StoreSettingsContext";
+import { getSectionVisibility } from "@/lib/storeSettingsServer";
 import MobileBottomNav from "@/components/MobileBottomNav";
 
 const CartDrawer = dynamic(() => import("@/components/CartDrawer"));
 const AuthRequiredModal = dynamic(() => import("@/components/AuthRequiredModal"));
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const initialSections = await getSectionVisibility();
+
   return (
     <html
       lang="en"
@@ -51,16 +55,18 @@ export default function RootLayout({
       data-scroll-behavior="smooth"
     >
       <body className={jakarta.className}>
-        <CartProvider>
-          <WishlistProvider>
-            {children}
-            <CartDrawer />
-            <AuthRequiredModal />
-            <Suspense fallback={null}>
-              <MobileBottomNav />
-            </Suspense>
-          </WishlistProvider>
-        </CartProvider>
+        <StoreSettingsProvider initialSections={initialSections}>
+          <CartProvider>
+            <WishlistProvider>
+              {children}
+              <CartDrawer />
+              <AuthRequiredModal />
+              <Suspense fallback={null}>
+                <MobileBottomNav />
+              </Suspense>
+            </WishlistProvider>
+          </CartProvider>
+        </StoreSettingsProvider>
         {(process.env.VERCEL === "1" || Boolean(process.env.NEXT_PUBLIC_VERCEL_ENV)) && <Analytics />}
       </body>
     </html>

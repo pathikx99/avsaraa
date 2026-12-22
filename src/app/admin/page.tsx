@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import dynamic from "next/dynamic";
 import AvsaraaLogo from "@/components/AvsaraaLogo";
+import SectionVisibilityCard from "@/components/admin/SectionVisibilityCard";
 import { supabase } from "@/lib/supabaseClient";
 import type { User } from "@supabase/supabase-js";
 import {
@@ -4074,7 +4075,9 @@ export default function AdminDashboardPage() {
         {/* VIEW 1: PRODUCTS TABLE (LUXURY CATALOG INVENTORY)                  */}
         {/* ================================================================= */}
         {activeTab === "products" && (
-          <ProductsAdminTab
+          <>
+            <SectionVisibilityCard onNotify={(msg, type) => showToast(msg, type)} />
+            <ProductsAdminTab
             products={products}
             filteredProducts={filteredProducts}
             searchQuery={searchQuery}
@@ -4110,6 +4113,7 @@ export default function AdminDashboardPage() {
             onCloneProduct={openCloneProductModal}
             onDeleteProduct={setDeletingProduct}
           />
+          </>
         )}
 
         {/* ================================================================= */}

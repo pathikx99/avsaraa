@@ -5103,6 +5103,12 @@ body {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
+  .top-dept-grid.top-dept-count-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .top-dept-grid.top-dept-count-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .top-dept-box-inner {
     padding: 8px 10px;
     gap: 8px;

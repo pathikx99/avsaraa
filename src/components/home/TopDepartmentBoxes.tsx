@@ -1,6 +1,10 @@
+"use client";
+
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useStoreSettings } from "@/context/StoreSettingsContext";
+import { isSectionRouteEnabled } from "@/lib/storeSettings";
 
 interface DepartmentBox {
   id: string;
@@ -47,10 +51,13 @@ const TOP_DEPARTMENTS: DepartmentBox[] = [
 ];
 
 export default function TopDepartmentBoxes() {
+  const { sections } = useStoreSettings();
+  const visibleDepartments = TOP_DEPARTMENTS.filter((dept) => isSectionRouteEnabled(dept.href, sections));
+
   return (
     <section className="top-dept-strip" aria-label="Shop by Section">
-      <div className="top-dept-grid">
-        {TOP_DEPARTMENTS.map((dept) => (
+      <div className={`top-dept-grid top-dept-count-${visibleDepartments.length}`}>
+        {visibleDepartments.map((dept) => (
           <Link key={dept.id} href={dept.href} className="top-dept-box">
             <article className="top-dept-box-inner">
               <div className="top-dept-thumb">

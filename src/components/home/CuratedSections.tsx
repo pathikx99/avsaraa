@@ -4,6 +4,8 @@ import React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { RevealSection } from "@/components/RevealSection";
+import { useStoreSettings } from "@/context/StoreSettingsContext";
+import { isSectionRouteEnabled } from "@/lib/storeSettings";
 
 interface CuratedSectionCard {
   id: string;
@@ -46,6 +48,11 @@ const CURATED_SECTIONS: CuratedSectionCard[] = [
 ];
 
 export default function CuratedSections() {
+  const { sections } = useStoreSettings();
+  const visibleSections = CURATED_SECTIONS.filter((item) => isSectionRouteEnabled(item.href, sections));
+
+  if (visibleSections.length === 0) return null;
+
   return (
     <section
       id="curated-sections"
@@ -106,7 +113,7 @@ export default function CuratedSections() {
               gap: "22px",
             }}
           >
-            {CURATED_SECTIONS.map((item) => (
+            {visibleSections.map((item) => (
               <Link
                 key={item.id}
                 href={item.href}

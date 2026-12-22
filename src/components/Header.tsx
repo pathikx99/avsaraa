@@ -17,6 +17,8 @@ import {
 } from "./Icons";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
+import { useStoreSettings } from "@/context/StoreSettingsContext";
+import { isSectionRouteEnabled } from "@/lib/storeSettings";
 import { useScrolled } from "./RevealSection";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
 import { formatINR, getProductCategories, getProductSubcategories, resolveProductImage } from "@/lib/productUtils";
@@ -68,6 +70,20 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
 
   const { totalItems, openCart } = useCart();
   const { totalWishlist } = useWishlist();
+  const { sections } = useStoreSettings();
+  const visibleSecondaryLinks = useMemo(
+    () => SECONDARY_SECTION_LINKS.filter((sec) => isSectionRouteEnabled(sec.href, sections)),
+    [sections]
+  );
+  const visibleQuickSearchTerms = useMemo(
+    () =>
+      QUICK_SEARCH_TERMS.filter((term) => {
+        if (term === "Men's Kurtas") return sections.mens;
+        if (term === "Perfumes") return sections.perfumes;
+        return true;
+      }),
+    [sections]
+  );
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [productsMenuOpenPath, setProductsMenuOpenPath] = useState<string | null>(null);
@@ -500,7 +516,7 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
                     >
                       ✦ Other Sections
                     </div>
-                    {SECONDARY_SECTION_LINKS.map((sec) => (
+                    {visibleSecondaryLinks.map((sec) => (
                       <Link
                         key={sec.href}
                         href={sec.href}
@@ -792,7 +808,7 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
               <span style={{ fontSize: "11px", color: "#6A584B", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                 Trending:
               </span>
-              {QUICK_SEARCH_TERMS.map((term) => (
+              {visibleQuickSearchTerms.map((term) => (
                 <button
                   key={term}
                   type="button"

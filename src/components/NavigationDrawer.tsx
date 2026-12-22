@@ -7,6 +7,8 @@ import AvsaraaLogo from "./AvsaraaLogo";
 import { UserIcon, ShoppingBagIcon, HeartIcon, DeliveryVanIcon, MailIcon, CloseIcon } from "./Icons";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
+import { useStoreSettings } from "@/context/StoreSettingsContext";
+import { isSectionRouteEnabled } from "@/lib/storeSettings";
 import { useAccessibleDialog } from "@/hooks/useAccessibleDialog";
 import type { User } from "@supabase/supabase-js";
 
@@ -25,6 +27,7 @@ export default function NavigationDrawer({
 }: NavigationDrawerProps) {
   const { totalItems, openCart } = useCart();
   const { totalWishlist } = useWishlist();
+  const { sections } = useStoreSettings();
   const panelRef = useRef<HTMLDivElement>(null);
 
   useAccessibleDialog(isOpen, onClose, panelRef);
@@ -68,7 +71,7 @@ export default function NavigationDrawer({
       subtitle: "Necklace · Earrings · Bracelet · Set · Jhumkas · Ring",
       href: "/jewelry",
     },
-  ];
+  ].filter((sec) => isSectionRouteEnabled(sec.href, sections));
 
   return (
     <div

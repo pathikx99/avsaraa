@@ -6,6 +6,8 @@ import Image from "next/image";
 import AvsaraaLogo from "./AvsaraaLogo";
 import { supabase } from "@/lib/supabaseClient";
 import type { User } from "@supabase/supabase-js";
+import { useStoreSettings } from "@/context/StoreSettingsContext";
+import { isSectionRouteEnabled } from "@/lib/storeSettings";
 import {
   DeliveryVanIcon,
   ReturnBoxIcon,
@@ -23,6 +25,7 @@ export default function Footer() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const { sections } = useStoreSettings();
   const statusTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -310,8 +313,12 @@ export default function Footer() {
               OTHER SECTIONS
             </h3>
             <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: "10px", fontSize: "13.5px", color: "#4A3525" }}>
-              <li><Link href="/mens" className="luxury-nav-link">Men&apos;s Section</Link></li>
-              <li><Link href="/perfumes" className="luxury-nav-link">Perfumes &amp; Attars</Link></li>
+              {isSectionRouteEnabled("/mens", sections) && (
+                <li><Link href="/mens" className="luxury-nav-link">Men&apos;s Section</Link></li>
+              )}
+              {isSectionRouteEnabled("/perfumes", sections) && (
+                <li><Link href="/perfumes" className="luxury-nav-link">Perfumes &amp; Attars</Link></li>
+              )}
               <li><Link href="/jewelry" className="luxury-nav-link">Heritage Jewelry</Link></li>
             </ul>
           </div>

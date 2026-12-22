@@ -1,10 +1,12 @@
 import type { MetadataRoute } from "next";
 import { getPublishedCatalog } from "@/lib/serverCatalog";
+import { getSectionVisibility } from "@/lib/storeSettingsServer";
 
 export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://avsaraa.in").replace(/\/+$/, "");
+  const sections = await getSectionVisibility();
 
   const staticRoutes: Array<{
     path: string;
@@ -13,8 +15,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }> = [
     { path: "", changeFrequency: "daily", priority: 1.0 },
     { path: "/products", changeFrequency: "daily", priority: 0.9 },
-    { path: "/mens", changeFrequency: "daily", priority: 0.85 },
-    { path: "/perfumes", changeFrequency: "daily", priority: 0.85 },
+    ...(sections.mens ? [{ path: "/mens", changeFrequency: "daily" as const, priority: 0.85 }] : []),
+    ...(sections.perfumes ? [{ path: "/perfumes", changeFrequency: "daily" as const, priority: 0.85 }] : []),
     { path: "/jewelry", changeFrequency: "daily", priority: 0.85 },
     { path: "/collection", changeFrequency: "weekly", priority: 0.8 },
     { path: "/about", changeFrequency: "monthly", priority: 0.6 },
