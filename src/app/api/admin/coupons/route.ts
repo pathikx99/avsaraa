@@ -4,11 +4,7 @@ import { authenticateAdminRequest, getAdminActorEmail } from "@/lib/adminAuth";
 import { Coupon } from "@/types/order";
 import { validateCsrfOrigin } from "@/lib/csrf";
 import { recordAdminAuditLog } from "@/lib/auditLogger";
-import {
-  enrichCoupon,
-  saveCouponMetadata,
-  removeCouponMetadata,
-} from "@/lib/couponManager";
+import { enrichCoupon } from "@/lib/couponManager";
 
 export async function GET() {
   try {
@@ -224,8 +220,6 @@ export async function POST(request: Request) {
     }
     newCoupon = data;
 
-    // Persist per_user_limit and is_free_shipping in metadata
-    saveCouponMetadata(rawCode, perUserLimit, isFreeShipping);
     const enriched = enrichCoupon(newCoupon as Coupon);
 
     await recordAdminAuditLog(supabaseAdmin, {
@@ -464,17 +458,6 @@ export async function PATCH(request: Request) {
       updatedCoupon = existingRow as Coupon;
     }
 
-    if (updatedCoupon) {
-      if (existingEnriched.code !== nextCode) {
-        removeCouponMetadata(existingEnriched.code);
-      }
-      const nextPerUser =
-        per_user_limit !== undefined && Number(per_user_limit) > 0
-          ? Number(per_user_limit)
-          : existingEnriched.per_user_limit || 1;
-      saveCouponMetadata(nextCode, nextPerUser, isFreeShipping);
-    }
-
     const enriched = updatedCoupon ? enrichCoupon(updatedCoupon) : null;
 
     await recordAdminAuditLog(supabaseAdmin, {
@@ -551,10 +534,6 @@ export async function DELETE(request: Request) {
         { success: false, error: deleteError.message || "Failed to delete coupon." },
         { status: 500 }
       );
-    }
-
-    if (coup?.code) {
-      removeCouponMetadata(coup.code);
     }
 
     await recordAdminAuditLog(supabaseAdmin, {

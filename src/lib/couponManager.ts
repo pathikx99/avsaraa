@@ -1,93 +1,18 @@
-import fs from "fs";
-import path from "path";
 import { Coupon } from "@/types/order";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 
 export const FALLBACK_COUPONS: Coupon[] = [];
 
-interface CouponsMetadata {
-  [code: string]: {
-    per_user_limit?: number;
-    is_free_shipping?: boolean;
-  };
-}
-
-const METADATA_FILE_PATH = path.join(process.cwd(), "src", "data", "couponsMetadata.json");
-const memoryCouponMeta: CouponsMetadata = {};
-
 /**
- * Reads local coupon metadata (per_user_limit, is_free_shipping).
- */
-export function readCouponsMetadata(): CouponsMetadata {
-  try {
-    if (fs.existsSync(METADATA_FILE_PATH)) {
-      const content = fs.readFileSync(METADATA_FILE_PATH, "utf-8");
-      const parsed = JSON.parse(content);
-      return { ...parsed, ...memoryCouponMeta };
-    }
-  } catch (err) {
-    console.warn("Notice: could not read coupons metadata file (using memory store):", err);
-  }
-  return { ...memoryCouponMeta };
-}
-
-/**
- * Saves coupon metadata (per_user_limit, is_free_shipping).
- */
-export function saveCouponMetadata(
-  code: string,
-  perUserLimit?: number | null,
-  isFreeShipping?: boolean
-) {
-  const cleanCode = code.trim().toUpperCase();
-  memoryCouponMeta[cleanCode] = {
-    ...memoryCouponMeta[cleanCode],
-    per_user_limit: perUserLimit && perUserLimit > 0 ? perUserLimit : (memoryCouponMeta[cleanCode]?.per_user_limit || 1),
-    is_free_shipping: isFreeShipping !== undefined ? isFreeShipping : Boolean(memoryCouponMeta[cleanCode]?.is_free_shipping),
-  };
-
-  try {
-    const meta = readCouponsMetadata();
-    meta[cleanCode] = memoryCouponMeta[cleanCode];
-    fs.mkdirSync(path.dirname(METADATA_FILE_PATH), { recursive: true });
-    fs.writeFileSync(METADATA_FILE_PATH, JSON.stringify(meta, null, 2), "utf-8");
-  } catch (err) {
-    console.warn("Notice: could not persist coupon metadata to disk (preserved in memory):", err);
-  }
-}
-
-/**
- * Removes coupon metadata if coupon deleted.
- */
-export function removeCouponMetadata(code: string) {
-  const cleanCode = code.trim().toUpperCase();
-  delete memoryCouponMeta[cleanCode];
-
-  try {
-    const meta = readCouponsMetadata();
-    if (meta[cleanCode]) {
-      delete meta[cleanCode];
-      fs.writeFileSync(METADATA_FILE_PATH, JSON.stringify(meta, null, 2), "utf-8");
-    }
-  } catch (err) {
-    console.warn("Notice: could not delete coupon metadata from disk:", err);
-  }
-}
-
-/**
- * Enriches raw coupon with per_user_limit and is_free_shipping.
+ * Normalizes a coupon row using database-backed fields only (per_user_limit, discount_type).
  */
 export function enrichCoupon(coupon: Coupon): Coupon {
-  const meta = readCouponsMetadata();
-  const cleanCode = (coupon.code || "").trim().toUpperCase();
   const perUserLimit =
-    coupon.per_user_limit !== undefined && coupon.per_user_limit !== null
-      ? coupon.per_user_limit
-      : meta[cleanCode]?.per_user_limit !== undefined
-      ? meta[cleanCode].per_user_limit
+    coupon.per_user_limit !== undefined && coupon.per_user_limit !== null && Number(coupon.per_user_limit) > 0
+      ? Number(coupon.per_user_limit)
       : 1;
 
-  const isFreeShipping = coupon.discount_type === "free_shipping" || Boolean(meta[cleanCode]?.is_free_shipping);
+  const isFreeShipping = coupon.discount_type === "free_shipping";
 
   return {
     ...coupon,
@@ -349,8 +274,7 @@ export async function incrementCouponUsage(
     // 1. Prefer atomic user+global RPC when installed (prevents concurrent per_user_limit races)
     if (options?.userId || options?.contact) {
       const resolvedPerUserLimit =
-        options.perUserLimit ||
-        Number(readCouponsMetadata()[cleanCode.toUpperCase()]?.per_user_limit || 1);
+        options.perUserLimit && options.perUserLimit > 0 ? options.perUserLimit : 1;
       try {
         const { data: userRpcOk, error: userRpcErr } = await adminClient.rpc(
           "increment_coupon_usage_for_user_atomic",

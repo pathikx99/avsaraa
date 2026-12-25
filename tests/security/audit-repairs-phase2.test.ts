@@ -390,8 +390,11 @@ describe("Audit Phase 2 Security & Integrity Regression Suite", () => {
       assert.match(webhookSource, /\.from\("payments"\)/);
       assert.match(webhookSource, /update\(\{ status: "Paid" \}\)/);
 
-      const adminSource = fs.readFileSync(path.resolve("src/app/admin/page.tsx"), "utf8");
-      assert.match(adminSource, /prev\.available_sizes\.length === 1[\s\S]*size_inventory/);
+      const adminProductFormSource = fs.readFileSync(
+        path.resolve("src/components/admin/ProductFormModal.tsx"),
+        "utf8"
+      );
+      assert.match(adminProductFormSource, /prev\.available_sizes\.length === 1[\s\S]*size_inventory/);
 
       const pdpSource = fs.readFileSync(
         path.resolve("src/app/products/[id]/ProductDetailClient.tsx"),

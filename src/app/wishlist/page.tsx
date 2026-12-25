@@ -131,8 +131,32 @@ export default function WishlistPage() {
         </section>
 
         {/* Wishlist Content */}
-        <section style={{ padding: "60px 24px 120px 24px", maxWidth: "1240px", margin: "0 auto" }}>
-          {!isLoaded ? null : wishlist.length === 0 ? (
+        <section style={{ padding: "60px 24px 120px 24px", maxWidth: "1240px", margin: "0 auto", minHeight: "560px" }}>
+          {!isLoaded ? (
+            <div
+              aria-busy="true"
+              aria-label="Loading wishlist"
+              style={{
+                backgroundColor: "#FFFFFF",
+                border: "1px solid #E8DED3",
+                borderRadius: "24px",
+                padding: "60px 32px",
+                minHeight: "360px",
+                maxWidth: "600px",
+                margin: "0 auto",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "16px",
+              }}
+            >
+              <div style={{ width: "64px", height: "64px", borderRadius: "50%", backgroundColor: "#F2EBE3" }} />
+              <div style={{ width: "200px", height: "24px", borderRadius: "8px", backgroundColor: "#F2EBE3" }} />
+              <div style={{ width: "280px", height: "14px", borderRadius: "6px", backgroundColor: "#F6F0E9" }} />
+              <div style={{ width: "180px", height: "46px", borderRadius: "25px", backgroundColor: "#EFE6DC", marginTop: "8px" }} />
+            </div>
+          ) : wishlist.length === 0 ? (
             <div
               style={{
                 backgroundColor: "#FFFFFF",

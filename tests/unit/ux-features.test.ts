@@ -645,7 +645,11 @@ describe("UX Features Unit Tests", () => {
       assert.ok(claimSrc.includes("awardOrderRewardPointsOnce"));
 
       const checkoutSrc = fs.readFileSync(path.resolve("src/app/checkout/page.tsx"), "utf-8");
-      assert.ok(checkoutSrc.includes("checkout_saved_addr_email"));
+      const checkoutAddrSrc = fs.readFileSync(
+        path.resolve("src/components/checkout/CheckoutAddressSection.tsx"),
+        "utf-8"
+      );
+      assert.ok(checkoutAddrSrc.includes("checkout_saved_addr_email"));
       assert.ok(checkoutSrc.includes("onAuthStateChange"));
 
       const drawerSrc = fs.readFileSync(path.resolve("src/components/CartDrawer.tsx"), "utf-8");

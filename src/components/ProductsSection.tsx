@@ -1288,7 +1288,7 @@ export default function ProductsSection({
 
         {/* 3. Products Grid / Skeleton / Empty State */}
         {loading ? (
-          <div className="responsive-product-grid">
+          <div className="responsive-product-grid" style={{ minHeight: "620px" }}>
             {[1, 2, 3, 4].map((i) => (
               <div
                 key={i}

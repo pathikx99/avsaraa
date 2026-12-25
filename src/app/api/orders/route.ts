@@ -552,7 +552,7 @@ export async function POST(request: Request) {
         : isValidGujaratPincode(postalCode)
         ? "Blue Dart Express Gujarat"
         : "Shiprocket Air Express",
-      tracking_number: `BLUEDART-${crypto.randomInt(100000000, 999999999)}`,
+      tracking_number: null,
       estimated_delivery: estDelivery.toISOString(),
     };
 
