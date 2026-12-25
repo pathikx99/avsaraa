@@ -19,6 +19,7 @@ import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { useStoreSettings } from "@/context/StoreSettingsContext";
 import { isSectionRouteEnabled } from "@/lib/storeSettings";
+import { buildAuthHref } from "@/lib/authRedirect";
 import { useScrolled } from "./RevealSection";
 import { fetchCatalog } from "@/lib/useProductsCatalog";
 import { formatINR, getProductCategories, getProductSubcategories, resolveProductImage } from "@/lib/productUtils";
@@ -68,6 +69,11 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
   const searchParams = useSearchParams();
   const currentCategory = searchParams ? searchParams.get("category") : null;
 
+  const searchQueryStr = searchParams?.toString();
+  const loginHref = buildAuthHref(
+    "/login",
+    `${pathname}${searchQueryStr ? `?${searchQueryStr}` : ""}`
+  );
   const { totalItems, openCart } = useCart();
   const { totalWishlist } = useWishlist();
   const { sections } = useStoreSettings();
@@ -621,11 +627,11 @@ function HeaderInner({ showBackOnMobile = false }: HeaderProps) {
                 </Link>
               ) : (
                 <>
-                  <Link href="/login" className="tablet-up-only header-signin-btn">
+                  <Link href={loginHref} className="tablet-up-only header-signin-btn">
                     Sign In
                   </Link>
                   <Link
-                    href="/login"
+                    href={loginHref}
                     aria-label="Sign In"
                     title="Sign In"
                     className="phone-only header-icon-btn"

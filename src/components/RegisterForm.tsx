@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import AvsaraaLogo from "./AvsaraaLogo";
 import { supabase } from "@/lib/supabaseClient";
-import { sanitizeRedirectPath } from "./LoginForm";
+import { resolvePostAuthRedirect, buildAuthHref } from "@/lib/authRedirect";
 import {
   BackArrowIcon,
   UserIcon,
@@ -29,8 +29,10 @@ export default function RegisterForm({
 }: RegisterFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = sanitizeRedirectPath(
+  const redirectTo = resolvePostAuthRedirect(
     searchParams?.get("redirectTo") || searchParams?.get("redirect"),
+    typeof document !== "undefined" ? document.referrer : null,
+    typeof window !== "undefined" ? window.location.origin : null,
     "/account"
   );
 
@@ -256,8 +258,7 @@ export default function RegisterForm({
         options: {
           redirectTo: redirectUrl,
           queryParams: {
-            access_type: "offline",
-            prompt: "consent",
+            prompt: "select_account",
           },
         },
       });
@@ -449,7 +450,7 @@ export default function RegisterForm({
           </p>
 
           <Link
-            href="/login"
+            href={buildAuthHref("/login", redirectTo !== "/account" ? redirectTo : null)}
             className="avsaraa-btn-primary"
             style={{
               height: "50px",
@@ -693,7 +694,7 @@ export default function RegisterForm({
                   </p>
                   <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
                     <Link
-                      href="/login"
+                      href={buildAuthHref("/login", redirectTo !== "/account" ? redirectTo : null)}
                       style={{
                         fontWeight: 600,
                         color: "#991B1B",
@@ -920,11 +921,7 @@ export default function RegisterForm({
               </button>
             ) : (
               <Link
-                href={
-                  redirectTo && redirectTo !== "/account"
-                    ? `/login?redirectTo=${encodeURIComponent(redirectTo)}`
-                    : "/login"
-                }
+                href={buildAuthHref("/login", redirectTo !== "/account" ? redirectTo : null)}
                 style={{
                   fontWeight: 600,
                   color: "#261B13",

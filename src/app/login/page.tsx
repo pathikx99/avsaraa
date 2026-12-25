@@ -3,8 +3,32 @@
 import React, { Suspense } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useSearchParams } from "next/navigation";
 import LoginForm from "@/components/LoginForm";
 import AvsaraaLogo from "@/components/AvsaraaLogo";
+import { buildAuthHref } from "@/lib/authRedirect";
+
+function RegisterNavLink() {
+  const searchParams = useSearchParams();
+  const target = searchParams?.get("redirectTo") || searchParams?.get("redirect");
+  return (
+    <Link
+      href={buildAuthHref("/register", target)}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "5px",
+        fontSize: "13px",
+        fontWeight: 600,
+        color: "#261B13",
+        textDecoration: "none",
+      }}
+    >
+      <span style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>Create an Account</span>
+      <span aria-hidden="true">→</span>
+    </Link>
+  );
+}
 
 export default function LoginPage() {
   return (
@@ -38,21 +62,27 @@ export default function LoginPage() {
           <span style={{ fontSize: "13px", color: "#6E5B4E" }}>
             Don&apos;t have an account?
           </span>
-          <Link
-            href="/register"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "5px",
-              fontSize: "13px",
-              fontWeight: 600,
-              color: "#261B13",
-              textDecoration: "none",
-            }}
+          <Suspense
+            fallback={
+              <Link
+                href="/register"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  color: "#261B13",
+                  textDecoration: "none",
+                }}
+              >
+                <span style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>Create an Account</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            }
           >
-            <span style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>Create an Account</span>
-            <span aria-hidden="true">→</span>
-          </Link>
+            <RegisterNavLink />
+          </Suspense>
         </div>
       </header>
 

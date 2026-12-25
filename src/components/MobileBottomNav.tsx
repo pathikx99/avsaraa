@@ -2,11 +2,12 @@
 
 import React, { useState, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { ShoppingBagIcon, HeartIcon, UserIcon } from "./Icons";
 import { supabase } from "@/lib/supabaseClient";
+import { buildAuthHref } from "@/lib/authRedirect";
 import type { User } from "@supabase/supabase-js";
 
 const emptySubscribe = () => () => {};
@@ -14,6 +15,9 @@ const emptySubscribe = () => () => {};
 export default function MobileBottomNav() {
   const rawPathname = usePathname() || "/";
   const pathname = rawPathname === "/index" ? "/" : rawPathname;
+  const searchParams = useSearchParams();
+  const searchStr = searchParams?.toString();
+  const loginHref = buildAuthHref("/login", `${pathname}${searchStr ? `?${searchStr}` : ""}`);
   const { totalItems, openCart } = useCart();
   const { totalWishlist } = useWishlist();
   const [user, setUser] = useState<User | null>(null);
@@ -409,7 +413,7 @@ export default function MobileBottomNav() {
         </Link>
       ) : (
         <Link
-          href={pathname && pathname !== "/" && pathname !== "/login" ? `/login?redirect=${encodeURIComponent(pathname)}` : "/login"}
+          href={loginHref}
           className="mobile-dock-btn"
           style={{
             display: "flex",

@@ -1,12 +1,17 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import AvsaraaLogo from "./AvsaraaLogo";
 import { supabase } from "@/lib/supabaseClient";
 import { isSuperAdminUser } from "@/lib/adminConstants";
+import {
+  sanitizeRedirectPath,
+  resolvePostAuthRedirect,
+  buildAuthHref,
+} from "@/lib/authRedirect";
 import {
   BackArrowIcon,
   MailIcon,
@@ -17,25 +22,12 @@ import {
   KeyIcon,
 } from "./Icons";
 
+export { sanitizeRedirectPath };
+
 interface LoginFormProps {
   onNavigateToRegister?: () => void;
   onBack?: () => void;
   isStandalone?: boolean;
-}
-
-export function sanitizeRedirectPath(raw: string | null | undefined, fallback = "/account"): string {
-  if (!raw || typeof raw !== "string") return fallback;
-  const trimmed = raw.trim();
-  if (
-    !trimmed.startsWith("/") ||
-    trimmed.startsWith("//") ||
-    trimmed.startsWith("/\\") ||
-    trimmed.includes("://") ||
-    /[\r\n\t\\]/.test(trimmed)
-  ) {
-    return fallback;
-  }
-  return trimmed;
 }
 
 export default function LoginForm({
@@ -44,8 +36,11 @@ export default function LoginForm({
 }: LoginFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = sanitizeRedirectPath(
-    searchParams?.get("redirectTo") || searchParams?.get("redirect"),
+  const explicitRedirect = searchParams?.get("redirectTo") || searchParams?.get("redirect");
+  const redirectTo = resolvePostAuthRedirect(
+    explicitRedirect,
+    typeof document !== "undefined" ? document.referrer : null,
+    typeof window !== "undefined" ? window.location.origin : null,
     "/account"
   );
   const urlError = searchParams?.get("error");
@@ -70,6 +65,24 @@ export default function LoginForm({
   const [toastMessage, setToastMessage] = useState<string | null>(
     urlError || null
   );
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Auto-dismiss URL error toast and clean up timer on unmount
+  useEffect(() => {
+    if (!urlError) return;
+    const timer = window.setTimeout(() => {
+      setToastMessage((curr) => (curr === urlError ? null : curr));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [urlError]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // WhatsApp resend countdown timer
   useEffect(() => {
@@ -349,8 +362,7 @@ export default function LoginForm({
         options: {
           redirectTo: redirectUrl,
           queryParams: {
-            access_type: "offline",
-            prompt: "consent",
+            prompt: "select_account",
           },
         },
       });
@@ -367,8 +379,13 @@ export default function LoginForm({
   };
 
   const showToast = (msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3600);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 4500);
   };
 
   return (
@@ -385,6 +402,7 @@ export default function LoginForm({
       {/* Toast Notification */}
       {toastMessage && (
         <div
+          role="alert"
           style={{
             position: "fixed",
             top: "24px",
@@ -392,7 +410,7 @@ export default function LoginForm({
             transform: "translateX(-50%)",
             background: "#261B13",
             color: "#FAF6F0",
-            padding: "10px 22px",
+            padding: "10px 14px 10px 18px",
             borderRadius: "10px",
             fontSize: "13px",
             zIndex: 1000,
@@ -400,9 +418,28 @@ export default function LoginForm({
             boxShadow: "0 8px 24px rgba(38, 27, 19, 0.35)",
             animation: "fadeIn 0.25s ease",
             maxWidth: "90vw",
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
           }}
         >
-          {toastMessage}
+          <span>{toastMessage}</span>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setToastMessage(null)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#E2D7CC",
+              cursor: "pointer",
+              fontSize: "16px",
+              lineHeight: 1,
+              padding: "0 2px",
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -1262,11 +1299,7 @@ export default function LoginForm({
             </button>
           ) : (
             <Link
-              href={
-                redirectTo && redirectTo !== "/account"
-                  ? `/register?redirectTo=${encodeURIComponent(redirectTo)}`
-                  : "/register"
-              }
+              href={buildAuthHref("/register", redirectTo !== "/account" ? redirectTo : null)}
               style={{
                 fontWeight: 600,
                 color: "#261B13",

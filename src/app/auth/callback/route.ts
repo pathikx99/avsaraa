@@ -3,20 +3,32 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { getAdminSupabaseClient } from "@/lib/supabaseAdmin";
 import { getSupabaseUrl, getSupabasePublishableKey } from "@/lib/env";
+import { sanitizeRedirectPath } from "@/lib/authRedirect";
+
+function buildLoginErrorUrl(origin: string, message: string, next: string): URL {
+  const loginUrl = new URL("/login", origin);
+  loginUrl.searchParams.set("error", message.slice(0, 180));
+  if (next && next !== "/account") {
+    loginUrl.searchParams.set("redirectTo", next);
+  }
+  return loginUrl;
+}
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
-  const rawNext = (requestUrl.searchParams.get("next") ?? "/account").trim();
+  const oauthError = requestUrl.searchParams.get("error")?.trim();
+  const oauthErrorDesc = requestUrl.searchParams.get("error_description")?.trim();
+  const next = sanitizeRedirectPath(requestUrl.searchParams.get("next"), "/account");
 
-  // Security: Prevent open redirect vulnerability - next must be a safe internal relative path
-  const isSafeRelativePath =
-    rawNext.startsWith("/") &&
-    !rawNext.startsWith("//") &&
-    !rawNext.startsWith("/\\") &&
-    !rawNext.includes("://") &&
-    !/[\r\n\t\\]/.test(rawNext);
-  const next = isSafeRelativePath ? rawNext : "/account";
+  if (oauthError) {
+    const cleanMessage =
+      oauthError === "access_denied"
+        ? "Google sign-in was cancelled. You can try again anytime."
+        : (oauthErrorDesc || oauthError).replace(/[\r\n\t]+/g, " ").trim().slice(0, 180) ||
+          "Authentication could not be completed. Please try again.";
+    return NextResponse.redirect(buildLoginErrorUrl(requestUrl.origin, cleanMessage, next));
+  }
 
   if (code) {
     const cookieStore = await cookies();
@@ -43,7 +55,7 @@ export async function GET(request: Request) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (!error && data.user) {
-      // If user came via Google OAuth, ensure profile exists
+      // If user came via Google OAuth, ensure profile exists (race-safe insert)
       try {
         const user = data.user;
         const adminClient = getAdminSupabaseClient();
@@ -65,16 +77,19 @@ export async function GET(request: Request) {
             user.user_metadata?.picture ||
             null;
 
-          await adminClient.from("profiles").upsert({
-            id: user.id,
-            full_name: fullName,
-            email: user.email?.toLowerCase().trim() || null,
-            avatar_url: avatarUrl,
-            status: "Active",
-            membership_tier: "Standard",
-            reward_points: 100,
-            updated_at: new Date().toISOString(),
-          });
+          await adminClient.from("profiles").upsert(
+            {
+              id: user.id,
+              full_name: fullName,
+              email: user.email?.toLowerCase().trim() || null,
+              avatar_url: avatarUrl,
+              status: "Active",
+              membership_tier: "Standard",
+              reward_points: 100,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "id", ignoreDuplicates: true }
+          );
         }
       } catch (profileErr) {
         console.warn("Auth callback profile check note:", profileErr);
@@ -85,14 +100,12 @@ export async function GET(request: Request) {
 
     if (error) {
       console.error("Auth callback code exchange error:", error.message);
-      return NextResponse.redirect(
-        new URL(`/login?error=${encodeURIComponent(error.message)}`, requestUrl.origin)
-      );
+      return NextResponse.redirect(buildLoginErrorUrl(requestUrl.origin, error.message, next));
     }
   }
 
   // Fallback if no code present or token was invalid
   return NextResponse.redirect(
-    new URL("/login?error=Invalid+or+expired+authentication+link", requestUrl.origin)
+    buildLoginErrorUrl(requestUrl.origin, "Invalid or expired authentication link", next)
   );
 }

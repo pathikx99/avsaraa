@@ -3,12 +3,14 @@
 import React, { useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
 import AvsaraaLogo from "./AvsaraaLogo";
 import { UserIcon, ShoppingBagIcon, HeartIcon, DeliveryVanIcon, MailIcon, CloseIcon } from "./Icons";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { useStoreSettings } from "@/context/StoreSettingsContext";
 import { isSectionRouteEnabled } from "@/lib/storeSettings";
+import { buildAuthHref } from "@/lib/authRedirect";
 import { useAccessibleDialog } from "@/hooks/useAccessibleDialog";
 import type { User } from "@supabase/supabase-js";
 
@@ -28,6 +30,11 @@ export default function NavigationDrawer({
   const { totalItems, openCart } = useCart();
   const { totalWishlist } = useWishlist();
   const { sections } = useStoreSettings();
+  const pathname = usePathname() || "/";
+  const currentSearch = typeof window !== "undefined" ? window.location.search : "";
+  const currentTarget = `${pathname}${currentSearch}`;
+  const drawerLoginHref = buildAuthHref("/login", currentTarget);
+  const drawerRegisterHref = buildAuthHref("/register", currentTarget);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useAccessibleDialog(isOpen, onClose, panelRef);
@@ -529,7 +536,7 @@ export default function NavigationDrawer({
           ) : (
             <div style={{ display: "flex", gap: "10px" }}>
               <Link
-                href="/login"
+                href={drawerLoginHref}
                 onClick={onClose}
                 className="avsaraa-btn-primary"
                 style={{
@@ -544,7 +551,7 @@ export default function NavigationDrawer({
                 Sign In
               </Link>
               <Link
-                href="/register"
+                href={drawerRegisterHref}
                 onClick={onClose}
                 className="avsaraa-btn-outline"
                 style={{
