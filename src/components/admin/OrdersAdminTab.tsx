@@ -1031,21 +1031,48 @@ export default function OrdersAdminTab({
                     {typeof exc.details === "string" && exc.details && (
                       <div><strong>Customer Note:</strong> {exc.details}</div>
                     )}
+                    {Number(exc.store_credit_diff || 0) > 0 && (
+                      <div style={{ marginTop: "6px", color: "#065F46", fontWeight: 600 }}>
+                        Store Credit on Approval: ₹{Number(exc.store_credit_diff).toLocaleString("en-IN")} (auto-issued gift card)
+                      </div>
+                    )}
+                    {Number(exc.top_up_amount || 0) > 0 && (
+                      <div
+                        style={{
+                          marginTop: "6px",
+                          color: exc.top_up_status === "paid" ? "#065F46" : "#B91C1C",
+                          fontWeight: 600,
+                        }}
+                      >
+                        {exc.top_up_status === "paid"
+                          ? `✓ Top-Up Paid: ₹${Number(exc.top_up_amount).toLocaleString("en-IN")}${exc.top_up_payment_id ? ` (${String(exc.top_up_payment_id)})` : ""}`
+                          : `⚠ Awaiting Top-Up Payment: ₹${Number(exc.top_up_amount).toLocaleString("en-IN")} (approval locked)`}
+                      </div>
+                    )}
                   </div>
                   <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                     <button
                       type="button"
-                      disabled={processingExchangeId === selectedOrderDetails.id}
+                      disabled={
+                        processingExchangeId === selectedOrderDetails.id ||
+                        (Number(exc.top_up_amount || 0) > 0 && exc.top_up_status !== "paid")
+                      }
                       onClick={() => void handleProcessExchange(selectedOrderDetails, "approve")}
                       style={{
                         padding: "8px 14px",
                         borderRadius: "8px",
                         border: "none",
-                        backgroundColor: "#0F7A50",
+                        backgroundColor:
+                          Number(exc.top_up_amount || 0) > 0 && exc.top_up_status !== "paid"
+                            ? "#9CA3AF"
+                            : "#0F7A50",
                         color: "#FFFFFF",
                         fontSize: "12.5px",
                         fontWeight: 600,
-                        cursor: "pointer",
+                        cursor:
+                          Number(exc.top_up_amount || 0) > 0 && exc.top_up_status !== "paid"
+                            ? "not-allowed"
+                            : "pointer",
                       }}
                     >
                       {processingExchangeId === selectedOrderDetails.id

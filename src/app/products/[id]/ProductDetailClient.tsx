@@ -2605,7 +2605,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                               If the replacement product has a lower price, the difference is credited as store credit to your AVSARAA account (no cash or bank refunds).
                             </li>
                             <li>
-                              Direct online exchanges apply to equal or lower-value pieces; for a higher-priced piece, please contact our concierge for custom assistance.
+                              If the replacement product has a higher price, you pay the difference securely online via Razorpay during your exchange request.
                             </li>
                           </ul>
 

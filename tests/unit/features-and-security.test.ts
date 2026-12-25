@@ -291,7 +291,8 @@ describe("Features & Security Unit Regression Suite", () => {
       const exchLockIdx = exchangeSrc.indexOf('order_status: "Exchanged"');
       const exchDeductIdx = exchangeSrc.indexOf("await deductInventory");
       assert.ok(exchLockIdx !== -1 && exchDeductIdx !== -1 && exchLockIdx < exchDeductIdx);
-      assert.match(exchangeSrc, /replacementUnitPrice > paidUnitPrice/);
+      assert.match(exchangeSrc, /Pending Top-Up Payment/);
+      assert.match(exchangeSrc, /top_up_status !== "paid"/);
     });
 
     test("PUT /api/admin/products permits single-field updates and LoginForm avoids unsafe decodeURIComponent", () => {

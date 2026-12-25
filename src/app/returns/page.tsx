@@ -89,7 +89,7 @@ export default function ReturnsPolicyPage() {
             </h2>
           </div>
           <p style={{ margin: "0 0 12px 0", color: "#4A3B30", fontSize: "14.5px" }}>
-            Exchanges apply strictly to replacements of equal or lower value (no returns or monetary refunds):
+            Exchanges support equal, lower, and higher-value replacements (no returns or monetary refunds):
           </p>
           <ul style={{ margin: "0 0 14px 0", paddingLeft: "20px", color: "#4A3B30", fontSize: "14px", lineHeight: 1.75 }}>
             <li>
@@ -99,7 +99,7 @@ export default function ReturnsPolicyPage() {
               <strong>Lower Price:</strong> If the replacement item costs less, an AVSARAA Store Credit gift card for the difference is automatically issued once the exchange is approved (no cash, UPI, or bank refunds).
             </li>
             <li>
-              <strong>Higher Price:</strong> Direct online exchanges cannot exceed the original item&apos;s paid value; please select an equal-or-lower priced piece or contact our concierge for custom assistance.
+              <strong>Higher Price:</strong> If the replacement item costs more, you pay the price difference securely online via Razorpay during your exchange request (calculated against your net paid price after order discounts).
             </li>
           </ul>
           <p style={{ margin: 0, color: "#4A3B30", fontSize: "14px" }}>

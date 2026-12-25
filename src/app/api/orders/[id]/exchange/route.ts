@@ -12,6 +12,7 @@ import { recordAdminAuditLog } from "@/lib/auditLogger";
 import { sendWhatsAppOrderUpdate } from "@/lib/whatsappService";
 import { sendEmail } from "@/lib/emailService";
 import { escapeHtml } from "@/lib/emailTemplates";
+import { calculateExchangeAdjustment } from "@/lib/exchangePricing";
 import {
   GUEST_ORDER_COOKIE_NAME,
   readCookieFromRequest,
@@ -195,7 +196,16 @@ export async function POST(
         : targetItem?.product_id || null;
     let resolvedReplacementName = targetItem?.product_name || "Ordered Item";
     let resolvedReplacementUnitPrice = Number(targetItem?.unit_price || 0);
-    let storeCreditDiffPerUnit = 0;
+    let computedAdjustment = calculateExchangeAdjustment({
+      paidUnitPrice: Number(targetItem?.unit_price || 0),
+      replacementUnitPrice: resolvedReplacementUnitPrice,
+      quantity: Number(targetItem?.quantity || 1),
+      orderSubtotal: Number((order as { subtotal?: number }).subtotal || 0),
+      orderDiscountAmount: Number((order as { discount_amount?: number }).discount_amount || 0),
+      giftCardAmount: Number(
+        (order as { gift_card_amount?: number }).gift_card_amount ?? snap.gift_card_amount ?? 0
+      ),
+    });
 
     if (targetReplacementProductId) {
       const { data: prod } = await supabase
@@ -256,41 +266,172 @@ export async function POST(
             );
           }
           const paidUnitPrice = Number(targetItem?.unit_price || 0);
-          const orderSubtotal = Number((order as { subtotal?: number }).subtotal || 0);
-          const giftCardPaid = Number(
-            (order as { gift_card_amount?: number }).gift_card_amount ?? snap.gift_card_amount ?? 0
-          );
-          const nonGiftCardDiscount = Math.max(
-            0,
-            Number((order as { discount_amount?: number }).discount_amount || 0) - giftCardPaid
-          );
-          const netPaidRatio =
-            orderSubtotal > 0
-              ? Math.max(0, Math.min(1, (orderSubtotal - nonGiftCardDiscount) / orderSubtotal))
-              : 1;
-          const effectivePaidUnitPrice = Math.round(paidUnitPrice * netPaidRatio * 100) / 100;
           const replacementUnitPrice = Number(variantCheck.unitPrice ?? prod.price ?? paidUnitPrice);
-          if (paidUnitPrice > 0 && replacementUnitPrice > paidUnitPrice) {
-            return NextResponse.json(
-              {
-                success: false,
-                message: `Direct exchanges apply only to equal or lower priced variants (₹${paidUnitPrice} paid vs ₹${replacementUnitPrice} selected). Please contact concierge support.`,
-              },
-              { status: 400 }
-            );
-          }
           resolvedReplacementUnitPrice = replacementUnitPrice;
-          if (effectivePaidUnitPrice > 0 && replacementUnitPrice < effectivePaidUnitPrice) {
-            storeCreditDiffPerUnit =
-              Math.round((effectivePaidUnitPrice - replacementUnitPrice) * 100) / 100;
-          }
+          computedAdjustment = calculateExchangeAdjustment({
+            paidUnitPrice,
+            replacementUnitPrice,
+            quantity: Number(targetItem?.quantity || 1),
+            orderSubtotal: Number((order as { subtotal?: number }).subtotal || 0),
+            orderDiscountAmount: Number((order as { discount_amount?: number }).discount_amount || 0),
+            giftCardAmount: Number(
+              (order as { gift_card_amount?: number }).gift_card_amount ?? snap.gift_card_amount ?? 0
+            ),
+          });
         }
       }
     }
 
     const nowIso = new Date().toISOString();
-    const qtyForCredit = Number(targetItem?.quantity || 1);
-    const totalStoreCreditDiff = Math.round(storeCreditDiffPerUnit * qtyForCredit * 100) / 100;
+    const qtyForCredit = computedAdjustment.quantity;
+    const totalStoreCreditDiff = computedAdjustment.storeCreditTotal;
+    const totalTopUpAmount = computedAdjustment.topUpTotal;
+    const totalTopUpPaise = computedAdjustment.topUpPaise;
+
+    // Higher-priced exchange: create a Razorpay top-up order while keeping order_status = "Delivered"
+    // until /verify-topup confirms HMAC signature + captured amount.
+    if (computedAdjustment.direction === "higher" && totalTopUpPaise >= 100) {
+      const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+      const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
+      const isNonProduction = process.env.NODE_ENV !== "production";
+      const isLiveGateway = keyId.startsWith("rzp_live_");
+      const isMockDemoMode =
+        isNonProduction && (!keyId || keyId.includes("demo") || keyId.includes("your_key_here"));
+
+      let razorpayOrderId = `order_exc_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+      let rzpGatewaySucceeded = false;
+      let rzpHttpStatus = 0;
+
+      if (keyId && keySecret && !isMockDemoMode) {
+        try {
+          const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`;
+          const rzpRes = await fetch("https://api.razorpay.com/v1/orders", {
+            method: "POST",
+            headers: {
+              Authorization: authHeader,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              amount: totalTopUpPaise,
+              currency: "INR",
+              receipt: `EXC-${order.order_number}`.slice(0, 40),
+              notes: {
+                purpose: "exchange_top_up",
+                order_id: order.id,
+                order_number: order.order_number,
+                replacement_product_id: targetReplacementProductId || "",
+                replacement_name: resolvedReplacementName,
+              },
+            }),
+            signal: AbortSignal.timeout(8000),
+          });
+          rzpHttpStatus = rzpRes.status;
+          if (rzpRes.ok) {
+            const rzpData = await rzpRes.json();
+            if (rzpData?.id) {
+              razorpayOrderId = String(rzpData.id);
+              rzpGatewaySucceeded = true;
+            }
+          }
+        } catch (rzpErr) {
+          console.warn("Exchange top-up Razorpay order error:", rzpErr);
+        }
+      }
+
+      if (!rzpGatewaySucceeded && !isMockDemoMode) {
+        if (rzpHttpStatus === 401) {
+          return NextResponse.json(
+            { success: false, message: "Razorpay authentication failed. Please contact support." },
+            { status: 401 }
+          );
+        }
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              isLiveGateway || !isNonProduction
+                ? "Unable to initialize Razorpay top-up payment right now. Please try again shortly."
+                : "Razorpay test keys are not configured for top-up payment.",
+          },
+          { status: 502 }
+        );
+      }
+
+      const pendingExchangeMeta = {
+        status: "Pending Top-Up Payment",
+        item_id: targetItem?.id || null,
+        product_id: targetItem?.product_id || null,
+        product_name: targetItem?.product_name || "Ordered Item",
+        requested_product_id: targetReplacementProductId,
+        requested_product_name: resolvedReplacementName,
+        requested_unit_price: resolvedReplacementUnitPrice,
+        effective_paid_unit_price: computedAdjustment.effectivePaidUnitPrice,
+        store_credit_diff: 0,
+        top_up_amount: totalTopUpAmount,
+        top_up_paise: totalTopUpPaise,
+        top_up_status: "pending",
+        top_up_razorpay_order_id: razorpayOrderId,
+        top_up_sandbox_mode: isMockDemoMode,
+        quantity: qtyForCredit,
+        current_color: targetItem?.color || "Default",
+        current_size: targetItem?.size || "Standard",
+        requested_color: cleanColor || targetItem?.color || "Default",
+        requested_size: cleanSize || targetItem?.size || "Standard",
+        requested_replacement: replacementLabel,
+        reason: reason.trim().slice(0, 200),
+        details: typeof details === "string" && details.trim() ? details.trim().slice(0, 500) : null,
+        requested_at: nowIso,
+      };
+
+      const { data: savedPendingOrder, error: pendingErr } = await supabase
+        .from("orders")
+        .update({
+          shipping_address_snapshot: {
+            ...snap,
+            delivered_at: deliveredAtRaw,
+            exchange_request: pendingExchangeMeta,
+          },
+          updated_at: nowIso,
+        })
+        .eq("id", order.id)
+        .eq("order_status", "Delivered")
+        .select("*, order_items (*)")
+        .maybeSingle();
+
+      if (pendingErr || !savedPendingOrder) {
+        return NextResponse.json(
+          { success: false, message: "Could not initialize exchange top-up request." },
+          { status: 500 }
+        );
+      }
+
+      const sandboxPaymentId = isMockDemoMode
+        ? `pay_test_exc_${crypto.randomBytes(4).toString("hex")}`
+        : undefined;
+      const sandboxSignature = isMockDemoMode
+        ? crypto
+            .createHmac("sha256", keySecret || "avsaraa_dev_sandbox_secret")
+            .update(`${razorpayOrderId}|${sandboxPaymentId}`)
+            .digest("hex")
+        : undefined;
+
+      return NextResponse.json({
+        success: true,
+        requiresTopUp: true,
+        message: `Please pay the ₹${totalTopUpAmount.toLocaleString("en-IN")} price difference to submit your exchange request.`,
+        topUp: {
+          amount: totalTopUpAmount,
+          paise: totalTopUpPaise,
+          currency: "INR",
+          razorpayOrderId,
+          keyId: isMockDemoMode ? "" : keyId,
+          sandboxMode: isMockDemoMode,
+          ...(isMockDemoMode ? { sandboxPaymentId, sandboxSignature } : {}),
+        },
+        order: sanitizeOrderSnapshot(savedPendingOrder),
+      });
+    }
+
     const exchangeRequestMeta = {
       status: "Pending Admin Approval",
       item_id: targetItem?.id || null,
@@ -299,7 +440,10 @@ export async function POST(
       requested_product_id: targetReplacementProductId,
       requested_product_name: resolvedReplacementName,
       requested_unit_price: resolvedReplacementUnitPrice,
+      effective_paid_unit_price: computedAdjustment.effectivePaidUnitPrice,
       store_credit_diff: totalStoreCreditDiff,
+      top_up_amount: 0,
+      top_up_status: "none",
       quantity: qtyForCredit,
       current_color: targetItem?.color || "Default",
       current_size: targetItem?.size || "Standard",
@@ -475,6 +619,17 @@ export async function PATCH(
     }
 
     // APPROVE EXCHANGE (Automated Execution)
+    // Defense-in-depth: never approve a higher-priced exchange before top-up payment is confirmed.
+    if (Number(existingReq.top_up_amount || 0) > 0 && existingReq.top_up_status !== "paid") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Top-up payment of ₹${Number(existingReq.top_up_amount).toLocaleString("en-IN")} has not been paid yet. Cannot approve exchange.`,
+        },
+        { status: 409 }
+      );
+    }
+
     const nextColor =
       (typeof requested_color === "string" && requested_color.trim()) ||
       (typeof existingReq.requested_color === "string" && existingReq.requested_color) ||
@@ -561,10 +716,13 @@ export async function PATCH(
       }
     }
 
-    // 3b. Issue automatic AVSARAA Store Credit gift card if replacement costs less than original paid price
+    // 3b. Issue automatic AVSARAA Store Credit gift card if replacement costs less than original paid price (idempotent)
     const storeCreditDiff = Number(existingReq.store_credit_diff || 0);
-    let issuedCreditCode: string | null = null;
-    if (storeCreditDiff > 0) {
+    let issuedCreditCode: string | null =
+      typeof existingReq.store_credit_code === "string" && existingReq.store_credit_code
+        ? existingReq.store_credit_code
+        : null;
+    if (storeCreditDiff > 0 && !issuedCreditCode) {
       const code = `AVS-EXC-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
       const { error: gcErr } = await supabase.from("gift_cards").insert({
         code,
@@ -610,7 +768,11 @@ export async function PATCH(
       reversePickupResult = reverseRes;
     }
 
-    const approveNote = `\n[Exchange Approved on ${new Date().toLocaleDateString("en-IN")}] Replacement: ${replacementProductName} (${nextColor} · ${nextSize})${issuedCreditCode ? ` | Store Credit Issued: ${issuedCreditCode} (₹${storeCreditDiff})` : ""}${shiprocketResult?.awbCode ? ` | AWB: ${shiprocketResult.awbCode}` : ""}${reversePickupResult?.awbCode ? ` | Reverse Pickup AWB: ${reversePickupResult.awbCode}` : ""}${admin_notes ? ` | ${admin_notes.trim()}` : ""}`;
+    const topUpPaidText =
+      existingReq.top_up_status === "paid" && Number(existingReq.top_up_amount || 0) > 0
+        ? ` | Top-Up Paid: ₹${Number(existingReq.top_up_amount)} (${String(existingReq.top_up_payment_id || "")})`
+        : "";
+    const approveNote = `\n[Exchange Approved on ${new Date().toLocaleDateString("en-IN")}] Replacement: ${replacementProductName} (${nextColor} · ${nextSize})${topUpPaidText}${issuedCreditCode ? ` | Store Credit Issued: ${issuedCreditCode} (₹${storeCreditDiff})` : ""}${shiprocketResult?.awbCode ? ` | AWB: ${shiprocketResult.awbCode}` : ""}${reversePickupResult?.awbCode ? ` | Reverse Pickup AWB: ${reversePickupResult.awbCode}` : ""}${admin_notes ? ` | ${admin_notes.trim()}` : ""}`;
 
     const { data: updatedOrder, error: approveErr } = await supabase
       .from("orders")

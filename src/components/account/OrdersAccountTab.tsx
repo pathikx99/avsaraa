@@ -13,6 +13,7 @@ import {
   resolveVariantStock,
   getColorVariantPrimaryImage,
 } from "@/lib/productUtils";
+import { calculateExchangeAdjustment } from "@/lib/exchangePricing";
 import {
   ShoppingBagIcon,
   DeliveryVanIcon,
@@ -215,6 +216,141 @@ export default function OrdersAccountTab({
       const data = await res.json();
       if (!res.ok || !data.success) {
         throw new Error(data.message || "Failed to submit exchange request.");
+      }
+
+      if (data.requiresTopUp && data.topUp) {
+        const targetOrder = selectedExchangeOrder;
+        const topUpInfo = data.topUp as {
+          amount: number;
+          paise: number;
+          currency: string;
+          razorpayOrderId: string;
+          keyId: string;
+          sandboxMode?: boolean;
+          sandboxPaymentId?: string;
+          sandboxSignature?: string;
+        };
+
+        const verifyTopUp = async (payload: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          const verifyRes = await fetch(`/api/orders/${targetOrder.id}/exchange/verify-topup`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const verifyData = await verifyRes.json();
+          if (!verifyRes.ok || !verifyData.success) {
+            throw new Error(verifyData.message || "Top-up payment verification failed.");
+          }
+          onOrdersUpdate(
+            orders.map((ord) =>
+              ord.id === targetOrder.id
+                ? {
+                    ...ord,
+                    order_status: "Exchange Requested",
+                    notes: verifyData.order?.notes || ord.notes,
+                    shipping_address_snapshot:
+                      verifyData.order?.shipping_address_snapshot || ord.shipping_address_snapshot,
+                  }
+                : ord
+            )
+          );
+          showToast(
+            `Top-up of ₹${Number(topUpInfo.amount).toLocaleString("en-IN")} paid! Exchange request sent for admin approval.`
+          );
+          setSelectedExchangeOrder(null);
+          setExchangeMode("same");
+          setExchangeReplacementProductId("");
+          setExchangeReplacement("");
+          setExchangeDetails("");
+        };
+
+        // Keep delivered snapshot in state while awaiting top-up completion
+        onOrdersUpdate(
+          orders.map((ord) =>
+            ord.id === targetOrder.id
+              ? {
+                  ...ord,
+                  shipping_address_snapshot:
+                    data.order?.shipping_address_snapshot || ord.shipping_address_snapshot,
+                }
+              : ord
+          )
+        );
+
+        if (topUpInfo.sandboxMode && topUpInfo.sandboxPaymentId && topUpInfo.sandboxSignature) {
+          await verifyTopUp({
+            razorpay_order_id: topUpInfo.razorpayOrderId,
+            razorpay_payment_id: topUpInfo.sandboxPaymentId,
+            razorpay_signature: topUpInfo.sandboxSignature,
+          });
+          return;
+        }
+
+        const loaded = await new Promise<boolean>((resolve) => {
+          if (typeof window !== "undefined" && (window as unknown as { Razorpay?: unknown }).Razorpay) {
+            resolve(true);
+            return;
+          }
+          const script = document.createElement("script");
+          script.src = "https://checkout.razorpay.com/v1/checkout.js";
+          script.async = true;
+          script.onload = () => resolve(Boolean((window as unknown as { Razorpay?: unknown }).Razorpay));
+          script.onerror = () => {
+            script.remove();
+            resolve(false);
+          };
+          document.body.appendChild(script);
+        });
+
+        if (!loaded) {
+          throw new Error("Could not load Razorpay checkout. Please disable ad-blockers and try again.");
+        }
+
+        type RazorpayCtor = new (opts: Record<string, unknown>) => {
+          open: () => void;
+          on: (event: string, cb: () => void) => void;
+        };
+        const RazorpayModal = (window as unknown as { Razorpay: RazorpayCtor }).Razorpay;
+        const rzp = new RazorpayModal({
+          key: topUpInfo.keyId,
+          amount: topUpInfo.paise,
+          currency: topUpInfo.currency || "INR",
+          order_id: topUpInfo.razorpayOrderId,
+          name: "AVSARAA",
+          description: `Exchange Price Difference · #${targetOrder.order_number}`,
+          prefill: {
+            name: targetOrder.shipping_address_snapshot?.recipient_name || "",
+            email: targetOrder.shipping_address_snapshot?.email || "",
+            contact: targetOrder.shipping_address_snapshot?.phone_number || "",
+          },
+          theme: { color: "#261B13" },
+          modal: {
+            ondismiss: () => {
+              showToast(
+                "Top-up payment cancelled. Your order remains Delivered and you can retry anytime."
+              );
+            },
+          },
+          handler: (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            void verifyTopUp(response).catch((verifyErr) => {
+              showToast(
+                verifyErr instanceof Error
+                  ? verifyErr.message
+                  : "Payment received, verification pending. Do not pay again."
+              );
+            });
+          },
+        });
+        rzp.open();
+        return;
       }
 
       onOrdersUpdate(
@@ -1093,11 +1229,14 @@ export default function OrdersAccountTab({
         const orderItems = selectedExchangeOrder.order_items || [];
         const selectedItem = orderItems[exchangeItemIndex] || orderItems[0];
         const paidUnitPrice = Number(selectedItem?.unit_price || 0);
+        const orderSnap = (selectedExchangeOrder.shipping_address_snapshot || {}) as unknown as Record<string, unknown>;
+        const orderGiftCardAmount = Number(
+          (selectedExchangeOrder as { gift_card_amount?: number }).gift_card_amount ??
+            orderSnap.gift_card_amount ??
+            0
+        );
         const eligibleDifferentProducts = exchangeCatalogProducts.filter(
-          (p) =>
-            p.id !== selectedItem?.product_id &&
-            Number(p.price) > 0 &&
-            Number(p.price) <= paidUnitPrice
+          (p) => p.id !== selectedItem?.product_id && Number(p.price) > 0
         );
         const matchedCatalogProduct =
           exchangeMode === "different"
@@ -1119,16 +1258,28 @@ export default function OrdersAccountTab({
         const replacementUnitPrice = matchedCatalogProduct
           ? resolveVariantUnitPrice(matchedCatalogProduct, exchangeColor, exchangeSize)
           : paidUnitPrice;
-        const exceedsPaidValue =
-          exchangeMode === "different" &&
-          Boolean(matchedCatalogProduct) &&
-          replacementUnitPrice > paidUnitPrice;
-        const storeCreditPerUnit =
-          exchangeMode === "different" &&
-          Boolean(matchedCatalogProduct) &&
-          replacementUnitPrice < paidUnitPrice
-            ? paidUnitPrice - replacementUnitPrice
-            : 0;
+        const exchangeAdj =
+          exchangeMode === "different" && Boolean(matchedCatalogProduct)
+            ? calculateExchangeAdjustment({
+                paidUnitPrice,
+                replacementUnitPrice,
+                quantity: Number(selectedItem?.quantity || 1),
+                orderSubtotal: Number(selectedExchangeOrder.subtotal || 0),
+                orderDiscountAmount: Number(selectedExchangeOrder.discount_amount || 0),
+                giftCardAmount: orderGiftCardAmount,
+              })
+            : calculateExchangeAdjustment({
+                paidUnitPrice,
+                replacementUnitPrice: paidUnitPrice,
+                quantity: Number(selectedItem?.quantity || 1),
+              });
+        const storeCreditPerUnit = exchangeAdj.storeCreditPerUnit;
+        const storeCreditTotal = exchangeAdj.storeCreditTotal;
+        const topUpPerUnit = exchangeAdj.topUpPerUnit;
+        const topUpTotal = exchangeAdj.topUpTotal;
+        const hasCouponAdjustedPaidPrice =
+          exchangeAdj.effectivePaidUnitPrice > 0 &&
+          exchangeAdj.effectivePaidUnitPrice < exchangeAdj.paidUnitPrice;
 
         return (
           <div
@@ -1252,7 +1403,7 @@ export default function OrdersAccountTab({
                         cursor: "pointer",
                       }}
                     >
-                      Different Design (≤ ₹{paidUnitPrice.toLocaleString("en-IN")})
+                      Different Design (Credit or Top-Up)
                     </button>
                   </div>
                 </div>
@@ -1260,7 +1411,7 @@ export default function OrdersAccountTab({
                 {exchangeMode === "different" && (
                   <div>
                     <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#261B13", marginBottom: "6px" }}>
-                      Select Replacement Piece (Equal or Lower Price) *
+                      Select Replacement Piece *
                     </label>
                     {eligibleDifferentProducts.length > 0 ? (
                       <select
@@ -1288,16 +1439,32 @@ export default function OrdersAccountTab({
                           color: "#261B13",
                         }}
                       >
-                        <option value="">Select an equal or lower priced design...</option>
-                        {eligibleDifferentProducts.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} — ₹{Number(p.price).toLocaleString("en-IN")}
-                          </option>
-                        ))}
+                        <option value="">Select a replacement design...</option>
+                        {eligibleDifferentProducts.map((p) => {
+                          const optAdj = calculateExchangeAdjustment({
+                            paidUnitPrice,
+                            replacementUnitPrice: Number(p.price),
+                            quantity: Number(selectedItem?.quantity || 1),
+                            orderSubtotal: Number(selectedExchangeOrder.subtotal || 0),
+                            orderDiscountAmount: Number(selectedExchangeOrder.discount_amount || 0),
+                            giftCardAmount: orderGiftCardAmount,
+                          });
+                          const deltaTag =
+                            optAdj.direction === "higher"
+                              ? ` (+₹${optAdj.topUpTotal.toLocaleString("en-IN")} top-up)`
+                              : optAdj.direction === "lower"
+                              ? ` (₹${optAdj.storeCreditTotal.toLocaleString("en-IN")} store credit)`
+                              : " (even exchange)";
+                          return (
+                            <option key={p.id} value={p.id}>
+                              {p.name} — ₹{Number(p.price).toLocaleString("en-IN")}{deltaTag}
+                            </option>
+                          );
+                        })}
                       </select>
                     ) : (
                       <div style={{ padding: "10px 12px", borderRadius: "8px", backgroundColor: "#FFF7ED", border: "1px solid #FED7AA", fontSize: "12px", color: "#9A3412" }}>
-                        No other catalog pieces priced at or below ₹{paidUnitPrice.toLocaleString("en-IN")} are currently available. Please switch to Same Piece exchange.
+                        No other catalog pieces are currently available for exchange. Please switch to Same Piece exchange.
                       </div>
                     )}
                   </div>
@@ -1462,36 +1629,43 @@ export default function OrdersAccountTab({
                   </div>
                 )}
 
-                {storeCreditPerUnit > 0 && (
+                {storeCreditTotal > 0 && (
                   <div
                     style={{
                       padding: "10px 12px",
                       borderRadius: "10px",
-                      backgroundColor: "#FBF7F1",
-                      border: "1px solid #DFCEB9",
+                      backgroundColor: "#ECFDF5",
+                      border: "1px solid #A7F3D0",
                       fontSize: "12px",
-                      color: "#6C4E37",
+                      color: "#065F46",
                       lineHeight: 1.5,
                     }}
                   >
-                    <strong>AVSARAA Store Credit Notice:</strong> Your selected replacement costs{" "}
-                    <strong>{formatINR(storeCreditPerUnit)}</strong> less per item. An automatic AVSARAA Store Credit gift card for{" "}
-                    <strong>{formatINR(storeCreditPerUnit * (selectedItem?.quantity || 1))}</strong> will be emailed &amp; WhatsApped (no cash or bank refunds).
+                    <strong>AVSARAA Store Credit Notice:</strong> Based on your net paid price of{" "}
+                    <strong>{formatINR(exchangeAdj.effectivePaidUnitPrice)}</strong>
+                    {hasCouponAdjustedPaidPrice ? " (after order discount)" : ""}, the replacement costs{" "}
+                    <strong>{formatINR(storeCreditPerUnit)}</strong> less per item. An automatic Store Credit gift card for{" "}
+                    <strong>{formatINR(storeCreditTotal)}</strong> will be issued on approval (no cash or bank refunds).
                   </div>
                 )}
 
-                {exceedsPaidValue && (
+                {topUpTotal > 0 && (
                   <div
                     style={{
                       padding: "10px 12px",
                       borderRadius: "10px",
-                      backgroundColor: "#FEF2F2",
-                      border: "1px solid #FECACA",
+                      backgroundColor: "#FFFBEB",
+                      border: "1px solid #FDE68A",
                       fontSize: "12px",
-                      color: "#991B1B",
+                      color: "#92400E",
+                      lineHeight: 1.5,
                     }}
                   >
-                    Selected variant ({formatINR(replacementUnitPrice)}) exceeds original paid unit price ({formatINR(paidUnitPrice)}). Direct exchanges only support equal or lower priced items.
+                    <strong>Price Difference Top-Up:</strong> Based on your net paid price of{" "}
+                    <strong>{formatINR(exchangeAdj.effectivePaidUnitPrice)}</strong>
+                    {hasCouponAdjustedPaidPrice ? " (after order discount)" : ""}, the replacement costs{" "}
+                    <strong>{formatINR(topUpPerUnit)}</strong> more per item. Total top-up payable online via Razorpay:{" "}
+                    <strong>{formatINR(topUpTotal)}</strong>. Your exchange will be sent for admin approval right after payment.
                   </div>
                 )}
 
@@ -1539,21 +1713,23 @@ export default function OrdersAccountTab({
 
                   <button
                     type="submit"
-                    disabled={submittingExchange || exceedsPaidValue}
+                    disabled={submittingExchange}
                     className="avsaraa-btn-primary"
                     style={{
                       height: "40px",
                       padding: "0 22px",
                       fontSize: "13px",
-                      opacity: submittingExchange || exceedsPaidValue ? 0.6 : 1,
-                      cursor: submittingExchange || exceedsPaidValue ? "not-allowed" : "pointer",
+                      opacity: submittingExchange ? 0.6 : 1,
+                      cursor: submittingExchange ? "not-allowed" : "pointer",
                     }}
                   >
                     {submittingExchange ? (
                       <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         <SpinnerIcon size={14} color="#FAF7F2" />
-                        Submitting...
+                        {topUpTotal > 0 ? "Opening Payment..." : "Submitting..."}
                       </span>
+                    ) : topUpTotal > 0 ? (
+                      `Pay ${formatINR(topUpTotal)} & Submit Exchange →`
                     ) : (
                       "Submit Exchange Request"
                     )}
