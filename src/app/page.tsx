@@ -55,7 +55,7 @@ export default async function HomePage() {
         {/* 8. Inline Recently Viewed Shelf (when customer has browsing history) */}
         <RecentlyViewedShelf />
 
-        {/* 8. Shopping Benefits (Trust Strip: Free shipping ₹799+, COD, 7-day return & exchange) */}
+        {/* 8. Shopping Benefits (Trust Strip: FREESHIP promo, COD, 7-day easy exchange) */}
         <ShoppingBenefits />
       </main>
 

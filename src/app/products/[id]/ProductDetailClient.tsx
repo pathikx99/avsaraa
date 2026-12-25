@@ -2587,7 +2587,7 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                       {isPerfumeProduct ? (
                         <ul style={{ margin: 0, paddingLeft: "18px", marginBottom: "14px" }}>
                           <li><strong>Surface-Only Domestic Dispatch:</strong> Perfumes ship via insured ground courier across India in cushioned leak-proof packaging (apply <strong>FREESHIP</strong> in bag for free shipping).</li>
-                          <li><strong>Sealed Hygiene Policy:</strong> Unsealed fragrances cannot be exchanged or returned once the tamper-evident seal is broken.</li>
+                          <li><strong>Sealed Hygiene Policy:</strong> Unsealed fragrances are non-exchangeable (no returns) once the tamper-evident seal is broken.</li>
                           <li><strong>48-Hour Transit Breakage Replacement:</strong> If your bottle arrives damaged or leaking, share an unboxing video within 48 hours of delivery for an immediate free replacement.</li>
                         </ul>
                       ) : isPiercedJewelry ? (
@@ -2602,10 +2602,10 @@ export default function ProductDetailClient({ initialProduct }: ProductDetailCli
                             <li>Insured Pan-India Express Shipping via Shiprocket (apply code <strong>FREESHIP</strong> in your bag for free shipping).</li>
                             <li><strong>7-Day Exchange Only · No Returns:</strong> Request an automated colour or size exchange within 7 days of delivery via My Orders (refunds/returns are not offered after delivery).</li>
                             <li>
-                              If the replacement product has a lower price, the difference is credited as store credit to your AVSARAA account.
+                              If the replacement product has a lower price, the difference is credited as store credit to your AVSARAA account (no cash or bank refunds).
                             </li>
                             <li>
-                              If the replacement product has a higher price, you simply pay the difference.
+                              Direct online exchanges apply to equal or lower-value pieces; for a higher-priced piece, please contact our concierge for custom assistance.
                             </li>
                           </ul>
 
